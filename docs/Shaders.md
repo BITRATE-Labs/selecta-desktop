@@ -1,6 +1,6 @@
 # Shader scenes
 
-A shader scene draws the Stage picture on the GPU from the music. One scene is one file in `src/shader/scenes`. Its file name is its id, and it appears in **Visuals** by itself. No list needs editing. Its tile needs a picture: `node Scripts/visual-pictures.mjs --sheet ring-burst` draws seven moments over made-up music. Put the best one in the list in that script and run it without `--sheet`.
+A shader scene draws the Stage picture on the GPU from the music. One scene is one file in `src/shader/scenes`. Its file name is its id, and it appears in **Visuals** by itself. To map it to a pad, add `show-<id>` to `visuals` in `src/midi-actions.json` and its name to `visualNames` in `src/midi-targets.ts`. Its tile needs a picture: `node Scripts/visual-pictures.mjs --sheet ring-burst` draws seven moments over made-up music. Put the best one in the list in that script and run it without `--sheet`.
 
 ## Write one
 

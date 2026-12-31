@@ -1,5 +1,6 @@
 //! Simulated controllers, local profiles and a real desk/audio command queue.
 use super::*;
+use std::time::Duration;
 
 fn eight() -> Result<Arc<Desk>> {
     let desk = flx_decks(480_000)?;
@@ -333,5 +334,49 @@ fn learned_side_and_numbered_actions_survive_a_cycle_and_a_held_button_advances_
     send(43, 127)?;
     let b = wait_for_midi(&desk, 2);
     assert!(b.decks[3].playing && b.decks[7].playing && !b.decks[0].playing);
+    Ok(())
+}
+
+#[test]
+fn a_new_room_takes_over_where_the_controller_stands_only_while_it_is_silent() -> Result<()> {
+    let desk = eight()?;
+    let answer = || {
+        // Crossfader hard left, deck 1 through. The controller sends this
+        // when it is asked, without anybody touching it.
+        desk.midi.test_replug();
+        desk.midi.test_message(
+            &desk,
+            "lab-flx",
+            vec![[0xb6, 31, 0], [0xb6, 63, 0], [0x90, 29, 127]],
+        )
+    };
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < end, "{what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let cross = || desk.snapshot(false)["view"]["board"]["cross"].as_f64();
+    answer()?;
+    until("the practice desk follows", &|| cross() == Some(-1.));
+    assert!(!desk.midi.ask_again(&desk), "Nothing new to read");
+
+    desk.dispatch(json!({"cmd": "host"}))?;
+    assert_eq!(cross(), Some(0.), "A room starts with its own mixer");
+    until("the controller is asked again", &|| {
+        desk.midi.ask_again(&desk)
+    });
+    assert!(!desk.midi.ask_again(&desk), "Once is enough");
+    answer()?;
+    until("the room follows", &|| cross() == Some(-1.));
+
+    // Music is already playing: the DJ's next move decides, not the answer.
+    let live = desk.mode.lock().session()?.live.clone();
+    live.lock().mix.board.decks[0].playing = true;
+    desk.midi.new_session();
+    assert!(!desk.midi.ask_again(&desk));
+    live.lock().mix.board.decks[0].playing = false;
+    assert!(!desk.midi.ask_again(&desk), "Never later, in a pause");
     Ok(())
 }

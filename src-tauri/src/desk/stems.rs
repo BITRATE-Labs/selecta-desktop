@@ -1,10 +1,11 @@
 //! Studio stems run outside the player. A long inference can only delay a
 //! replacement estimate. Audio, deck changes and the instant split keep going.
 use super::*;
-use crossbeam_channel::{RecvTimeoutError, bounded};
 use detail::cache_signature as signature;
 use detail::{BYTES, CHUNK, Span};
+use pool::{POOL, Running};
 use std::{
+    collections::VecDeque,
     io::{Read, Write},
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
@@ -14,6 +15,7 @@ use std::{
 };
 
 mod activity;
+mod pool;
 mod scan;
 mod schedule;
 
@@ -128,95 +130,6 @@ pub(super) fn restore_history(
     complete
 }
 
-struct Worker {
-    input: ChildStdin,
-    output: ChildStdout,
-    process: Arc<Mutex<Child>>,
-    automatic: bool,
-    warm: bool,
-    slow: bool,
-}
-struct Running {
-    side: usize,
-    id: Id,
-    rev: u64,
-    child: Weak<Mutex<Child>>,
-    cancelled: bool,
-}
-impl Running {
-    fn cancel(&mut self) {
-        if !self.cancelled
-            && let Some(child) = self.child.upgrade()
-        {
-            self.cancelled = true;
-            let _ = child.lock().kill();
-        }
-    }
-}
-impl Worker {
-    fn open(path: &Path, automatic: bool) -> Result<Self> {
-        let mut cmd = Command::new(path);
-        cmd.arg("--local-stems-v2")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        if automatic {
-            cmd.arg("--automatic");
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000 | 0x4000); // hidden, below normal
-        }
-        let mut child = cmd.spawn().context("Stem engine unavailable")?;
-        Ok(Self {
-            input: child.stdin.take().unwrap(),
-            output: child.stdout.take().unwrap(),
-            process: Arc::new(Mutex::new(child)),
-            automatic,
-            warm: false,
-            slow: false,
-        })
-    }
-    /// Only change the model's pool between sections. Once it needs more
-    /// capacity, keep that pool until the existing idle timeout.
-    fn acquire<'a>(
-        slot: &'a mut Option<Self>,
-        path: &Path,
-        automatic: bool,
-    ) -> Result<&'a mut Self> {
-        if slot
-            .as_ref()
-            .is_some_and(|w| w.automatic && (w.slow || !automatic))
-        {
-            *slot = None;
-            *slot = Some(Self::open(path, false)?);
-        }
-        if slot.is_none() {
-            let limited = automatic && thread::available_parallelism().is_ok_and(|n| n.get() >= 9);
-            *slot = Some(Self::open(path, limited)?);
-        }
-        Ok(slot.as_mut().unwrap())
-    }
-    fn run(&mut self, c: &Clip, i: usize) -> Result<Vec<u8>> {
-        let start = std::time::Instant::now();
-        self.input.write_all(&c.detail_input(i)?)?;
-        let mut bytes = vec![0; BYTES];
-        self.output.read_exact(&mut bytes)?;
-        // Ignore initial model setup. Leave a second of headroom per six
-        // seconds of music once the worker is warm.
-        self.slow = self.warm && start.elapsed() > Duration::from_secs(5);
-        self.warm = true;
-        Ok(bytes)
-    }
-}
-impl Drop for Worker {
-    fn drop(&mut self) {
-        let mut child = self.process.lock();
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-}
 #[derive(Clone, Default, Serialize)]
 struct Progress {
     id: Id,
@@ -229,7 +142,8 @@ struct Progress {
     waiting_audio: bool,
     ready: Vec<Span>,
     vocals: Vec<[usize; 2]>,
-    active: Option<usize>,
+    /// Sections in the works.
+    active: Vec<usize>,
     error: Option<String>,
 }
 #[derive(Default)]
@@ -240,9 +154,26 @@ struct Track {
     checked: bool,
     last: Option<Span>,
     requested: Option<std::time::Instant>,
-    manual: bool,
+    /// In a row. A helper can die by itself.
+    failures: usize,
 }
 impl Track {
+    fn show_ready(&mut self, clip: &Clip) {
+        let ready = clip.detail_ranges();
+        if self.progress.ready != ready {
+            self.progress.vocals = clip.vocal_ranges();
+            self.progress.ready = ready;
+        }
+    }
+    /// Done once every section is ready and none is in the works.
+    fn settle(&mut self, c: &Clip) {
+        let p = &mut self.progress;
+        if p.active.is_empty()
+            && matches!(p.ready.as_slice(), [span] if span.from == 0 && span.until as usize == c.detail_len())
+        {
+            p.preparing = false;
+        }
+    }
     fn matches(&self, d: Deck, c: &Arc<Clip>) -> bool {
         self.progress.id == d.id
             && self.progress.rev == d.rev
@@ -272,9 +203,17 @@ struct State {
     turn: usize,
     /// Hold new estimates for this session. Cached audio stays available.
     paused: bool,
-    busy: bool,
-    running: Option<Running>,
-    activity: activity::Meter,
+    /// Best first, planned again ten times a second.
+    queue: VecDeque<Task>,
+    /// Helpers that may work now.
+    limit: usize,
+    running: [Option<Running>; POOL],
+    helpers: [pool::Helper; POOL],
+    /// How many fit in memory.
+    memory: usize,
+    meters: [activity::Meter; POOL],
+    /// Seconds for one section on one helper, lately.
+    pace: Option<f64>,
 }
 pub(super) struct Jobs {
     state: Mutex<State>,
@@ -326,90 +265,27 @@ impl Jobs {
                 && (p.preparing || p.error.is_some() || !p.ready.is_empty() || !p.enabled))
                 .then_some(p)
         });
-        let activity = state
-            .running
-            .as_ref()
-            .filter(|run| !run.cancelled)
-            .map(|_| state.activity.view());
-        json!({"available":self.available,"decks":progress,"activity":activity,"paused":state.paused})
+        json!({"available":self.available,"decks":progress,"activity":state.activity(),"paused":state.paused})
     }
 }
+#[derive(Clone)]
 struct Task {
     side: usize,
     clip: Arc<Clip>,
     page: usize,
     rev: u64,
-    compute: bool,
-    automatic: bool,
 }
-enum Section {
-    Saved,
-    Deferred,
-}
-
 impl Task {
     fn matches(&self, track: &Track) -> bool {
         track.progress.rev == self.rev && track.clip.ptr_eq(&Arc::downgrade(&self.clip))
     }
-
-    fn prepare(
-        &self,
-        target: &Weak<Desk>,
-        worker: &mut Option<Worker>,
-        root: &Path,
-    ) -> Result<Section> {
-        let desk = target.upgrade().context("Session ended")?;
-        // The queue may already have handed us a section when Pause arrives.
-        if desk.stems.state.lock().paused {
-            return Ok(Section::Deferred);
-        }
-        let helper = Worker::acquire(worker, &desk.stems.exe, self.automatic);
-        let mut state = desk.stems.state.lock();
-        // Starting the helper can take time. Accept the section under the
-        // same lock as Pause, then let it finish without holding any locks.
-        if state.paused {
-            return Ok(Section::Deferred);
-        }
-        let helper = helper?;
-        let track = &state.tracks[self.side];
-        ensure!(
-            self.matches(track) && track.progress.preparing,
-            "Preparation stopped"
-        );
-        let child = Arc::downgrade(&helper.process);
-        state.activity.begin(&child);
-        state.running = Some(Running {
-            side: self.side,
-            id: self.clip.id,
-            rev: self.rev,
-            child,
-            cancelled: false,
-        });
-        drop(state);
-        drop(desk);
-        let bytes = helper.run(&self.clip, self.page)?;
-        persist(root, &self.clip, self.page, &bytes)?;
-        Ok(Section::Saved)
+    fn same(&self, other: &Self) -> bool {
+        self.page == other.page && same_audio(&self.clip, &other.clip)
     }
-
-    fn finish(&self, state: &mut State, result: Result<Section>, cancelled: bool) {
-        state.busy = false;
-        let job = &mut state.tracks[self.side];
-        if !self.matches(job) {
-            return;
-        }
-        job.progress.active = None;
-        if cancelled || !job.progress.preparing || matches!(result, Ok(Section::Deferred)) {
-            return;
-        }
-        job.disk.retain(|i| *i != self.page);
-        if let Err(e) = result {
-            job.progress.error = Some(format!("Studio stems stopped ({e})"));
-            job.progress.preparing = false;
-        } else {
-            job.progress.error = None;
-        }
-    }
+}
+/// A room's IDs come from peers, so only local tracks match by theirs.
+fn same_audio(a: &Arc<Clip>, b: &Arc<Clip>) -> bool {
+    Arc::ptr_eq(a, b) || a.id == b.id && !a.remote() && !b.remote()
 }
 
 fn focus(d: Deck) -> usize {
@@ -422,28 +298,6 @@ fn deck_sources(mix: &Mixer, solo: bool) -> (Board, [Option<Arc<Clip>>; DECKS]) 
     } else {
         // Room readiness describes what is playing, even with a queued load.
         (mix.board, mix.clips.clone())
-    }
-}
-fn choose_page(
-    disk: &[usize],
-    target: Option<usize>,
-    at: usize,
-    can_compute: bool,
-) -> Option<(usize, bool)> {
-    if disk.contains(&at) {
-        Some((at, false))
-    } else if let Some(target) = target
-        && disk.contains(&target)
-    {
-        Some((target, false))
-    } else if let Some(target) = target
-        && can_compute
-    {
-        Some((target, true))
-    } else {
-        disk.iter()
-            .min_by_key(|k| k.abs_diff(at))
-            .map(|&page| (page, false))
     }
 }
 fn stem_order(d: Deck, hints: predict::Hints) -> Vec<usize> {
@@ -479,14 +333,16 @@ fn stem_order(d: Deck, hints: predict::Hints) -> Vec<usize> {
     }
     pages
 }
-fn next(c: &Clip, at: usize, order: &[usize]) -> Option<usize> {
+fn next(c: &Clip, at: usize, order: &[usize], taken: &[usize]) -> Option<usize> {
     let count = c.detail_len();
     order
         .iter()
         .copied()
         .chain(at..count)
         .chain(0..at)
-        .find(|&i| i < count && !c.detail_ready(i) && c.detail_input_ready(i))
+        .find(|&i| {
+            i < count && !taken.contains(&i) && !c.detail_ready(i) && c.detail_input_ready(i)
+        })
 }
 fn files(root: &Path, clip: &Clip) -> Vec<usize> {
     let mut pages = vec![];
@@ -525,7 +381,7 @@ impl Desk {
                 .iter()
                 .filter(|t| t.clip.strong_count() > 0)
                 .map(|t| t.progress.id)
-                .chain(st.running.as_ref().map(|r| r.id))
+                .chain(st.running.iter().flatten().map(|r| r.task.clip.id))
                 .map(|id| id.to_string())
                 .collect()
         };
@@ -576,7 +432,6 @@ impl Desk {
             "prepare" => {
                 ensure!(self.stems.available, crate::missing_files(&self.app_dir));
                 ensure!(c.frames() <= LONGEST, "Studio stems: 20 minutes at most");
-                job.manual = true;
                 job.progress.enabled = true;
                 job.progress.preparing = true;
                 job.progress.error = None;
@@ -589,99 +444,6 @@ impl Desk {
         if !solo {
             s.studio_enabled(side, &d, c, job.progress.enabled);
         }
-        Ok(())
-    }
-    fn check_worker(&self) {
-        // The inference thread can be blocked on the pipe while the OS is
-        // busy. Cancellation must work even then, without waiting for it.
-        let Some(mode) = self.mode.try_lock() else {
-            return;
-        };
-        let board = if let Ok(session) = mode.session() {
-            let solo = match session.status.try_lock() {
-                Some(status) => status.role == Actor::Solo,
-                None => return,
-            };
-            let Some(live) = session.live.try_lock() else {
-                return;
-            };
-            Some(deck_sources(&live.mix, solo).0)
-        } else {
-            None
-        };
-        drop(mode);
-        let mut state = self.stems.state.lock();
-        let State {
-            running,
-            tracks,
-            activity,
-            ..
-        } = &mut *state;
-        let Some(run) = running else { return };
-        let deck = board.as_ref().map(|b| b.decks[run.side]);
-        let keep = deck.is_some_and(|d| d.rev == run.rev && d.id == run.id)
-            && tracks[run.side].progress.preparing;
-        // One section keeps four threads busy for seconds, so stop it at once.
-        if !keep || self.health.strained() || !preload::headroom(ABORT_MIB) {
-            run.cancel();
-        } else if !run.cancelled {
-            activity.sample(&run.child);
-        }
-    }
-    pub(super) fn stem_workers(self: &Arc<Self>) -> Result<()> {
-        if !crate::flags::on(crate::flags::Flag::Stems) {
-            return Ok(());
-        }
-        let weak = Arc::downgrade(self);
-        let (tx, rx) = bounded(1);
-        let root = self.root.clone();
-        let target = weak.clone();
-        thread::Builder::new()
-            .name("stem-model".into())
-            .spawn(move || {
-                let mut worker: Option<Worker> = None;
-                if let Some(desk) = target.upgrade() {
-                    desk.trim_stems(false);
-                }
-                loop {
-                    let t: Task = match rx.recv_timeout(Duration::from_secs(10)) {
-                        Ok(t) => t,
-                        Err(RecvTimeoutError::Timeout) => {
-                            worker = None;
-
-                            continue;
-                        }
-                        Err(RecvTimeoutError::Disconnected) => break,
-                    };
-                    let result = t.prepare(&target, &mut worker, &root);
-                    let cancelled = target
-                        .upgrade()
-                        .and_then(|d| d.stems.state.lock().running.take())
-                        .is_some_and(|task| task.cancelled);
-                    if result.is_err() || cancelled {
-                        worker = None
-                    }
-                    let Some(desk) = target.upgrade() else { break };
-                    if matches!(result, Ok(Section::Saved)) && !t.clip.remote() {
-                        desk.trim_stems(false);
-                    }
-                    t.finish(&mut desk.stems.state.lock(), result, cancelled);
-                }
-            })?;
-        thread::Builder::new()
-            .name("stem-queue".into())
-            .spawn(move || {
-                while let Some(desk) = weak.upgrade() {
-                    desk.check_worker();
-                    if let Some(task) = desk.stem_scan()
-                        && tx.try_send(task).is_err()
-                    {
-                        return;
-                    }
-                    drop(desk);
-                    thread::sleep(Duration::from_millis(100));
-                }
-            })?;
         Ok(())
     }
 }

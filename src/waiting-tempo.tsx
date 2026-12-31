@@ -27,7 +27,7 @@ export function WaitingTempo({ song }: { song: Song }) {
   const label = now ? "Analyzing" : "Waiting for analysis";
   return (
     <span
-      className={now ? "libraryBusy" : "libraryBusy waits"}
+      className={now ? "busyRing" : "busyRing waits"}
       role="img"
       aria-label={label}
       data-hint={label}

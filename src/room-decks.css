@@ -61,11 +61,27 @@ button.thinChannel {
   background: #111923;
   align-items: center;
 }
-.thinChannel .vu.vertical {
-  width: 9px;
-  height: 0;
-  flex: 1;
-  margin-bottom: 4px;
+/* As tall as the faders of the open channels, so their levels compare. */
+.channelGain {
+  anchor-name: --channel-gain;
+}
+.thinMeter {
+  position: absolute;
+  inset: 28px 0 4px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+@supports (top: anchor(--channel-gain top)) {
+  .thinMeter {
+    top: anchor(--channel-gain top, 28px);
+    bottom: anchor(--channel-gain bottom, 4px);
+  }
+}
+.thinMeter .vu.vertical {
+  width: 14px;
+  height: auto;
+  margin-block: 6px;
 }
 .roomAudience .roomDeckView {
   min-height: 36px;

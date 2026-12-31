@@ -19,6 +19,14 @@ struct Fake {
     revoked: AtomicBool,
     broken: AtomicU32,
     revision: AtomicU32,
+    /// Asked of `/api/key/more`, its answer, and what the member then allowed.
+    /// Without an answer this is an older service.
+    wanted: Mutex<Value>,
+    offer: Mutex<Option<Value>>,
+    allowed: Mutex<Vec<String>>,
+    /// The connected VRDex account, and how often VRDex itself was read.
+    vrdex: Mutex<Value>,
+    vrdex_reads: AtomicU32,
 }
 type Answer = (u32, String);
 fn json(v: Value) -> Answer {
@@ -64,14 +72,35 @@ impl Fake {
             return plain(401, "unauthorised");
         }
         match path {
-            "/api/key/context" => json(json!({
-                "memberId":"member","displayName":"Test DJ","canContribute":true,
-                "scopes": if self.invited.load(Ordering::SeqCst) {
-                    vec!["playlists:read","playlists:write","agent:chat"]
-                } else {
-                    vec!["playlists:read","playlists:write"]
-                },
-            })),
+            "/api/key/context" => {
+                let mut scopes = vec!["playlists:read".to_owned(), "playlists:write".into()];
+                if self.invited.load(Ordering::SeqCst) {
+                    scopes.push("agent:chat".into());
+                }
+                scopes.extend(self.allowed.lock().clone());
+                let mut context = json!({
+                    "memberId":"member","displayName":"Test DJ","canContribute":true,
+                    "scopes":scopes,
+                });
+                let vrdex = self.vrdex.lock().clone();
+                if !vrdex.is_null() {
+                    context["vrdex"] = vrdex;
+                }
+                json(context)
+            }
+            "/api/vrdex/choose" => {
+                let mut vrdex = self.vrdex.lock();
+                vrdex["chosen"] = body["profileId"].clone();
+                json(vrdex.clone())
+            }
+            "/api/key/more" => {
+                *self.wanted.lock() = body["scopes"].clone();
+                // A test may hold this answer back.
+                match self.offer.lock().clone() {
+                    Some(offer) => json(offer),
+                    None => plain(404, "No matching routes found"),
+                }
+            }
             "/api/agent/access" => json(json!({"enabled": self.invited.load(Ordering::SeqCst)})),
             "/api/agent/step" => {
                 if self.invited.load(Ordering::SeqCst) {
@@ -131,6 +160,10 @@ fn serve(fake: Arc<Fake>) -> Url {
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
             let path = first.split(' ').nth(1).unwrap();
+            let (path, query) = path.split_once('?').unwrap_or((path, ""));
+            if query == "vrdex=refresh" {
+                fake.vrdex_reads.fetch_add(1, Ordering::SeqCst);
+            }
             let body = serde_json::from_slice(&body).unwrap_or_default();
             let (status, text) = fake.answer(path, &bearer, &body);
             write!(
@@ -155,7 +188,7 @@ fn local(url: &Url, body: Option<&[u8]>, token: Option<&str>, _: usize) -> Resul
         stream,
         "{} {} HTTP/1.1\r\n{}Content-Length: {}\r\n\r\n",
         if body.is_some() { "POST" } else { "GET" },
-        url.path(),
+        &url[url::Position::BeforePath..url::Position::AfterQuery],
         token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n")),
         body_bytes.len()
     )?;
@@ -236,6 +269,165 @@ fn assistant_is_bound_to_the_current_scoped_member_and_live_invitation() -> Resu
     Ok(())
 }
 
+#[test]
+fn the_connected_vrdex_account_is_read_and_chosen_here() -> Result<()> {
+    let fake = Arc::new(Fake::default());
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("Selecta.signin");
+    let s = session(&fake, Some(file.clone()));
+    approved(&fake, &s);
+    // Signed in, and the service named no connection.
+    assert_eq!(ask(&s, json!({"op":"session"}))?["vrdex"], Value::Null);
+    assert!(ask(&s, json!({"op":"session"}))?.get("vrdex").is_some());
+    let link = json!({"state":"connected","chosen":null,"profiles":[
+        {"id":"p1","slug":"test-dj","name":"Test DJ","type":"person","public":true},
+        {"id":"p2","slug":"other-dj","name":"Other DJ","type":"person","public":true},
+    ]});
+    *fake.vrdex.lock() = link.clone();
+    assert_eq!(ask(&s, json!({"op":"account"}))?["vrdex"], link);
+    assert_eq!(fake.vrdex_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(ask(&s, json!({"op":"vrdex_refresh"}))?["vrdex"], link);
+    assert_eq!(fake.vrdex_reads.load(Ordering::SeqCst), 1);
+    let chosen = ask(&s, json!({"op":"vrdex_choose","profileId":"p2"}))?;
+    assert_eq!(chosen["vrdex"]["chosen"], "p2");
+    // Nothing about it is kept with the sign-in. After a restart it is
+    // unknown until the service answers, which is not the same as none.
+    let next = session(&fake, Some(file));
+    if next.active() {
+        assert!(ask(&next, json!({"op":"session"}))?.get("vrdex").is_none());
+    }
+    // Another program learns nothing about it.
+    assert!(ask(&s, json!({"op":"status"}))?.get("vrdex").is_none());
+    Ok(())
+}
+
+fn offer(scopes: Value) -> Option<Value> {
+    Some(json!({"scopes":scopes,"token":"seal.proof","expiresAt":0}))
+}
+const CHAT: [&str; 1] = ["agent:chat"];
+#[test]
+fn a_permission_is_added_to_the_same_sign_in() -> Result<()> {
+    let fake = Arc::new(Fake::default());
+    let s = session(&fake, None);
+    approved(&fake, &s);
+    // An older service has nothing to add, and the account still opens.
+    let state = ask(&s, json!({"op":"account"}))?;
+    assert_eq!(
+        (&state["name"], &state["more"]),
+        (&json!("Test DJ"), &json!([]))
+    );
+    *fake.offer.lock() = offer(json!(CHAT));
+    let state = ask(&s, json!({"op":"account"}))?;
+    assert_eq!(state["more"], json!(CHAT));
+    let wanted = fake.wanted.lock().clone();
+    assert!(wanted.as_array().unwrap().contains(&json!("vault:read")));
+    assert!(
+        !wanted
+            .as_array()
+            .unwrap()
+            .contains(&json!("playlists:read"))
+    );
+    assert_eq!(ask(&s, json!({"op":"session"}))?["more"], json!(CHAT));
+    // Another program learns nothing about it, and the page stays in here.
+    assert_eq!(
+        ask(&s, json!({"op":"status"}))?,
+        json!({"configured":true,"lab":false,"vault":false})
+    );
+    assert!(!state.to_string().contains("seal.proof"));
+    let page = s.allow_page(&json!({"scopes":CHAT}))?;
+    assert_eq!(*fake.wanted.lock(), json!(CHAT));
+    assert_eq!(page.path(), "/library/keys/allow");
+    assert_eq!(page.query(), Some("request=seal.proof&return=desktop"));
+    // Asking changes nothing until the member allows it in the browser.
+    assert!(s.assistant("member", None).is_err());
+    let signed_in = fake.asked.lock().clone();
+    fake.allowed.lock().push("agent:chat".into());
+    *fake.offer.lock() = offer(json!([]));
+    let state = ask(&s, json!({"op":"account"}))?;
+    assert!(
+        state["scopes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(CHAT[0]))
+    );
+    assert_eq!(state["more"], json!([]));
+    assert_eq!(s.assistant("member", None)?["enabled"], false);
+    assert_eq!(*fake.asked.lock(), signed_in);
+    Ok(())
+}
+#[test]
+fn only_a_sound_offer_for_a_known_permission_opens_the_browser() {
+    let fake = Arc::new(Fake::default());
+    let s = session(&fake, None);
+    let allow = |scopes: Value| {
+        s.allow_page(&json!({"scopes":scopes}))
+            .unwrap_err()
+            .to_string()
+    };
+    *fake.offer.lock() = offer(json!(CHAT));
+    assert!(allow(json!(CHAT)).contains("Sign in"));
+    approved(&fake, &s);
+    for scopes in [
+        json!(["library:write"]),
+        json!(["agent:chat", "library:write"]),
+        json!([]),
+        json!("agent:chat"),
+        json!([1]),
+        Value::Null,
+    ] {
+        assert!(allow(scopes).contains("Unknown"));
+    }
+    assert_eq!(*fake.wanted.lock(), Value::Null);
+    for bad in [
+        json!({"scopes":CHAT}),
+        json!({"scopes":CHAT,"token":"seal"}),
+        json!({"scopes":CHAT,"token":"seal."}),
+        json!({"scopes":CHAT,"token":"a.b.c"}),
+        json!({"scopes":CHAT,"token":"seal.pro&of"}),
+        json!({"scopes":CHAT,"token":format!("a.{}", "b".repeat(1023))}),
+        json!({"scopes":["agent:chat","library:write"],"token":"seal.proof"}),
+        json!({"scopes":"agent:chat","token":"seal.proof"}),
+        json!({}),
+    ] {
+        *fake.offer.lock() = Some(bad);
+        assert!(allow(json!(CHAT)).contains("invalid"));
+        let state = ask(&s, json!({"op":"account"})).unwrap();
+        assert_eq!(state["more"], json!([]));
+    }
+    *fake.offer.lock() = offer(json!([]));
+    assert_eq!(allow(json!(CHAT)), "Your Selecta account can’t allow this.");
+}
+#[test]
+fn an_offer_ends_with_the_sign_in_it_was_for() {
+    let fake = Arc::new(Fake::default());
+    let s = session(&fake, None);
+    approved(&fake, &s);
+    *fake.offer.lock() = offer(json!(CHAT));
+    ask(&s, json!({"op":"account"})).unwrap();
+    // Signed out while the service was still answering.
+    for page in [false, true] {
+        let held = fake.offer.lock();
+        *fake.wanted.lock() = Value::Null;
+        thread::scope(|scope| {
+            let late = scope.spawn(|| {
+                if page {
+                    s.allow_page(&json!({"scopes":CHAT})).is_err()
+                } else {
+                    let state = ask(&s, json!({"op":"account"})).unwrap();
+                    state["configured"] == false && state["more"].is_null()
+                }
+            });
+            settles(|| !fake.wanted.lock().is_null());
+            s.forget(&mut s.state.lock()).unwrap();
+            drop(held);
+            assert!(late.join().unwrap());
+        });
+        assert!(!s.active());
+        approved(&fake, &s);
+        assert_eq!(ask(&s, json!({"op":"session"})).unwrap()["more"], json!([]));
+    }
+}
+
 fn settles(what: impl Fn() -> bool) {
     for _ in 0..100 {
         if what() {
@@ -299,7 +491,7 @@ fn an_unanswered_or_cancelled_sign_in_gives_its_key_back() {
     ask(&s, json!({"op":"sign_in"})).unwrap();
     fake.expired.store(true, Ordering::SeqCst);
     let e = ask(&s, json!({"op":"poll"})).unwrap_err().to_string();
-    assert!(e.contains("not approved in time"), "{e}");
+    assert!(e.contains("has expired"), "{e}");
     fake.expired.store(false, Ordering::SeqCst);
     ask(&s, json!({"op":"sign_in"})).unwrap();
     // Approved in the browser just as the member cancelled here.
@@ -347,6 +539,62 @@ fn a_kept_sign_in_survives_a_restart_and_an_expired_one_does_not() {
     fs::write(&file, b"from another computer").unwrap();
     assert!(!session(&fake, Some(file.clone())).active() && !file.exists());
 }
+#[cfg(windows)]
+#[test]
+fn a_portable_copy_stays_signed_in_when_its_app_files_are_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    let copy = |name: &str| {
+        let app = folder.path().join(name);
+        fs::create_dir(&app).unwrap();
+        fs::write(app.join("Selecta.exe"), "one").unwrap();
+        assert!(!selecta_room::version::installed(&app));
+        let root = selecta_room::version::data_dir(&app);
+        fs::create_dir(&root).unwrap();
+        (app, root)
+    };
+    let opened = |root: &Path| {
+        let services = crate::services::Services::new(root, "");
+        services
+            .handle("selecta", &json!({"op":"session"}))
+            .unwrap()
+    };
+    let (app, root) = copy("Portable");
+    assert_eq!(opened(&root)["configured"], false);
+    let fake = Arc::new(Fake::default());
+    fake.invited.store(true, Ordering::SeqCst);
+    let first = session(&fake, Some(root.join("Selecta.signin")));
+    approved(&fake, &first);
+    first.close();
+    for build in ["one", "two"] {
+        fs::write(app.join("Selecta.exe"), build).unwrap();
+        let state = opened(&root);
+        assert_eq!(state["configured"], true, "{build}");
+        let scopes = state["scopes"].as_array().unwrap();
+        assert!(scopes.contains(&json!("agent:chat")), "Ask after {build}");
+    }
+
+    // A second copy for the same Windows account uses the same key. Nothing
+    // renews it, so neither can lock the other out by reading the account.
+    let (_, other) = copy("Second");
+    fs::copy(root.join("Selecta.signin"), other.join("Selecta.signin")).unwrap();
+    let [one, two] = [&root, &other].map(|r| session(&fake, Some(r.join("Selecta.signin"))));
+    for s in [&one, &two, &one] {
+        ask(s, json!({"op":"account"})).unwrap();
+        assert_eq!(s.assistant("member", None).unwrap()["enabled"], true);
+    }
+    two.close();
+    assert_eq!(one.assistant("member", None).unwrap()["enabled"], true);
+    // Signing out ends the key itself, so it ends both.
+    ask(&two, json!({"op":"disconnect"})).unwrap();
+    assert!(ask(&one, json!({"op":"account"})).is_err() && !one.active());
+
+    // A rehearsal keeps nothing, even a file that is already there.
+    let (_, lab) = copy("Rehearsal");
+    fs::write(lab.join(".isolated"), "").unwrap();
+    fs::write(lab.join("Selecta.signin"), "kept").unwrap();
+    assert_eq!(opened(&lab)["configured"], false);
+    assert_eq!(fs::read(lab.join("Selecta.signin")).unwrap(), b"kept");
+}
 #[test]
 fn a_session_only_sign_in_ends_with_the_app() {
     let fake = Arc::new(Fake::default());
@@ -377,10 +625,7 @@ fn refusals_say_what_to_do_and_keep_their_reason() {
     assert_eq!((status, code.as_deref()), (409, Some("revisionConflict")));
     assert_eq!(fake.revision.load(Ordering::SeqCst), 1);
     let (status, _, words) = refused(s.post("api/tracks", &json!({})).unwrap_err());
-    assert!(
-        status == 403 && words.contains("sign in again and allow"),
-        "{words}"
-    );
+    assert!(status == 403 && words.contains("choose Allow"), "{words}");
     let gone = s.post("api/playlists/revision", &json!({})).unwrap_err();
     let (_, code, words) = refused(gone);
     assert_eq!(code.as_deref(), Some("notFound"));
@@ -394,7 +639,14 @@ fn refusals_say_what_to_do_and_keep_their_reason() {
 #[test]
 fn a_test_profile_never_signs_in() {
     let s = Session::new(false, None);
-    for op in ["sign_in", "poll", "account", "open_page", "release"] {
+    for op in [
+        "sign_in",
+        "poll",
+        "account",
+        "open_page",
+        "allow",
+        "release",
+    ] {
         assert!(s.handle(&Mode::Offline, &json!({"op":op})).is_err());
     }
     assert!(!s.active());

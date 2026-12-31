@@ -10,25 +10,34 @@ impl Desk {
     /// Whether a jump from the controller would be heard now.
     pub(crate) fn on_air(&self) -> bool {
         let mode = self.mode.lock();
-        mode.session().is_ok_and(|s| {
-            self.audio.input_live() || s.status.lock().with_djs() || !silent(&s.live.lock())
-        })
+        mode.session().is_ok_and(|s| self.sounds(s))
+    }
+    fn sounds(&self, s: &Session) -> bool {
+        self.audio.input_live() || s.status.lock().with_djs() || !silent(&s.live.lock())
+    }
+    /// Whether a new session is still silent. None until it takes moves.
+    pub(crate) fn starts_quiet(&self) -> Option<bool> {
+        let mode = self.mode.try_lock()?;
+        let Ok(s) = mode.session() else {
+            return Some(false);
+        };
+        let online = s.status.lock().online;
+        online.then(|| !self.sounds(s))
     }
     /// An audio switch nobody confirmed must not cut sound. `strict` also
-    /// protects a room or a recording the DJ started. An automatic one carries
-    /// on through a switch. An output that already stopped loses nothing.
+    /// protects a recording the DJ started. An automatic one carries on
+    /// through a switch, and so does a room. An output that already stopped loses nothing.
     pub(in crate::desk) fn interruptible(&self, s: &Session, strict: bool) -> Result<()> {
         if !self.audio.status.lock().running {
             return Ok(());
         }
-        let solo = s.status.lock().role == Actor::Solo;
         let input = self.audio.input_live();
         let live = s.live.lock();
         // The interface looks for this sentence to ask the DJ.
         ensure!(
             !input
                 && silent(&live)
-                && (!strict || (solo && live.recorder.as_ref().is_none_or(|r| r.automatic))),
+                && (!strict || live.recorder.as_ref().is_none_or(|r| r.automatic)),
             "Something started playing or recording. Audio unchanged."
         );
         Ok(())
@@ -71,7 +80,7 @@ impl Desk {
             }
             _ => midi::board_axis(name, i, board),
         };
-        let held = d.held_bpm.filter(|_| name == "pitch");
+        let held = d.pickup_bpm().filter(|_| name == "pitch");
         let held = held.map(|bpm| ((bpm / d.marks.bpm - 1.) * 100. / d.range + 1.) / 2.);
         target.is_none_or(|target| self.midi.take_axis(port, g, target, held))
     }

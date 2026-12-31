@@ -14,12 +14,13 @@ function progress(s: LibraryWork) {
   const { grids, library_paused, library_scanning } = s;
   if (library_paused) {
     if (grids?.now && !grids.paused) return "Finishing current track";
-    if (library_scanning) return "Pausing folder scan";
+    if (library_scanning) return "Pausing…";
     if (s.importing.active) return "Paused · Import continues";
     return "Paused";
   }
   if (grids && !grids.paused)
     return `Analyzing tracks · ${grids.done}/${grids.total}`;
+  if (library_scanning === "matches") return "Matching recordings";
   if (library_scanning) return "Scanning music folders";
   if (!grids) return "Idle";
   return s.importing.active ? "Waiting for import" : "Waiting for resources";

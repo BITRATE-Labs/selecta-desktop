@@ -84,6 +84,7 @@ impl Desk {
             saving.1 = takes::detach(&mut s.live.lock());
         }
         self.practice(&mut mode, session);
+        self.midi.new_session();
         if startup {
             return Ok(json!(mode.session()?.status.lock().invite));
         }

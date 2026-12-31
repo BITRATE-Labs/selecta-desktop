@@ -1,12 +1,19 @@
+import { withCredit } from "./display-credits";
 import {
   useRef,
-  useState,
   useEffect,
   useLayoutEffect,
   useSyncExternalStore,
   useMemo,
 } from "react";
-import type { Library, Song, Snapshot } from "./api";
+import {
+  roomTrack,
+  type Deck,
+  type Library,
+  type RoomCard,
+  type Song,
+  type Snapshot,
+} from "./api";
 import { mayFinishArtwork, mayScan } from "./activity";
 import { checkCredits } from "./credit-checks";
 import { checkCovers, validateCoverMatches } from "./cover";
@@ -14,12 +21,18 @@ import type { CoverStats } from "./artwork-scan";
 import { countTrack, emptyHealth, type LibraryHealth } from "./library-health";
 import { libraryReport } from "./library-report";
 import { libraryReporter } from "./analytics-runtime";
-import { creditGaps } from "./metadata-cleanup";
+import {
+  buildKnownArtists,
+  creditGaps,
+  type KnownArtists,
+} from "./metadata-cleanup";
 import { useSetting } from "./settings-store";
 import { tagKey } from "./local-tags";
-import { listingIndex, savedListings } from "./beatport-listings";
+import { listingIndex, savedListings, type Listing } from "./beatport-listings";
 import {
   catalogHints,
+  cleanNames,
+  savedNames,
   scanSongs,
   measureEnergy,
   project,
@@ -29,7 +42,23 @@ import {
 } from "./enrichment-data";
 
 type Rows = Map<string, Enrichment>;
-let rows: Rows = new Map();
+// Everything known about the tracks, by track. A row, a deck and a reloaded
+// library all take the shown title and artist from here as they are drawn.
+let known = {
+  rows: new Map() as Rows,
+  listings: new Map<string, Listing[]>(),
+};
+const watchers = new Set<() => void>();
+function show(change: Partial<typeof known> = {}) {
+  known = { ...known, ...change };
+  for (const watcher of watchers) watcher();
+}
+function watch(watcher: () => void) {
+  watchers.add(watcher);
+  return () => {
+    watchers.delete(watcher);
+  };
+}
 const listeners = new Set<() => void>();
 let state = {
   progress: "Waiting for the library",
@@ -108,7 +137,7 @@ async function save(changes: Rows, obsolete: string[] = []) {
           for (const key of keys.slice(i, i + 128)) {
             // A new scan or waveform may have superseded this batch while idle.
             const row = changes.get(key);
-            if (rows.get(key) !== row) continue;
+            if (known.rows.get(key) !== row) continue;
             if (row) store.put(row, key);
             else store.delete(key);
           }
@@ -123,14 +152,63 @@ async function save(changes: Rows, obsolete: string[] = []) {
     report({ storageError: true });
   }
 }
-function projectAgain(
-  projected: WeakMap<Song, Song>,
-  song: Song,
-  row: Enrichment,
+let opening: Promise<void> | undefined;
+/** The first library waits for this, so no track starts with its old name. */
+export function openKnownTracks() {
+  return (opening ??= readRows().then(
+    (rows) => show({ rows }),
+    () => report({ storageError: true }),
+  ));
+}
+
+type Bindings = NonNullable<Library["catalog"]>["native_ids"];
+const cleaned = new WeakMap<Song, ReturnType<typeof cleanNames>>();
+/** Tracks with their shown credits, tags and listings. One without an answer
+ * yet, as after a download or with a new title, is cleaned at once. */
+function withKnown(
+  songs: Song[],
+  { rows, listings }: typeof known,
+  bindings: Bindings,
 ) {
-  const beatportListings = projected.get(song)?.beatportListings;
-  const view = project(song, row);
-  projected.set(song, beatportListings ? { ...view, beatportListings } : view);
+  let artists: KnownArtists | undefined;
+  function clean(song: Song) {
+    let names = cleaned.get(song);
+    if (!names) {
+      if (!artists) buildKnownArtists(songs, (artists = new Map()));
+      cleaned.set(song, (names = cleanNames(song, artists)));
+    }
+    return names;
+  }
+  // A linked row becomes a file of its own when it is first played.
+  const linked = new Map<string, string>();
+  for (const key in bindings) linked.set(bindings[key].id, key);
+  return songs.map((song) => {
+    const key = tagKey(song);
+    const from = linked.get(song.id);
+    const row =
+      rows.get(key) ??
+      (from ? rows.get(JSON.stringify([from, song.path])) : undefined);
+    const view = project(song, row, () => clean(song));
+    const beatportListings = listings.get(key);
+    return beatportListings ? { ...view, beatportListings } : view;
+  });
+}
+
+/** A deck's track from its room or recording card, by the name it has here. */
+export function cardTrack(card: RoomCard, deck: Deck) {
+  const song = roomTrack(card, deck);
+  if (card.masked) return song;
+  const saved = savedNames(known.rows.get(card.id), (credits) => {
+    const [title, artist] = JSON.parse(credits);
+    return title === card.title && artist === card.artist;
+  });
+  const clean = cleanNames({ ...song, remote: undefined });
+  return withCredit(
+    song,
+    saved?.title ?? clean.title,
+    saved?.artist ?? clean.artist,
+    saved?.versionLabel,
+  );
 }
 
 async function review(
@@ -138,26 +216,24 @@ async function review(
   signal: AbortSignal,
   ready: () => boolean,
   health: LibraryHealth,
-  projected: WeakMap<Song, Song>,
-  redraw: () => void,
 ) {
   let batch: Rows = new Map();
   let dirty = false;
   await checkCredits(songs, signal, {
     ready,
-    current: (key) => rows.get(key),
+    current: (key) => known.rows.get(key),
     wait: (busy) =>
       busy ? new Promise<void>((resolve) => setTimeout(resolve, 1000)) : idle(),
     accept(song, key, row) {
-      rows.set(key, row);
+      const old = project(song, known.rows.get(key));
+      known.rows.set(key, row);
       batch.set(key, row);
       health.model_checked++;
       if (row.model?.versionLabel) {
         const before = emptyHealth(),
           after = emptyHealth();
-        countTrack(before, song, projected.get(song) ?? song, false);
-        projectAgain(projected, song, row);
-        countTrack(after, song, projected.get(song)!, true);
+        countTrack(before, song, old, false);
+        countTrack(after, song, project(song, row), true);
         health.versions_labeled +=
           after.versions_labeled - before.versions_labeled;
         dirty = true;
@@ -165,7 +241,7 @@ async function review(
     },
     async persist() {
       if (!signal.aborted) {
-        if (dirty) redraw();
+        if (dirty) show();
         report({ health: { ...health } });
       }
       dirty = false;
@@ -193,7 +269,7 @@ export function useEnrichment(lib: Library, snapshot?: Snapshot) {
   const paused = !!snapshot?.library_paused;
   const pairs = lib.recording_matches;
   const enabled = useSetting("labs.enrichment");
-  const [view, update] = useState<{ projected: WeakMap<Song, Song> }>();
+  const current = useSyncExternalStore(watch, () => known);
   const songs = lib.songs,
     shelf = lib.catalog?.beatport,
     references = lib.catalog?.playlist_references;
@@ -202,7 +278,6 @@ export function useEnrichment(lib: Library, snapshot?: Snapshot) {
   }, [enabled, songs, pairs]);
   useEffect(() => {
     if (!enabled || !songs.length) {
-      update(undefined);
       report({
         progress: "Waiting for the library",
         health: undefined,
@@ -223,7 +298,6 @@ export function useEnrichment(lib: Library, snapshot?: Snapshot) {
     };
     let timer: number | undefined;
     const ctrl = new AbortController();
-    const projected = new WeakMap<Song, Song>();
     const pending = new Map<string, Uint8Array>();
     const byId = new Map<string, Song>();
     let ready = false;
@@ -239,16 +313,15 @@ export function useEnrichment(lib: Library, snapshot?: Snapshot) {
           const song = byId.get(id);
           if (!song) continue;
           const key = tagKey(song);
-          const next = measureEnergy(song, bins, rows.get(key));
+          const next = measureEnergy(song, bins, known.rows.get(key));
           if (next) {
-            rows.set(key, next);
+            known.rows.set(key, next);
             additions.set(key, next);
-            projectAgain(projected, song, next);
           }
         }
         pending.clear();
         if (additions.size) {
-          update({ projected });
+          show();
           void save(additions);
         }
       });
@@ -259,13 +332,10 @@ export function useEnrichment(lib: Library, snapshot?: Snapshot) {
     }
     waveformObservers.add(observe);
     async function scan() {
-      const previous = rows.size
-        ? rows
-        : await readRows().catch(() => {
-            report({ storageError: true });
-            return new Map<string, Enrichment>();
-          });
+      await openKnownTracks();
       if (ctrl.signal.aborted) return;
+      const previous = known.rows;
+      const listings = new Map(known.listings);
       const findListings = listingIndex(
         savedListings(shelf, references, songs),
         shelf,
@@ -291,22 +361,16 @@ export function useEnrichment(lib: Library, snapshot?: Snapshot) {
           if (!song.remote) byId.set(song.id, song);
           const entries = findListings(song);
           if (entries.length === 1) matched++;
-          if (entries.length)
-            projected.set(song, {
-              ...project(song, row),
-              beatportListings: entries,
-            });
-          else if (row) projected.set(song, project(song, row));
-          const view = projected.get(song) ?? song;
-          countTrack(health, song, view, !!row?.model);
+          if (entries.length) listings.set(tagKey(song), entries);
+          else listings.delete(tagKey(song));
+          countTrack(health, song, project(song, row), !!row?.model);
           if (!row?.model) {
             (needsReview(song, row) ? first : rest).push(song);
           }
         },
       );
       if (!next) return;
-      rows = next;
-      update({ projected });
+      show({ rows: next, listings });
       report({
         progress: matched ? matched.toLocaleString() + " Beatport matches" : "",
         health: { ...health },
@@ -342,14 +406,9 @@ export function useEnrichment(lib: Library, snapshot?: Snapshot) {
           }
         })
         .catch(failed);
-      void review(
-        first.concat(rest),
-        ctrl.signal,
-        readyForMore,
-        health,
-        projected,
-        () => update({ projected }),
-      ).catch(failed);
+      void review(first.concat(rest), ctrl.signal, readyForMore, health).catch(
+        failed,
+      );
     }
     void scan().catch(() => {
       if (!ctrl.signal.aborted) report({ progress: "Scan stopped" });
@@ -360,12 +419,10 @@ export function useEnrichment(lib: Library, snapshot?: Snapshot) {
       clearTimeout(timer);
     };
   }, [enabled, paused, songs, shelf, references, pairs]);
+  const bindings = lib.catalog?.native_ids;
   const projected = useMemo(
-    () =>
-      enabled && view
-        ? songs.map((song) => view.projected.get(song) ?? song)
-        : songs,
-    [songs, view, enabled],
+    () => (enabled ? withKnown(songs, current, bindings) : songs),
+    [songs, current, bindings, enabled],
   );
   return useMemo(
     () => (projected === lib.songs ? lib : { ...lib, songs: projected }),
@@ -453,7 +510,7 @@ export function EnrichmentSettings() {
 }
 export function useFindings(song?: Song) {
   const enabled = useSetting("labs.enrichment");
-  return enabled && song ? rows.get(tagKey(song)) : undefined;
+  return enabled && song ? known.rows.get(tagKey(song)) : undefined;
 }
 export function Findings({ row }: { row: Enrichment }) {
   return (

@@ -464,7 +464,7 @@ fn now_ms() -> u64 {
 /// Full by key. `/access` only lowers the level.
 fn route_level(method: &str, path: &str) -> Option<(Level, bool)> {
     Some(match path {
-        "settings" if method == "POST" => (Level::Play, true),
+        "settings" | "visuals" if method == "POST" => (Level::Play, true),
         "sharing" | "playlists" | "dialog" if method == "POST" => (Level::Full, true),
         "state" | "controls" | "library" | "events" | "ui" | "visuals" | "room" | "settings"
         | "playlists" | "dialog" => (Level::Watch, false),

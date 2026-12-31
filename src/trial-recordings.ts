@@ -4,6 +4,7 @@ import {
   ab,
   area,
   check,
+  chooseKey,
   click,
   cueSecondDeck,
   input,
@@ -117,7 +118,9 @@ async function rapidLoads(
   check(Math.abs(pair.wait! - 16) < 0.001, "16 bar countdown");
   notes.pair = ab(pair).map((d) => d.id);
   await click("edit0");
-  input(document.querySelector<HTMLInputElement>('input[name="key"]')!, "Am");
+  await click("editor-info");
+  chooseKey("8A");
+  await click("editor-grid");
   input(
     document.querySelector<HTMLInputElement>('input[name="cue"]')!,
     "0.125",
