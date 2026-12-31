@@ -1,5 +1,6 @@
 import { creditOf } from "./display-credits";
-import { TrackHandle } from "./track-handle";
+import { here } from "./crate";
+import { OpenDeck, TrackHandle } from "./track-handle";
 import { SnapLine, type OverviewPointer } from "./snap-line";
 import type { DetailCalls } from "./call-positions";
 import { defaultValue } from "./settings-values";
@@ -21,6 +22,7 @@ import {
   wavePoints,
   waveNotes,
   waveSections,
+  dropStarts,
   mixHint,
   type MixMark,
   nearestNote,
@@ -47,6 +49,7 @@ import {
 import type { Layout } from "./layout";
 import { deckColor, vocalHues, rulerHues } from "./room-colors";
 import { colorValue } from "./color-value";
+import { markVars, roles, whole } from "./indicators";
 import { useRoomPalette } from "./theme-session";
 import { Icon } from "./icons";
 import {
@@ -123,6 +126,8 @@ function useWaveMarkers(
     [rows, view.autoCues, view.trackPhrases, overview, d.length, beat],
   );
   const { mine, source, notes: privateNotes } = song ?? {};
+  // Compare the places, not the list. A new list alone keeps the hint open.
+  const drops = overview ? "" : dropStarts(sections).join();
   const notes = useMemo(
     () =>
       view.markers
@@ -132,9 +137,11 @@ function useWaveMarkers(
             bounds[1],
             span,
             overview,
+            undefined,
+            drops ? drops.split(",").map(Number) : [],
           )
         : [],
-    [mine, source, privateNotes, bounds, span, overview, view.markers],
+    [mine, source, privateNotes, bounds, span, overview, view.markers, drops],
   );
   // Keep the original, possibly long, text out of the animation messages.
   const tagsToPaint = useMemo(
@@ -150,6 +157,8 @@ function useWaveMarkers(
         note: n.note,
         head: n.head,
         width: n.width,
+        left: n.left,
+        role: n.role,
       })),
     [notes],
   );
@@ -203,7 +212,7 @@ function useWaveHint<T>(
       return;
     }
     const [name, ...lines] = nearest.hint.split("\n");
-    const heading = name + " · " + clock(nearest.at, true);
+    const heading = name + " · " + clock(nearest.at);
     const body = lines.join("\n");
     show({
       notes,
@@ -293,6 +302,7 @@ export function Wave({
   const node = useRef<HTMLDivElement>(null);
   const snapPointer = useRef<OverviewPointer>(null);
   const openCueMenu = useContext(OpenCueMenu);
+  const openDeck = useContext(OpenDeck);
   const startPos = useRef(0);
   const screen = useRef<Screen | null>(null);
   const [calls, setCalls] = useState<DetailCalls>();
@@ -370,7 +380,9 @@ export function Wave({
 
   const text = useTextScale();
   const scale = window.devicePixelRatio || 1;
-  const fallback = overview ? 0 : pos;
+  // The needle stands on a whole pixel, the one the painter gives it.
+  const half = (whole(roles.needle.width, scale) >> 1) / scale;
+  const headLeft = Math.round(bounds[0] * playhead * scale) / scale - half;
   const past = useRef<HTMLSpanElement>(null);
   const needle = useRef<HTMLSpanElement>(null);
   const marks = useRef<HTMLCanvasElement>(null);
@@ -401,7 +413,7 @@ export function Wave({
       const x = Math.round(at * bounds[0] * scale) / scale;
       if (x === last) return;
       last = x;
-      line.style.transform = "translate3d(" + (x - 1) + "px,0,0)";
+      line.style.transform = "translate3d(" + (x - half) + "px,0,0)";
       shade.style.transform = "scaleX(" + x / bounds[0] + ")";
     };
     const stop = listenWaves(state.paint);
@@ -409,7 +421,7 @@ export function Wave({
       stop();
       state.paint = undefined;
     };
-  }, [overview, length, id, rev, fixed, i, bounds, scale]);
+  }, [overview, length, id, rev, fixed, i, bounds, scale, half]);
   useLayoutEffect(() => {
     const s = new Screen(node.current!, marks.current);
     screen.current = s;
@@ -425,7 +437,7 @@ export function Wave({
         id: d.id,
         rev: d.rev,
         length: d.length,
-        pos: overview ? 0 : fallback,
+        pos,
         fixed,
         w: bounds[0],
         h: bounds[1],
@@ -437,7 +449,7 @@ export function Wave({
         grid,
         color,
         cue,
-        calls: readonly || fixed || overview ? undefined : calls,
+        calls: readonly || fixed ? undefined : calls,
         markers: view.markers,
         half: overview || view.half,
         sections,
@@ -460,7 +472,7 @@ export function Wave({
     );
   }, [
     fixed,
-    fallback,
+    pos,
     i,
     d.id,
     d.rev,
@@ -644,7 +656,7 @@ export function Wave({
       <SnapLine
         side={i}
         pointer={overview ? snapPointer : undefined}
-        detailCalls={overview ? undefined : setCalls}
+        publish={setCalls}
         overview={overview}
         width={bounds[0]}
         span={overview ? length : span}
@@ -686,7 +698,7 @@ export function Wave({
         <span
           ref={needle}
           style={{
-            left: overview ? 0 : playhead * 100 + "%",
+            left: overview ? 0 : headLeft,
             color: needleColor,
           }}
           className="needle"
@@ -733,6 +745,7 @@ export function Wave({
   return (
     <div
       {...surfaceAttributes()}
+      style={markVars(scale)}
       onPointerLeave={() => {
         hintHover();
         snapPointer.current?.move();
@@ -740,6 +753,8 @@ export function Wave({
       }}
       onWheel={() => show(undefined)}
       onContextMenu={(e) => {
+        if (openDeck && (e.target as Element).closest(".waveIdentity"))
+          return openDeck({ deck: i, at: here(e) });
         if (
           !openCueMenu ||
           readonly ||

@@ -71,7 +71,7 @@ macro_rules! descriptions {
 descriptions! {
     Select => (r("select", D, "load", None, "reject", true, "Load {id}. Prefer POST /load"), Some("load")),
     Unload => (r("unload", D, "press", Some((0., 1.)), "reject", true,
-        "Eject your deck, also in a room; 1 ejects a playing deck, solo only, if live eject is on"), Some("load")),
+        "Eject your deck, also in a room; 1 ejects a playing deck if live eject is on and no other DJ is here"), Some("load")),
     Ready => (r("ready", D, "frames", None, "reject", false,
         "Internal: the engine reports a decoded edit"), None),
     Claim => (r("claim", D, "press", None, "reject", false, "Deck handoff between DJs"), None),
@@ -152,9 +152,9 @@ descriptions! {
         "0 off, 1 master, 2+n follow deck n (0-based)"), Some("sync")),
     TempoMaster => (r("tempo_master", D, "toggle", None, "reject", true,
         "Make this deck the tempo source"), Some("syncmaster")),
-    ResetPitch => (r("reset_pitch", D, "press", None, "reject", true, "Tempo to zero"), Some("reset")),
+    ResetPitch => (r("reset_pitch", D, "press", None, "reject", true, "Own tempo, off Sync"), Some("reset")),
     TempoLock => (r("tempo_lock", D, "toggle", None, "reject", true,
-        "Lock tempo fader at zero"), Some("reset")),
+        "Tempo reset: own tempo, off Sync, until turned off"), Some("reset")),
     Lock => (r("lock", D, "toggle", None, "reject", true, "Key lock"), Some("lock")),
     Pitch => (r("pitch", D, "range", Some((-100., 100.)), "clamp", true,
         "Percent, clamped to the deck's range"), Some("pitch")),
@@ -217,7 +217,7 @@ pub(super) fn row(op: Op) -> Row {
 pub(super) fn controls() -> Value {
     json!({
         "note": "Send these in POST /do as engine changes: {\"op\", \"side\" (0-based), \"value\"}. id and rev are filled in from the deck. Named commands at Play: phones (cue, master, sample, blend, level), midi_view (quant), dual. At Full, any app command in docs/Agent-coverage.md; one that deletes data or ends something in use needs \"confirm\": true. Leave a room with POST /room/leave.",
-        "app":{"visuals":"GET /visuals","scene":"POST /scene {action: preview or take, venue: simple or orbit, name, fadeMs?}","selectors":"GET /ui","activate":"POST /click {selector}","act":"POST /act {selector, action: click|set|choose|type|key|drag, value?, to?}"},
+        "app":{"visuals":"GET /visuals","visual":"POST /visuals {do: a name from actions in GET /visuals}","scene":"POST /scene {action: preview or take, venue: simple or orbit, name, fadeMs?}","selectors":"GET /ui","activate":"POST /click {selector}","act":"POST /act {selector, action: click|set|choose|type|key|drag, value?, to?}"},
         "controls": OPS.iter().map(|&op| row(op)).collect::<Vec<_>>(),
     })
 }
@@ -290,7 +290,7 @@ pub(super) fn readback(m: &Change, b: &Board) -> Value {
         Assign => json!(d.assign),
         Pitch | ResetPitch => json!(d.pitch),
         Range => json!(d.range),
-        TempoLock => json!(d.tempo_lock),
+        TempoLock => json!(d.tempo_locked(m.side)),
         Lock | Transpose => json!({"key_lock": d.lock, "key_shift": d.semitones()}),
         Sync => json!({"sync": d.sync, "loose": d.loose, "leader": d.leader + 1}),
         TempoMaster => json!(b.tempo_master.map(|i| i + 1)),

@@ -372,7 +372,7 @@ export async function checkDrag(
     "embedded sleeve",
   );
   check(!document.querySelector(".deck[data-track-hover]"), "ring left behind");
-  check(!start(get(deck(3) + ".eject")).ok, "drag started from Eject");
+  check(start(get(deck(3) + ".eject")).ok, "no drag from the artwork");
   const title = start(get(deck(3) + "h2"));
   check(
     title.ok && title.image === libraryDrag.image && !title.over(head(3)),

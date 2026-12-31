@@ -104,20 +104,10 @@ dialog:has(> .personalTags) {
   padding-inline: 7px;
   color: var(--muted);
 }
-.tagEmpty {
-  display: grid;
-  gap: 10px;
-  text-align: center;
-  justify-items: center;
-  padding: 15px 7px;
-  color: var(--muted);
-}
-.tagEmpty strong,
 .tagForm strong {
   color: var(--text);
 }
-.personalTags .starterTags,
-.tagEmpty svg {
+.personalTags .starterTags {
   color: var(--accent);
 }
 .personalTags .tagForm label {
@@ -130,8 +120,7 @@ dialog:has(> .personalTags) {
   width: 100%;
   min-width: 0;
 }
-.personalTags small,
-.tagEmpty span {
+.personalTags small {
   font-size: 1.18rem;
   line-height: 1.4;
   color: var(--muted);

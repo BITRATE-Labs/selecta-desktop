@@ -5,6 +5,7 @@ pub(crate) mod continuation;
 mod controls;
 pub mod detail;
 mod drop_preview;
+pub use controls::TEMPO_RESET;
 pub use drop_preview::{DropPlan, DropPoint, DropPreview, DropRequest};
 mod external;
 mod mic;
@@ -296,6 +297,9 @@ pub struct Change {
     pub detail: Option<detail::Span>,
     #[serde(default, skip_serializing_if = "LoadOptions::empty")]
     pub load: LoadOptions,
+    /// Ready brings `loudness::gain` of the track, for a load that matches it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_gain: Option<f32>,
     /// None preserves recordings made before selections carried grid provenance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub has_grid: Option<bool>,
@@ -315,10 +319,10 @@ pub struct Change {
     pub off_master_only: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mute_on_load: bool,
-    /// A direct software gesture on a desk without a channel fader.
+    /// The desk allows this load or start to raise a closed fader.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub solo_fader: bool,
-    /// A Practice double-click may start only its own fresh load, while idle.
+    /// A double-click may start only its own fresh load, while nothing plays.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub play_if_idle: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -420,6 +424,7 @@ impl Change {
             recipient: None,
             pass_id: 0,
             load: LoadOptions::default(),
+            match_gain: None,
             has_grid: None,
             no_tempo: false,
             empty_only: false,
@@ -485,6 +490,9 @@ pub struct Deck {
     pub loose: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_bpm: Option<f64>,
+    /// Frames until `held_bpm` is back at the track's own tempo.
+    #[serde(default, skip_serializing_if = "performance::zero")]
+    pub returning: u32,
     pub assign: i8,
     pub lock: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -492,6 +500,10 @@ pub struct Deck {
     pub pitch: f64,
     pub range: f64,
     pub trim: f32,
+    /// Linear gain that brings this load to the common loudness. It stays as
+    /// it was at Ready. None: not matched, as in recordings from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_gain: Option<f32>,
     pub low: f32,
     pub mid: f32,
     pub high: f32,
@@ -547,12 +559,14 @@ impl Default for Deck {
             doubling: 0,
             loose: false,
             held_bpm: None,
+            returning: 0,
             assign: 0,
             lock: false,
             tempo_lock: false,
             pitch: 0.,
             range: 6.,
             trim: 1.,
+            match_gain: None,
             low: 1.,
             mid: 1.,
             high: 1.,
@@ -578,6 +592,10 @@ impl Default for Deck {
 impl Deck {
     pub fn ready(&self) -> bool {
         self.length > 0
+    }
+    /// The channel's gain ahead of its EQ.
+    pub(crate) fn input_gain(&self) -> f32 {
+        self.trim * self.match_gain.unwrap_or(1.)
     }
     pub fn own_bpm(&self) -> f64 {
         self.held_bpm
@@ -737,6 +755,7 @@ impl Board {
             for (d, speed) in self.decks.iter_mut().zip(base) {
                 d.travel_span(speed, span);
             }
+            self.glide_tempo(span);
             self.complete_motion(moving, live, 0, None);
             left -= span;
         }
@@ -1056,7 +1075,7 @@ impl Equalizer {
         for (i, x) in s.iter_mut().enumerate() {
             self.low[i] += BASS_ALPHA * (*x - self.low[i]);
             self.body[i] += TREBLE_ALPHA * (*x - self.body[i]);
-            *x = d.trim
+            *x = d.input_gain()
                 * (*x * d.mid
                     + self.low[i] * (d.low - d.mid)
                     + (*x - self.body[i]) * (d.high - d.mid));
@@ -1082,6 +1101,41 @@ impl Routed {
         }
         if d.pad_fx != 0 {
             self.wet = d.pad_sound(self.wet);
+        }
+    }
+}
+
+impl Board {
+    /// The parts of a deck without a separate bass. A solo bass would be
+    /// silent, so it plays with the instruments, unless another open deck has
+    /// those of the same track: the bass is already with them.
+    fn joined_parts(&self, i: usize) -> u8 {
+        let d = &self.decks[i];
+        let has = |d: &Deck, part: u8| parts::expand(d.parts) & part != 0;
+        let together = |(j, o): (usize, &Deck)| {
+            o.id == d.id && o.sounding() && has(o, parts::OTHER) && self.channel_gain(j) > 0.
+        };
+        if has(d, parts::BASS)
+            && !has(d, parts::OTHER)
+            && !self.decks.iter().enumerate().any(together)
+        {
+            parts::pack(d.parts | parts::OTHER)
+        } else {
+            d.parts
+        }
+    }
+    /// A listener can lack the DJs' Studio section at the playhead.
+    fn heard_parts(&self, i: usize, clip: &Option<Arc<Clip>>) -> u8 {
+        let d = &self.decks[i];
+        let at = d.pos.max(0.) as usize / detail::CHUNK;
+        if d.detail.is_some_and(|s| s.has(at))
+            && clip
+                .as_ref()
+                .is_some_and(|c| c.remote() && !c.detail_ready(at))
+        {
+            self.joined_parts(i)
+        } else {
+            d.parts
         }
     }
 }
@@ -1180,7 +1234,7 @@ impl Voice {
         c: &Option<Arc<Clip>>,
         speed: f64,
         reader: &mut stretch::Bank,
-        fx_parts: u8,
+        (selected, fx_parts): (u8, u8),
         synced_loop: bool,
     ) -> Routed {
         if !d.sounding() || speed == 0. {
@@ -1195,7 +1249,7 @@ impl Voice {
             && (d.pos - self.expected).abs() <= 0.001
             && self.id == d.id
             && self.rev == d.rev;
-        let route = Some((d.parts, fx_parts, d.part_eq));
+        let route = Some((selected, fx_parts, d.part_eq));
         if !continuous || self.locked != locked || self.shift != shift {
             let smooth = continuous && self.route == route && !reader.legacy && !d.jog.moving();
             // A fractional loop can leave the follower half a beat away.
@@ -1241,8 +1295,8 @@ impl Voice {
                 ..Default::default()
             };
         }
-        let separate = d.parts != 0
-            && (d.parts != parts::ALL || d.part_eq || !matches!(fx_parts, 0 | parts::ALL));
+        let separate = selected != 0
+            && (selected != parts::ALL || d.part_eq || !matches!(fx_parts, 0 | parts::ALL));
         reader.parts.quality(
             d.detail,
             separate && continuous && !locked && !d.jog.moving(),
@@ -1286,10 +1340,10 @@ impl Voice {
             self.route = route;
         }
         self.loop_tail = synced_loop.then_some((dry, est));
-        if d.parts == 0 {
+        if selected == 0 {
             return Routed::default();
         }
-        if d.parts == parts::ALL && !d.part_eq && matches!(fx_parts, 0 | parts::ALL) {
+        if selected == parts::ALL && !d.part_eq && matches!(fx_parts, 0 | parts::ALL) {
             return if fx_parts == 0 {
                 Routed {
                     bypass: self.bypass.filter(d, dry),
@@ -1302,8 +1356,8 @@ impl Voice {
                 }
             };
         }
-        let on = parts::pack(parts::expand(d.parts) & parts::expand(fx_parts));
-        let off = parts::pack(parts::expand(d.parts) & !parts::expand(fx_parts));
+        let on = parts::pack(parts::expand(selected) & parts::expand(fx_parts));
+        let off = parts::pack(parts::expand(selected) & !parts::expand(fx_parts));
         if d.part_eq {
             let mut out = Routed::default();
             for (bit, gain) in [
@@ -1312,13 +1366,13 @@ impl Voice {
                 (parts::VOCAL, d.high),
             ] {
                 for (mask, dst) in [(on, &mut out.wet), (off, &mut out.bypass)] {
-                    let selected = parts::pack(parts::expand(mask) & parts::expand(bit));
-                    if selected == 0 {
+                    let mask = parts::pack(parts::expand(mask) & parts::expand(bit));
+                    if mask == 0 {
                         continue;
                     }
-                    let s = est.select(dry, selected);
+                    let s = est.select(dry, mask);
                     for k in 0..2 {
-                        dst[k] += s[k] * gain * d.trim;
+                        dst[k] += s[k] * gain * d.input_gain();
                     }
                 }
             }
@@ -1399,6 +1453,23 @@ impl Mixer {
         next.room_mic.end = self.room_mic.end;
         Ok(std::mem::replace(self, next))
     }
+    /// The board as this computer can play it again from a recording. A deck
+    /// whose Studio span a listener has not prepared is on Instant.
+    pub(crate) fn heard_board(&self) -> Board {
+        let mut board = self.board;
+        let fx = board.beat_fx.parts;
+        for (i, clip) in self.clips.iter().enumerate() {
+            let d = &mut board.decks[i];
+            if d.detail.is_some_and(|s| {
+                clip.as_ref()
+                    .is_none_or(|c| !s.available_for(c, d.parts, fx))
+            }) {
+                d.detail = None;
+                d.parts = self.board.joined_parts(i);
+            }
+        }
+        board
+    }
     pub fn install(&mut self, p: Prepared) {
         let e = p.event;
         self.processors.forget_plan();
@@ -1453,28 +1524,6 @@ impl Mixer {
         for strip in &mut self.strips {
             strip.clear()
         }
-    }
-    pub fn due(&mut self) -> Option<Event> {
-        if self.pending.front()?.event.at > self.frame {
-            return None;
-        }
-        let mut p = self.pending.pop_front()?;
-        let e = p.event;
-        // Apply ordered moves to the running local transport, even after a
-        // network stall. Advancing a stale board snapshot would seek the other
-        // deck and skip the attack of a late Play. Only recovery uses a snapshot.
-        if !self.lockstep && e.change.op != Op::Resume && e.seq == self.seq + 1 {
-            let mut local = self.board;
-            if local.apply(e.who, e.change).is_ok() {
-                if e.at < self.frame {
-                    self.late += 1;
-                    p.event.at = self.frame;
-                }
-                p.event.board = local;
-            }
-        }
-        self.install(p);
-        Some(e)
     }
     // A block never straddles a control change, a loop wrap or a deck's end.
     pub fn slice_len(&self, limit: usize) -> usize {

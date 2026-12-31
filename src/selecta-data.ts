@@ -398,6 +398,8 @@ export type Stored = {
   id: string;
   file: string;
   here: boolean;
+  /** Somebody shared this one track. Older servers leave it out. */
+  share?: string;
 };
 export type Folder = { name: string; owner: string | null; entries: Stored[] };
 export function readVault(raw: unknown) {
@@ -422,6 +424,7 @@ export function readVault(raw: unknown) {
             id: sha,
             file: id(e.file),
             here: e.here === true,
+            ...(e.share != null && { share: id(e.share) }),
             ...(e.shareable === true && f.owner == null && { shareable: true }),
             ...(e.credit != null && { credit: creditFor(e.credit) }),
           };

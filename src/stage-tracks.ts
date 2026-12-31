@@ -51,6 +51,7 @@ export type Packet = {
   listenerCode?: string;
   listenerJoin?: boolean;
   multipleDjs?: boolean;
+  djs?: import("./dj-tile").StageDj[];
   shows?: Partial<Record<"simple" | "orbit", Show | null>>;
   at: number;
   review?: boolean;
@@ -58,6 +59,8 @@ export type Packet = {
   spectrum?: number[];
   sound?: Sound;
   limit_flashing?: boolean;
+  /** A blackout is held down. */
+  black?: boolean;
   logo?: { src: string | null; on: boolean; size: number; mark?: boolean };
   director?: Direction;
   /** For Selecta's own previews: what the page in OBS shows. */

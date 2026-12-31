@@ -1,14 +1,17 @@
 //! One writer per connection. Even a ping received during a multi-chunk
 //! frame waits for that frame, so it cannot split a chunk in the TCP stream.
 use super::{
-    SERVER, Shared, Size, aac,
+    Shared, Size, Target, aac,
     media::{Kind, Packet},
+    service::Address,
     wire::{self, Amf::*, Event, Reader},
 };
 use crossbeam_channel::{Receiver, bounded};
+use parking_lot::Mutex;
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned, pki_types::ServerName};
 use std::{
     io::{self, BufReader, Read, Write},
-    net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
+    net::{Shutdown, TcpStream, ToSocketAddrs},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -24,6 +27,8 @@ pub(super) enum Fault {
     Closed,
     Invalid,
     Refused,
+    /// Connected, but publishing was never confirmed.
+    Unanswered,
 }
 impl From<std::io::Error> for Fault {
     fn from(_: std::io::Error) -> Self {
@@ -32,50 +37,104 @@ impl From<std::io::Error> for Fault {
 }
 pub(super) type Result<T> = std::result::Result<T, Fault>;
 
-#[derive(Clone, Copy)]
-pub(super) enum Destination {
-    Vrcdn,
-    #[cfg(test)]
-    Local(SocketAddr),
-}
-impl Destination {
-    fn connect(self, shared: &Shared) -> Result<Connection> {
-        let addresses: Vec<SocketAddr> = match self {
-            Self::Vrcdn => ("ingest.vrcdn.live", 1935)
-                .to_socket_addrs()?
-                .take(8)
-                .collect(),
-            #[cfg(test)]
-            Self::Local(addr) => {
-                assert!(addr.ip().is_loopback());
-                vec![addr]
-            }
-        };
-        let deadline = Instant::now() + WAIT;
-        for addr in addresses {
-            if shared.cancelled() || Instant::now() >= deadline {
-                break;
-            }
-            let timeout = (deadline - Instant::now()).min(Duration::from_secs(2));
-            if let Ok(io) = TcpStream::connect_timeout(&addr, timeout) {
-                io.set_nodelay(true)?;
-                io.set_nonblocking(true)?;
-                return Ok(Connection {
-                    io,
-                    cancel: shared.register()?,
-                    deadline: Some(Instant::now() + WAIT),
-                });
-            }
+fn connect(address: &Address, shared: &Shared) -> Result<Connection> {
+    let deadline = Instant::now() + WAIT;
+    for addr in (address.host.as_str(), address.port)
+        .to_socket_addrs()?
+        .take(8)
+    {
+        // Project tests use a local receiver and synthetic input only.
+        #[cfg(test)]
+        assert!(addr.ip().is_loopback());
+        if shared.cancelled() || Instant::now() >= deadline {
+            break;
         }
-        Err(Fault::Closed)
+        let timeout = (deadline - Instant::now()).min(Duration::from_secs(2));
+        if let Ok(io) = TcpStream::connect_timeout(&addr, timeout) {
+            io.set_nodelay(true)?;
+            io.set_nonblocking(true)?;
+            let io = if address.tls {
+                Socket::Tls(Box::new(secure(io, &address.host)?))
+            } else {
+                Socket::Plain(io)
+            };
+            return Ok(Connection {
+                io: Arc::new(Mutex::new(io)),
+                cancel: shared.register()?,
+                deadline: Some(Instant::now() + WAIT),
+            });
+        }
+    }
+    Err(Fault::Closed)
+}
+
+#[cfg(test)]
+pub(super) static TEST_ROOT: Mutex<Option<rustls::pki_types::CertificateDer<'static>>> =
+    Mutex::new(None);
+
+// The first read or write drives the handshake. rustls checks the certificate
+// before it lets any of our bytes out, so a wrong server never sees the key.
+fn secure(io: TcpStream, host: &str) -> Result<StreamOwned<ClientConnection, TcpStream>> {
+    #[allow(unused_mut)]
+    let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[cfg(test)]
+    if let Some(root) = TEST_ROOT.lock().clone() {
+        roots.add(root).unwrap();
+    }
+    #[expect(deprecated, reason = "The room connections use the same provider")]
+    let provider = rustls::crypto::ring::default_provider();
+    let config = ClientConfig::builder_with_provider(provider.into())
+        .with_safe_default_protocol_versions()
+        .map_err(|_| Fault::Invalid)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let name = ServerName::try_from(host.to_owned()).map_err(|_| Fault::Invalid)?;
+    let client = ClientConnection::new(Arc::new(config), name).map_err(|_| Fault::Invalid)?;
+    Ok(StreamOwned::new(client, io))
+}
+
+enum Socket {
+    Plain(TcpStream),
+    Tls(Box<StreamOwned<ClientConnection, TcpStream>>),
+}
+impl Socket {
+    fn tcp(&self) -> &TcpStream {
+        match self {
+            Self::Plain(io) => io,
+            Self::Tls(io) => &io.sock,
+        }
+    }
+}
+impl Read for Socket {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(io) => io.read(bytes),
+            Self::Tls(io) => io.read(bytes),
+        }
+    }
+}
+impl Write for Socket {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(io) => io.write(bytes),
+            Self::Tls(io) => io.write(bytes),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Plain(io) => io.flush(),
+            Self::Tls(io) => io.flush(),
+        }
     }
 }
 
 // On Windows, shutting down a cloned socket can leave a pending read
 // blocked until its timeout. Use cancellable reads and writes for both
-// halves, including a partially received handshake or chunk header.
+// halves, including a partially received handshake or chunk header. The lock
+// is only ever held for one call that cannot block.
+#[derive(Clone)]
 struct Connection {
-    io: TcpStream,
+    io: Arc<Mutex<Socket>>,
     cancel: Arc<AtomicBool>,
     deadline: Option<Instant>,
 }
@@ -97,13 +156,25 @@ impl Connection {
 
     fn send(&mut self, mut bytes: &[u8]) -> Result<()> {
         let until = Instant::now() + WAIT;
-        while !bytes.is_empty() {
+        // TLS keeps a record it could not write yet. Push it out before
+        // calling these bytes sent.
+        let mut flushed = false;
+        while !flushed {
             if self.cancel.load(Ordering::Acquire) || Instant::now() >= until {
                 return Err(Fault::Closed);
             }
-            match self.io.write(bytes) {
-                Ok(0) => return Err(Fault::Closed),
-                Ok(n) => bytes = &bytes[n..],
+            let sent = {
+                let mut io = self.io.lock();
+                if bytes.is_empty() {
+                    io.flush().map(|()| None)
+                } else {
+                    io.write(bytes).map(Some)
+                }
+            };
+            match sent {
+                Ok(None) => flushed = true,
+                Ok(Some(0)) => return Err(Fault::Closed),
+                Ok(Some(n)) => bytes = &bytes[n..],
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(3))
                 }
@@ -118,7 +189,8 @@ impl Read for Connection {
         while !self.cancel.load(Ordering::Acquire)
             && self.deadline.is_none_or(|t| Instant::now() < t)
         {
-            match self.io.read(bytes) {
+            let read = self.io.lock().read(bytes);
+            match read {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(20))
                 }
@@ -141,26 +213,25 @@ struct Publisher {
 impl Drop for Publisher {
     fn drop(&mut self) {
         self.io.cancel.store(true, Ordering::Release);
-        let _ = self.io.io.shutdown(Shutdown::Both);
+        let _ = self.io.io.lock().tcp().shutdown(Shutdown::Both);
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
     }
 }
 impl Publisher {
-    fn connect(shared: &Shared, destination: Destination, key: &str) -> Result<Self> {
-        let mut io = destination.connect(shared)?;
+    fn connect(shared: &Shared, target: &Target) -> Result<Self> {
+        let mut io = connect(&target.address, shared)?;
         io.handshake()?;
         let mut publisher = Self::with_replies(io)?;
-        publisher.start(key)?;
+        publisher.start(&target.address, &target.key)?;
         Ok(publisher)
     }
 
     fn with_replies(io: Connection) -> Result<Self> {
         let mut from = Reader::new(BufReader::new(Connection {
-            io: io.io.try_clone()?,
-            cancel: io.cancel.clone(),
             deadline: None,
+            ..io.clone()
         }));
         let (tx, replies) = bounded(32);
         let reader = thread::Builder::new()
@@ -188,7 +259,7 @@ impl Publisher {
         })
     }
 
-    fn start(&mut self, key: &str) -> Result<()> {
+    fn start(&mut self, address: &Address, key: &str) -> Result<()> {
         self.message(2, 1, 0, &(wire::CHUNK as u32).to_be_bytes())?;
         self.command(
             0,
@@ -196,10 +267,10 @@ impl Publisher {
                 Text("connect"),
                 Number(1.),
                 Object(&[
-                    ("app", Text("live")),
+                    ("app", Text(&address.app)),
                     ("type", Text("nonprivate")),
                     ("flashVer", Text("FMLE/3.0 (compatible; Selecta)")),
-                    ("tcUrl", Text(SERVER)),
+                    ("tcUrl", Text(&address.url)),
                 ]),
             ],
         )?;
@@ -218,7 +289,11 @@ impl Publisher {
             self.stream,
             &[Text("publish"), Number(5.), Null, Text(key), Text("live")],
         )?;
-        self.wait(|e| (e == Event::Publishing).then_some(()))?;
+        self.wait(|e| (e == Event::Publishing).then_some(()))
+            .map_err(|fault| match fault {
+                Fault::Closed => Fault::Unanswered,
+                other => other,
+            })?;
         self.sent = 0;
         Ok(())
     }
@@ -308,13 +383,8 @@ impl Publisher {
     }
 }
 
-pub(super) fn publish(
-    shared: &Shared,
-    destination: Destination,
-    key: &str,
-    size: Size,
-) -> Result<()> {
-    let mut out = Publisher::connect(shared, destination, key)?;
+pub(super) fn publish(shared: &Shared, target: &Target, size: Size) -> Result<()> {
+    let mut out = Publisher::connect(shared, target)?;
     let (mut config, audio_kbps) = {
         let state = shared.inner.lock();
         (
@@ -362,6 +432,6 @@ pub(super) fn publish(
         Number(out.stream.into()),
     ]);
     end.extend(wire::chunks(3, 20, 0, 0, &delete));
-    let _ = out.io.io.write(&end);
+    let _ = out.io.io.lock().write(&end);
     Ok(())
 }

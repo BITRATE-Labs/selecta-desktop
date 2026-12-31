@@ -4,11 +4,17 @@ import { canAutomate, controlKey } from "../pickup-rules";
 import {
   describeMoves,
   draftMoves,
+  eventCount,
+  follow,
   matchesDeck,
+  waiting,
+  type ClockDeck,
   type Draft,
+  type EntryLevels,
+  type Move,
 } from "./automation";
 import { receipt, stale, type Desk, type State } from "./desk";
-import { Guidance, only, requireThat, type Args } from "./input";
+import { Guidance, hz, only, requireThat, type Args } from "./input";
 import { manual, ready } from "./play";
 import type { Approval } from "./turn";
 
@@ -21,14 +27,13 @@ type Status = {
   finished: number;
 };
 export function solo({ s, auto }: State) {
+  requireThat(!s.review, "Go back to the decks first.");
   requireThat(
-    !s.review &&
-      s.room?.role === "solo" &&
-      s.room.online &&
-      !s.room.group &&
-      !auto.on,
-    "Use a solo desk with Auto Mix off.",
+    s.room?.role === "solo" && !s.room.group,
+    "Live and timed mixer moves need a solo desk. Leave the room first.",
   );
+  requireThat(!auto.on, "Turn off Auto Mix first.");
+  requireThat(s.room.online, "The desk isn’t ready yet. Try again.");
 }
 export function allowMove(state: State, side: Side, op: string) {
   manual(side, op);
@@ -39,13 +44,31 @@ export function allowMove(state: State, side: Side, op: string) {
 }
 function compatible(desk: Desk, draft: Draft) {
   solo(desk.read());
-  const ref = ready(desk, draft.reference.side);
-  requireThat(matchesDeck(draft.reference, ref) && ref.playing, stale);
-  for (const move of draft.steps) {
+  const { side } = draft.reference;
+  const ref = ready(desk, side);
+  const mine = (t: ClockDeck) => t.side === side;
+  requireThat(
+    matchesDeck(draft.reference, ref) &&
+      (ref.playing ||
+        draft.launch?.some(mine) ||
+        // Its own stop is the last event of the plan.
+        draft.cues?.some((c) => mine(c.deck) && c.at <= ref.pos)),
+    stale,
+  );
+  // A deck with nothing left to do belongs to the DJ again.
+  const { steps } = waiting(draft, ref.pos);
+  for (const move of steps)
     allowMove(desk.read(), move.deck.side, move.control);
-    requireThat(matchesDeck(move.deck, ready(desk, move.deck.side)), stale);
-  }
+  for (const t of [...steps, ...(draft.cues ?? [])].map((x) => x.deck))
+    requireThat(matchesDeck(t, ready(desk, t.side)), stale);
 }
+
+const time = (frame: number) => Number((frame / hz).toFixed(3));
+const moveText = (m: Omit<Move, "position">) =>
+  `Deck ${m.deck.side + 1} · ${m.control} ${m.from.toFixed(2)} → ${m.to} · ${time(m.start)}–${time(m.end)}s`;
+/** What the desk still has to do. */
+const left = (desk: Desk, plan: Draft) =>
+  waiting(plan, desk.read().s.view.board.decks[plan.reference.side].pos);
 
 // The renderer edits a complete sheet. The mixer compares its revision again
 // after checking account access, so Stop also covers a write in transit.
@@ -78,6 +101,12 @@ export class MixClock {
         }
       : { state: "idle" };
   }
+  /** Leave out what the desk has already done. */
+  private advance(desk: Desk) {
+    const { decks } = desk.read().s.view.board;
+    if (this.draft) this.draft = follow(this.draft, (side) => decks[side]);
+    return this.draft;
+  }
   async claim(desk: Desk) {
     solo(desk.read());
     const version = this.version;
@@ -97,6 +126,7 @@ export class MixClock {
         "The current plan has ended.",
       );
     this.status = state;
+    this.advance(desk);
     return state.revision;
   }
   async poll(desk: Desk) {
@@ -108,7 +138,7 @@ export class MixClock {
       before?.state !== "running"
     )
       return;
-    compatible(desk, this.draft);
+    compatible(desk, this.advance(desk)!);
     this.checking = true;
     try {
       const result = await desk.account.ask<Status>("assistant_clock", {
@@ -128,24 +158,33 @@ export class MixClock {
       this.checking = false;
     }
   }
-  async install(desk: Desk, plan: Draft, revision: number) {
+  /** `levels` are those the decks that enter were set to. The desk refuses the
+   * plan when one of them was moved since. */
+  async install(
+    desk: Desk,
+    plan: Draft,
+    revision: number,
+    levels: EntryLevels[] = [],
+  ) {
     requireThat(
       !this.writing && this.status?.revision === revision,
       "Read the current mix plan before editing.",
     );
     compatible(desk, plan);
     const version = this.version;
+    const sheet = left(desk, plan);
     this.writing = true;
     try {
       const result = await desk.account.ask<Status>("assistant_plan", {
         approved: true,
         revision,
-        ...plan,
+        ...sheet,
+        levels,
       });
       requireThat(
         version === this.version &&
           result.state === "running" &&
-          result.total === plan.steps.length,
+          result.total === eventCount(sheet),
         stale,
       );
       this.status = result;
@@ -194,44 +233,33 @@ export class MixClock {
       compatible(desk, plan);
     }
     guard?.(plan);
-    const lines = plan?.steps.length
-      ? describeMoves(plan).moves.map(
-          (m) =>
-            "Deck " +
-            m.deck +
-            " · " +
-            m.control +
-            " " +
-            m.from.toFixed(2) +
-            " → " +
-            m.to +
-            " · " +
-            Number(m.startAt.toFixed(3)) +
-            "–" +
-            Number(m.endAt.toFixed(3)) +
-            "s",
-        )
-      : ["Hold current levels"];
-    const title = plan?.steps.length
-      ? "Schedule on deck " + (plan.reference.side + 1)
-      : "Cancel mixer moves";
-    await approve({ kind: "live", title, lines });
+    const steps = plan ? left(desk, plan).steps : [];
+    const going = steps.length || plan?.cues?.length ? plan : undefined;
+    await approve({
+      kind: "live",
+      ...(going
+        ? {
+            title: "Schedule on deck " + (going.reference.side + 1),
+            lines: steps.map(moveText),
+          }
+        : { title: "Cancel mixer moves", lines: ["Hold current levels"] }),
+    });
     requireThat(
       before === this.draft && this.status?.revision === revision,
       stale,
     );
     guard?.(plan);
-    if (!plan?.steps.length) {
+    if (!going) {
       requireThat(await this.cancel(), stopWarning);
       return receipt("Cancelled mixer moves");
     }
-    await this.install(desk, plan, revision);
+    await this.install(desk, going, revision);
     const text =
       "Scheduled " +
-      plan.steps.length +
-      (plan.steps.length === 1 ? " move" : " moves") +
+      steps.length +
+      (steps.length === 1 ? " move" : " moves") +
       " on deck " +
-      (plan.reference.side + 1);
+      (going.reference.side + 1);
     return {
       receipt: text,
       result: { completed: text, ...this.description() },

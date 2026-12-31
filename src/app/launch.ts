@@ -4,6 +4,7 @@ import { desktopSetup, setupHistory } from "../first-run";
 import { hasFeatureSteps } from "../feature-steps";
 import { offerSetup } from "../first-run-rules";
 import { deskInvite } from "../room-link";
+import { withPeople } from "../room-control";
 import { useState, useRef, useEffect } from "react";
 import { type Snapshot, type Library } from "../api";
 import { asksAtLaunch, useUpdateCheck } from "../updates";
@@ -51,8 +52,7 @@ export function useSetup() {
 function isOccupied(s: Snapshot | undefined, streaming: boolean | undefined) {
   return !!(
     streaming ||
-    s?.room?.group ||
-    (s?.room && s.room.role !== "solo") ||
+    withPeople(s?.room) ||
     s?.review ||
     s?.record ||
     s?.view.board.decks.some((d) => d.playing)
