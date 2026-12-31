@@ -318,10 +318,10 @@ pub struct Change {
     pub off_master_only: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mute_on_load: bool,
-    /// A direct software gesture on a desk without a channel fader.
+    /// The desk allows this load or start to raise a closed fader.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub solo_fader: bool,
-    /// A Practice double-click may start only its own fresh load, while idle.
+    /// A double-click may start only its own fresh load, while nothing plays.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub play_if_idle: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -311,8 +311,37 @@ fn late_timing_holds_background_pages_and_never_urgent_ones() -> Result<()> {
     Ok(())
 }
 
-// The clock pauses a deck for the whole room when a DJ runs out of pages. A
-// late DJ must still hold enough of a playing deck to outlast a stall, as
+// Nobody else hears that one DJ's computer is late. It has a gap and catches
+// up. The supplier's own pages still have to reach the clock.
+#[test]
+fn a_dj_who_runs_out_of_pages_never_stops_the_deck_for_the_others() -> Result<()> {
+    for (source, stops) in [(OWNER, false), (FRIEND, true)] {
+        let mut c = room();
+        let key = select(&mut c, source, 0, 9)?;
+        publish(&mut c, key, 0..5)?;
+        act(&mut c, source, 0, Op::Play, 0.)?;
+        let mut mail = Mail::new();
+        let mut has = false;
+        for ms in (0..8000).step_by(20) {
+            // Bea's link is down for almost five seconds.
+            let down = (200..5000).contains(&ms);
+            deliver(&mut c, &mut mail, 100, down)?;
+            c.advance(c.now + 960)?;
+            let page = c.board.decks[0].pos as usize / PAGE;
+            has = c.participants[&FRIEND].has(key, page);
+            assert!(!(ms == 4900 && has), "the simulation never ran out");
+        }
+        assert_eq!(c.board.decks[0].playing, !stops);
+        if !stops {
+            assert_eq!(c.board.decks[0].pos, c.now as f64);
+            assert!(has, "Bea has the music again");
+        }
+    }
+    Ok(())
+}
+
+// A DJ who runs out of pages hears a gap, and one who supplies them stops the
+// deck. A late DJ must still hold enough of a playing deck to outlast a stall, as
 // its receiver and as its supplier.
 #[test]
 fn a_late_dj_keeps_a_playing_deck_through_a_two_second_stall() -> Result<()> {

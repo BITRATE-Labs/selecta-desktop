@@ -68,6 +68,49 @@ async function stop() {
   await press("end-confirm");
   await until('!window.direct && !!select("cast-review")');
 }
+const notice = 'select("stream-notice")';
+async function trouble() {
+  const set = (values) =>
+    e("Object.assign(window.direct.transport," + JSON.stringify(values) + ")");
+  const shows = (state) => until(notice + '?.dataset.state==="' + state + '"');
+  assert.equal(await e("!!" + notice), false);
+  await set({ state: "reconnecting" });
+  await shows("reconnecting");
+  assert.equal(await e('!!select("stream-again")'), false);
+  await shot("notice-reconnecting");
+  await press("stream-notice-close");
+  await until("!" + notice);
+  await set({ state: "live" });
+  await until('select("cast-live").dataset.state==="live"');
+  await e("window.direct.age=6000");
+  await shows("picture stopped");
+  await shot("notice-picture");
+  await e("window.direct.age=10");
+  await until("!" + notice);
+  // Closing one notice does not hide the next one.
+  await set({
+    state: "failed",
+    error: "VRCDN refused the stream. Check the stream key.",
+  });
+  await e("window.direct.outputs=[window.direct.transport]");
+  await shows("stopped");
+  for (const [w, h] of [
+    [900, 640],
+    [1920, 1080],
+    [1366, 768],
+  ]) {
+    await size(w, h);
+    const box = await e(
+      `(()=>{const {left,right,top,bottom}=${notice}.getBoundingClientRect();return {left,right,top,bottom}})()`,
+    );
+    assert.ok(box.left >= 0 && box.right <= w && box.bottom - box.top < 120);
+    await shot("notice-stopped-" + w);
+  }
+  const before = await e("starts()");
+  await press("stream-again");
+  await until("starts()===" + (before + 1) + "&& !" + notice);
+  await until('select("cast-live").dataset.state==="live"');
+}
 async function prompt() {
   await press(practice);
   await press(perf);
@@ -197,13 +240,14 @@ try {
   await press(perf);
   await until("window.direct?.profile.id===2 && starts()===3");
   assert.equal(await e(dialog), false);
+  await trouble();
   await stop();
   await e('choice("cast-policy","off")');
   await until('streamPolicy.mode==="off"');
   await key("Escape");
   await press(practice);
   await press(perf);
-  await noStream(3);
+  await noStream(4);
   await startup("practice");
   await boot("auto", practice);
   await until(armed);

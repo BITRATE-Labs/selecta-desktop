@@ -103,6 +103,7 @@ export type RoomAnnotation =
       pinned?: boolean;
       places: RoomPointer["places"];
       points: [number, number][];
+      times: number[];
     }
   | { kind: "cut"; deck: import("./shell-rules").DeckTarget };
 export type RoomMessage = {
@@ -539,7 +540,8 @@ export type StemProgress = {
   waiting: boolean;
   paused: boolean;
   waiting_audio: boolean;
-  active: number | null;
+  /** Sections in the works. */
+  active: number[];
   error: string | null;
 };
 export type PickupMode = "catch" | "instant";
@@ -611,7 +613,15 @@ export type Snapshot = {
     /** The session is holding new Studio calculations across all decks. */
     paused?: boolean;
     decks: DeckSlots<StemProgress | null>;
-    activity?: { cpu?: number | null } | null;
+    activity?: {
+      cpu?: number | null;
+      /** Helpers at work, and the sections of all tracks being prepared. */
+      workers: number;
+      done: number;
+      left: number;
+      /** For one section on one helper. */
+      seconds: number | null;
+    } | null;
   };
   deck_settings: DeckSettings;
   start_with_windows?: boolean;

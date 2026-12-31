@@ -71,7 +71,7 @@ async function sample(clip) {
     const ctx=new OffscreenCanvas(img.width,img.height).getContext("2d");
     ctx.drawImage(img,0,0);
     // A stop without a marker has a line. On a marker it only has its arrow.
-    const row=ctx.getImageData(0,Math.floor(img.height*(ask.has("packed")?.64:.45)),img.width,1).data;
+    const row=ctx.getImageData(0,Math.floor(img.height*(ask.has("packed")?.64:.25)),img.width,1).data;
     const bar=img.width/4;
     const white=[],purple=[];
     const backs=[],nexts=[];
@@ -83,8 +83,8 @@ async function sample(clip) {
       if(r>145 && r-g>32 && g-b>30)backs.push(x);
       if(r>75 && g>75 && b>75 && Math.abs(r-b)<30)white.push(x+.5);
     }
-    // The arrow lies over the phrase further down.
-    const above=ctx.getImageData(0,Math.floor(img.height*.45),img.width,1).data;
+    // The arrow and the deck's number lie over the phrase further down.
+    const above=ctx.getImageData(0,Math.floor(img.height*.25),img.width,1).data;
     for(let x=0;x<img.width;x++){
       const [r,g,b]=above.subarray(x*4,x*4+3);
       // Ignore the partially covered outer pixel at fractional display scales.

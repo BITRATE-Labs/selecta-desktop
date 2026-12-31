@@ -21,6 +21,8 @@ Windows protects saved profiles for your sign-in. A saved key belongs to its ser
 
 Selecta encodes once, however many services a profile has. Your upload carries a full stream for each: two services at 3,500 kbps need about 7,700 kbps. Each has its own connection. If one drops, Selecta keeps trying it while the others play on, and the title bar names it. A refused key stops only that service. To use a corrected key, stop the stream and edit the profile.
 
+If the picture stops, the sound goes on and your viewers see the last picture until Selecta has a new one. A notice below the title bar shows a stream that reconnects, stops or has no new picture. After a stop, **Go live** in it starts the same profile again.
+
 **Links for VRChat.** On a PC use VRCDN's RTSPT link, `rtspt://stream.vrcdn.live/live/<name>`. Quest needs the MPEG-TS link, `https://stream.vrcdn.live/live/<name>.live.ts`. `<name>` is your stream's name at VRCDN, never the stream key. Keep the stream at 30 fps, also from OBS. [VRCDN recommends it](https://wiki.vrcdn.live/en/Known-Issues) because players drift when the stream runs far faster than the game.
 
 **Try Twitch without going live.** Add `?bandwidthtest=true` to the end of the key and go live. Your channel stays offline, and [Twitch Inspector](https://inspector.twitch.tv) shows [what arrives](https://dev.twitch.tv/docs/video-broadcast/). Paste the plain key before the show.

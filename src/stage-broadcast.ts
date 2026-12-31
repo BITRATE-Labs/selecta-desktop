@@ -25,7 +25,11 @@ function base64(bytes: Uint8Array) {
   return btoa(text);
 }
 
-function config(kbps: number, fps: number): VideoEncoderConfig {
+function config(
+  kbps: number,
+  fps: number,
+  hardwareAcceleration: HardwareAcceleration,
+): VideoEncoderConfig {
   const full = kbps === 5000;
   return {
     codec: full ? "avc1.640028" : "avc1.64001f",
@@ -34,7 +38,7 @@ function config(kbps: number, fps: number): VideoEncoderConfig {
     framerate: fps,
     bitrate: kbps * 1000,
     bitrateMode: "constant",
-    hardwareAcceleration: "prefer-hardware",
+    hardwareAcceleration,
     latencyMode: "realtime",
     avc: { format: "avc" },
   };
@@ -53,8 +57,13 @@ export function connectStream(
     rate = 0,
     gap = 1000,
     keyAt = -Infinity,
-    skipped = 0,
-    resets = 0;
+    skipped = 0;
+  // An encoder that fails is opened again: soon at first, then every few
+  // seconds, and from the fourth time in turn without the graphics card.
+  let failures = 0,
+    painted = 0,
+    opened = 0,
+    retryAt = -Infinity;
   let encoder: VideoEncoder | undefined;
   let primed = false;
   const pending = new Set<number>();
@@ -67,9 +76,11 @@ export function connectStream(
     keyAt = -Infinity;
     due = frameGate(fps);
   }
-  function fail() {
+  function fail(least = 1) {
     if (id) host.postMessage("video " + id + " error 0 0 -");
-    id = 0;
+    if (painted - opened > 60000) failures = 0;
+    failures = Math.max(failures + 1, least);
+    retryAt = painted + Math.min(failures * 500, 3000);
     close();
   }
   host.addEventListener?.("message", ({ data }) => {
@@ -91,7 +102,6 @@ export function connectStream(
     }
     if (op === "ack" && Number(gen) === id && pending.delete(Number(arg))) {
       if (extra === "1") keyAt = -Infinity;
-      resets = 0;
     }
     if (op !== "cast") return;
     fps = Number(extra ?? defaultStreamFps);
@@ -102,7 +112,8 @@ export function connectStream(
       videoRates.includes(rate) && streamFrameRates.includes(fps)
         ? Number(gen)
         : 0;
-    skipped = resets = 0;
+    skipped = failures = 0;
+    retryAt = -Infinity;
   });
   function send(kind: string, timestamp: number, bytes: Uint8Array) {
     host.postMessage(
@@ -135,11 +146,16 @@ export function connectStream(
       },
     });
     encoder = current;
-    current.configure(config(rate, fps));
+    opened = painted;
+    const software = failures > 2 && failures % 2;
+    current.configure(
+      config(rate, fps, software ? "prefer-software" : "prefer-hardware"),
+    );
     return current;
   }
   return (canvas: HTMLCanvasElement, t: number) => {
     if (!id || (sourceRate > fps && !due(t))) return;
+    painted = t;
     const timestamp = Math.round(t * 1000);
     const oldest = pending.values().next().value;
     // On a cold Windows driver the first hardware callback can take several
@@ -148,9 +164,11 @@ export function connectStream(
       oldest !== undefined &&
       timestamp - oldest > (primed ? 1500000 : 12000000)
     ) {
-      if (++resets > 1) return fail();
-      close();
+      // One that never gave a picture had its time. Don't wait for it again.
+      fail(primed ? 1 : 3);
+      retryAt = t;
     }
+    if (t < retryAt) return;
     // Bound the encoder and the WebView message queue together. Drop before
     // encoding so the next frame never refers to a discarded picture.
     if (pending.size >= 3) {

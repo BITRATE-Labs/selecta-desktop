@@ -62,18 +62,21 @@ impl Inbox {
 
 #[test]
 fn a_pause_names_who_had_the_page_and_tells_the_leader_once() -> Result<()> {
-    for (source, role) in [
-        (OWNER, "on the way to the receiver"),
-        (FRIEND, "at the supplier"),
+    for (source, what, role) in [
+        (OWNER, "gap in", "on the way to the receiver"),
+        (FRIEND, "paused", "at the supplier"),
     ] {
         let (mut c, _, mut inbox) = settled(source)?;
         act(&mut c, source, 0, Op::Play, 0.)?;
         inbox.run(&mut c, 1, false)?;
         assert!(c.board.decks[0].playing);
         listen();
-        inbox.run(&mut c, 12, true)?;
-        assert!(!c.board.decks[0].playing);
-        let why = line("room: paused deck 1: ");
+        inbox.run(&mut c, 8, true)?;
+        // The deck goes on without its receiver, never without its supplier.
+        assert_eq!(c.board.decks[0].playing, source == OWNER);
+        act(&mut c, source, 0, Op::Pause, 0.)?;
+        inbox.run(&mut c, 4, true)?;
+        let why = line(&format!("room: {what} deck 1: "));
         assert!(why.contains(&format!("stuck {role} Dj(2)")), "{why}");
         // Everyone's state follows at once, and says how long it was stuck.
         let state = line("room: Dj(2) Member");
@@ -118,11 +121,12 @@ fn a_join_never_blames_a_connection() -> Result<()> {
             c.participants.insert(Actor::Dj(3), peer);
         }
         inbox.run(&mut c, 7, true)?;
+        act(&mut c, OWNER, 0, Op::Pause, 0.)?;
         for _ in 0..3 {
             inbox.run(&mut c, 6, true)?;
             assert!(act(&mut c, OWNER, 0, Op::Scrub, 1.).is_err());
         }
-        line("room: paused deck 1: ");
+        line("room: gap in deck 1: ");
         assert_eq!(inbox.told(), [""; 0]);
     }
     Ok(())
@@ -244,7 +248,9 @@ fn a_page_that_came_late_is_the_suppliers_fault() -> Result<()> {
     }
     assert!(paused > 2);
     LINES.with_borrow(|l| {
-        let mut why = l.iter().filter(|x| x.contains("paused deck 2"));
+        let mut why = l
+            .iter()
+            .filter(|x| x.contains("paused deck 2") || x.contains("gap in deck 2"));
         assert!(
             why.clone().all(|x| x.contains("the supplier Dj(3)")),
             "{l:#?}"

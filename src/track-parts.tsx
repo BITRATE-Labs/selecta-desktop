@@ -37,8 +37,11 @@ function studioWait(s: Snapshot, i: Side) {
   const page = Math.floor(d.pos / stemFrames);
   if (!g || !p?.enabled || studioHere(d)) return;
   if (!p.ready.some((r) => r.from <= page && page < r.until)) return;
+  // While sections still arrive, every one is ready here before the room
+  // agrees on it. That is no wait, and neither is the agreement itself.
   const names = g.decks[i]?.studio_waiting?.map((who) => roleName(who, g));
-  return "Waiting for " + (names?.length ? names.join(", ") : "the room");
+  if (p.preparing || !names?.length) return;
+  return "Waiting for " + names.join(", ");
 }
 /** Why Bass can't work at the playhead yet. */
 function bassState(s: Snapshot, i: Side) {
@@ -149,7 +152,9 @@ export function StemCoverage({
         {spans.map(({ from, until }) => (
           <i key={from} style={geometry(from, until)} />
         ))}
-        {p?.active != null && <b style={geometry(p.active, p.active + 1)} />}
+        {p.active.map((page) => (
+          <b key={page} style={geometry(page, page + 1)} />
+        ))}
         {!compact && (
           <em style={{ left: Math.min(100, (100 * d.pos) / d.length) + "%" }} />
         )}
@@ -162,17 +167,15 @@ function preparationStatus(
   p: StemProgress | null,
   paused: boolean,
   done: boolean,
-  range: (start: number, end: number) => string,
+  sections: string,
 ) {
   if (paused && p?.preparing)
-    return p.active != null ? "Finishing current section" : "Queued";
+    return p.active.length ? "Finishing current section" : "Queued";
   if (p?.waiting_audio) return "Waiting for audio";
   if (p?.waiting) return "Waiting for free memory";
-  if (p?.preparing && p.active != null)
-    return "Preparing " + range(p.active, p.active + 1);
   if (done) return "Ready";
   if (!p?.preparing) return "";
-  return p.paused ? "Paused · sound load high" : "Queued";
+  return p.paused ? "Paused · sound load high" : sections;
 }
 
 function Quality({ s, i }: { s: Snapshot; i: Side }) {
@@ -207,6 +210,10 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
 
   const range = (a: number, b: number) =>
     clock(a * stemFrames) + " – " + clock(Math.min(b * stemFrames, d.length));
+  const sections =
+    spans.reduce((n, r) => n + r.until - r.from, 0) +
+    " / " +
+    Math.ceil(d.length / stemFrames);
   return (
     <section
       className="stemQuality"
@@ -242,7 +249,7 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
           <small>The bar above the waveform shows likely vocals.</small>
           <small className="stemReady">
             <strong>{detail ? "Studio" : "Instant"} here</strong>
-            {preparationStatus(p, paused, done, range)}
+            {preparationStatus(p, paused, done, sections)}
           </small>
           {!done && spans.length > 0 && (
             <small>

@@ -23,7 +23,7 @@ impl Desk {
             "settings" | "midi_pickup" | "midi_options" | "deck_setting" | "speakers" | "pads" => {
                 self.preferences(cmd, v)
             }
-            "bank" | "pad" | "midi_view" => self.pad_input(cmd, v),
+            "bank" | "pad" | "midi_view" | "midi_faders" => self.pad_input(cmd, v),
             "library" | "add_rows" | "desktop_closed" | "importing" | "grid_next" | "grid_done"
             | "row" | "demos" | "wanted" | "refuse" | "borrowed_row" | "borrowed_discard" => {
                 self.files(cmd, v)
@@ -252,6 +252,10 @@ impl Desk {
                 Value::Null
             }
             "pad" => return self.pad_gesture(v),
+            "midi_faders" => {
+                self.faders = field(v, "decks")?;
+                Value::Null
+            }
             "midi_view" => {
                 core.pad_view(v)?;
                 Value::Null

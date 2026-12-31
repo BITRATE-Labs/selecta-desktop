@@ -5,6 +5,9 @@ pub(crate) use asio::probe_entry;
 mod controls;
 mod desktop_cue;
 mod duplex;
+mod remembered;
+pub use remembered::Outputs;
+use remembered::wanted_back;
 mod microphone;
 pub use microphone::Saved as SavedMic;
 mod signals;
@@ -326,6 +329,8 @@ pub struct Audio {
     access: Arc<Mutex<()>>,
     tx: Sender<Request>,
     saved_mic: Arc<Mutex<SavedMic>>,
+    /// The Windows outputs this computer remembers.
+    wanted: Arc<Mutex<Outputs>>,
     // The latest mic and cue press, so a slow opening cannot undo a newer one.
     presses: [AtomicU64; 2],
 }
@@ -336,6 +341,8 @@ struct Request {
     mic: Option<String>,
     /// Reopening the previous output after a failed switch.
     fallback: bool,
+    /// Open the remembered outputs, or what there is instead of them.
+    wanted: bool,
     done: Option<Sender<Result<()>>>,
 }
 impl Request {
@@ -357,8 +364,15 @@ impl Audio {
             .context("Virtual device unavailable")?
             .capture(root, start)
     }
-    pub fn new(source: Route, scenario: &str, speakers: f32, mic: SavedMic) -> Self {
+    pub fn new(
+        source: Route,
+        scenario: &str,
+        speakers: f32,
+        mic: SavedMic,
+        outputs: Outputs,
+    ) -> Self {
         let saved_mic = Arc::new(Mutex::new(mic));
+        let wanted = Arc::new(Mutex::new(outputs));
         let qa = !scenario.is_empty() && scenario != "probe";
         let probe = (scenario == "response").then(|| Arc::new(Mutex::new(InputProbe::default())));
         let observer = probe.clone();
@@ -385,11 +399,13 @@ impl Audio {
                 access: Arc::new(Mutex::new(())),
                 tx,
                 saved_mic,
+                wanted,
                 presses: Default::default(),
             };
         }
         let (ready, opened) = bounded(1);
         let remembered = saved_mic.clone();
+        let chosen = wanted.clone();
         let shared = status.clone();
         let local = Arc::new(Mutex::new(LocalControls {
             speakers,
@@ -420,6 +436,7 @@ impl Audio {
                 let mut streams = None;
                 let mut next = None;
                 let mut recoverable = false;
+                let mut refused = None;
                 let mut mic = microphone::Mic::default();
                 loop {
                     let mut req = if let Some(req) = next.take() {
@@ -457,6 +474,13 @@ impl Audio {
                                             x.error = RETRY_NOTICE.into();
                                         }
                                     }
+                                }
+                                let wanted = chosen.lock().clone();
+                                if wanted_back(&wanted, &source, &shared, &controls, &mut refused) {
+                                    next = Some(Request {
+                                        wanted: true,
+                                        ..Default::default()
+                                    });
                                 }
                                 continue;
                             }
@@ -508,13 +532,24 @@ impl Audio {
                             },
                         )
                     } else {
-                        open(
-                            req.choice.clone(),
-                            &source,
-                            &shared,
-                            controls.clone(),
-                            backup.clone(),
-                        )
+                        let open = |mut choice: Choice| {
+                            choice.microphone.clone_from(&req.choice.microphone);
+                            let (controls, backup) = (controls.clone(), backup.clone());
+                            open(choice, &source, &shared, controls, backup)
+                        };
+                        if req.wanted {
+                            let wanted = chosen.lock().clone();
+                            let (opened, failed) = wanted.open(open);
+                            refused = failed;
+                            if opened.is_ok() {
+                                let mut x = shared.lock();
+                                x.error = wanted.missing(&x.choice);
+                            }
+                            opened
+                        } else {
+                            refused = None;
+                            open(req.choice.clone())
+                        }
                         .map(|(v, plug)| {
                             streams = Some(v);
                             recoverable = true;
@@ -553,7 +588,10 @@ impl Audio {
             // returns. Only the virtual device needs a startup handshake.
             opened.recv().expect("virtual audio setup stopped");
         } else {
-            let _ = tx.send(Request::default());
+            let _ = tx.send(Request {
+                wanted: true,
+                ..Default::default()
+            });
         }
         Self {
             test_device,
@@ -565,6 +603,7 @@ impl Audio {
             access,
             isolated: qa,
             saved_mic,
+            wanted,
             presses: Default::default(),
         }
     }

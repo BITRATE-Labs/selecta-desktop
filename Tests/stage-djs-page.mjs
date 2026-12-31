@@ -30,6 +30,7 @@ const layout = {
 };
 let revision = 1;
 let djs = casts.logos.slice(0, 2);
+let black = false;
 const asked = [];
 const began = performance.now();
 const packet = (first) => {
@@ -48,6 +49,7 @@ const packet = (first) => {
       artist: ["Orla Finch", "Tern", "Copper Yard", "Ninefold"][i],
     })),
     djs,
+    black,
     ...(first && { shows: { simple: { revision, layout, fadeMs: 400 } } }),
   };
 };
@@ -150,6 +152,22 @@ try {
   await shot("stream-1");
   djs = [];
   await count(0);
+  // A held blackout takes the whole picture, mark included, and lets go.
+  const lit = () =>
+    e(`(()=>{const c=document.querySelector("canvas"),
+      x=new OffscreenCanvas(c.width,c.height).getContext("2d",{willReadFrequently:true});
+      x.drawImage(c,0,0);const d=x.getImageData(0,0,c.width,c.height).data;
+      let n=0;for(let i=0;i<d.length;i+=4)if(d[i]+d[i+1]+d[i+2]>24)n++;return n})()`);
+  const before = await lit();
+  assert.ok(before > 1000, "a picture to darken: " + before);
+  await shot("before-black");
+  black = true;
+  await delay(400);
+  assert.equal(await lit(), 0);
+  await shot("black");
+  black = false;
+  await delay(400);
+  assert.ok((await lit()) > 1000);
   assert.equal(new Set(asked).size, asked.length, asked.join());
   assert.ok(asked.includes("broken/p8"));
   // The missing logo is a plain 404. Nothing else may go wrong.
@@ -157,7 +175,9 @@ try {
     edge.logs.filter((line) => !line.includes("404")),
     [],
   );
-  console.log("The Stage page shows DJs, reads each logo once and stays calm.");
+  console.log(
+    "The Stage page shows DJs, reads each logo once, goes black on request and stays calm.",
+  );
 } finally {
   clearInterval(tick);
   edge?.close();

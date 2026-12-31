@@ -16,9 +16,9 @@ Double-click a track to load it onto a free deck. **Smart deck loading** can als
 
 With no other deck playing, the first track starts at 0:00 by default. Turn off **Start at 0:00 when no other deck is playing** in **Settings → Decks** to use the usual start point instead. With a playing reference and **At drop** selected, Live load brings the new track in so that its drop lands on the playing track’s next drop, if that starts within about one phrase. While a drop is running, the new drop lands on its next phrase, or where the drop ends if no phrase is left. The new track needs at least 1 beat before that point. In an intro, build, break or outro with no drop close enough, it lands on a phrase near your preferred start. That is one full phrase before the first drop unless you choose another. A 64-beat build followed by a 32-beat hype section starts 96 beats before the drop. If the new track’s intro is too short for the next phrase, Selecta tries half a phrase earlier, then other 16-beat steps.
 
-**Autoplay** is on by default in solo Practice. With Smart deck loading on and nothing playing, double-click a track to load and play it. Turn off **Autoplay** in the bottom bar to load it paused. Autoplay pauses during Auto Mix and stays off in rooms and Performance mode.
+**Autoplay** is on by default in Practice, also in a room. With Smart deck loading on and nothing playing, double-click a track to load and play it. Turn off **Autoplay** in the bottom bar to load it paused. In a room nobody else may be playing either. Autoplay pauses during Auto Mix and stays off in Performance mode.
 
-**Raise a closed fader when playing solo** in **Settings → Decks** is on by default, even with Autoplay off. When you’re playing alone and nothing else is playing, Selecta can raise a channel from zero to full on load or first Play. It leaves a partially raised fader alone. Moving the fader yourself cancels the lift. A controller with a channel fader takes priority. Master and Speakers keep their levels.
+**Raise fader** in the bottom bar is off by default. It is also in **Settings → Decks**. With it on, starting a track brings its closed channel fader to full if nothing else is playing. The first track already gets there when it loads. In a room it works on your own decks, when you start one and nobody else is playing. It leaves a partly raised fader alone, and a fader you closed after the load. It has no effect on a deck whose fader is on your controller, or one you hear in your headphones. Master and Speakers keep their levels.
 
 In **Grid & cues**, click a kick and press **Downbeat here** below it. A click near a beat lands on that beat. Further from any beat, or with **Alt**, it stays exactly where you click. If confirmed markers fall off the new grid, compare **Keep audio positions** and **Snap to new grid** before saving. A delayed bass hit moves with its drop. Cancelling discards both changes.
 
@@ -636,6 +636,8 @@ If the microphone is unplugged, the music keeps playing. It stays off when you p
 For an ASIO driver, assign the mono mic channel under **Local line and mic inputs**. Changing it stops the sound for a moment, and you disconnect it there before a room.
 
 If the Windows speaker device drops out, the master clock continues and Selecta retries the same outputs every three seconds. The mic returns muted.
+
+Selecta remembers the Windows master output and headphones and opens them at the next start. If one is missing, it plays on the Windows default device, says which one it did not find, and switches back when it returns while nothing plays. ASIO opens only when you choose it or connect its controller.
 
 Solo and rooms you create start with your saved master EQ and dynamics. Your own changes as room owner update those preferences. Joining another DJ's room uses that room's mix without replacing your defaults.
 

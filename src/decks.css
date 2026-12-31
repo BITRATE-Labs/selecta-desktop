@@ -762,9 +762,18 @@ footer .zoom button {
 .instruments .play {
   --light: var(--green);
 }
-.instruments .play.lit,
+.instruments .play.lit {
+  color: #f2fff8;
+  border-color: var(--light);
+  background: var(--light);
+}
+.deck .instruments .transport .playRing.play.lit {
+  box-shadow:
+    0 0 0 2px #090d12,
+    0 0 14px 1px color-mix(in srgb, var(--light) 55%, transparent);
+}
 .instruments .hold.lit,
-.instruments .playRing:enabled:active {
+.instruments .hold:enabled:active {
   color: #061811;
   border-color: var(--light);
   background: var(--light);
@@ -1348,19 +1357,16 @@ main:not(.values) .tempoRail .rail output {
   border-width: 1px;
   border-color: color-mix(in srgb, var(--amber) 48%, transparent);
 }
-.deck .instruments .transport:not([data-transport="traditional"]) .play {
-  border-radius: 8px;
-}
 .deck
   .instruments
   .transport:not([data-transport="traditional"])
-  .play:not(.lit):enabled:not(:active) {
+  .play:not(.lit):enabled {
   background: color-mix(in srgb, var(--green) 13%, #101820);
 }
 .deck
   .instruments
   .transport:not([data-transport="traditional"])
-  .play:enabled:hover {
+  .play:not(.lit):enabled:hover {
   box-shadow: inset 0 0 0 2px var(--green);
 }
 .deck .instruments .transport:not([data-transport="traditional"]) .play svg {
