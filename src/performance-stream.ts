@@ -24,15 +24,18 @@ export const pendingStreamName = () => selected?.name;
 export const pendingStreamAlways = () => !!selected?.always;
 type Mode = "ask" | "always" | "off";
 let desktopMode: Mode = "off";
-// The toolbar needs the warning only. Never cache a native destination or
-// a launch callback here. A press re-reads the encrypted book.
-export function notePerformanceMode(mode: Mode) {
-  if (mode === desktopMode) return;
+let desktopName = "";
+// The toolbar needs the warning and the service's name only. Never cache an
+// address or a launch callback here. A press re-reads the encrypted book.
+export function notePerformanceMode(mode: Mode, name = "") {
+  if (mode === desktopMode && name === desktopName) return;
   desktopMode = mode;
+  desktopName = name;
   notify();
 }
 export const performanceMode = (): Mode =>
   selected ? (selected.always ? "always" : "ask") : desktopMode;
+export const performanceName = () => desktopName;
 export type Prompt = Pick<
   PerformanceChoice,
   "name" | "venue" | "detail" | "once"

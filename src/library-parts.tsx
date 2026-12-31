@@ -1,5 +1,5 @@
 import { CheckRelease } from "./check-release";
-import { chooseVault } from "./vault-state";
+import { chooseVault, dismissShare } from "./vault-state";
 import { borrowedCopy } from "./room-copies";
 import { localStorage } from "./window-storage.ts";
 import { TrackVisibility } from "./track-visibility";
@@ -129,6 +129,8 @@ function buildIndex(lib: Library) {
 }
 
 type TrackProps = {
+  /** Above the title. */
+  lead?: ReactNode;
   deckAction?: ReactNode;
   room?: Map<string, RoomSource>;
   at: Point;
@@ -185,18 +187,43 @@ function useTrackActions(props: TrackProps) {
 }
 type TrackActions = ReturnType<typeof useTrackActions>;
 
-function loadButtons({ sides, can, put, song, close }: TrackActions) {
+function loadButtons({
+  sides,
+  can,
+  put,
+  song,
+  close,
+  deckAction,
+}: TrackActions) {
+  const load = (i: Side) => ({
+    "data-load": i,
+    disabled: !can[i],
+    onClick: () => {
+      put(i, song);
+      close();
+    },
+  });
+  // The menu of a deck has more to hold and keeps these on one line.
+  if (deckAction)
+    return (
+      <div className="deckPick" role="group" aria-label="Load on deck">
+        <Icon name="plus" size={14} />
+        <span>Load on</span>
+        {sides.map((i) => (
+          <button
+            type="button"
+            key={i}
+            className={cssSide(i)}
+            aria-label={"Load on deck " + letter(i)}
+            {...load(i)}
+          >
+            {letter(i)}
+          </button>
+        ))}
+      </div>
+    );
   return sides.map((i) => (
-    <button
-      key={i}
-      data-load={i}
-      className={"bare " + cssSide(i)}
-      disabled={!can[i]}
-      onClick={() => {
-        put(i, song);
-        close();
-      }}
-    >
+    <button key={i} className={"bare " + cssSide(i)} {...load(i)}>
       <b>{letter(i)}</b>Load on deck {letter(i)}
     </button>
   ));
@@ -284,6 +311,7 @@ function computerActions(actions: TrackActions, removeRow: ReactNode) {
   return (
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
+        {actions.lead}
         <strong>{song.title}</strong>
         {actions.deckAction}
         {issue && <small>{issue}</small>}
@@ -672,19 +700,6 @@ function trackDetails(actions: TrackActions, removeRow: ReactNode) {
         availableTrack(actions)
       )}
       {removeRow}
-      {song.source && (
-        <details>
-          <summary>Source metadata</summary>
-          <dl>
-            {Object.entries(song.source.fields).map(([k, v]) => (
-              <div key={k}>
-                <dt>{k}</dt>
-                <dd>{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </details>
-      )}
     </>
   );
 }
@@ -701,14 +716,37 @@ function hiddenActions(actions: TrackActions) {
   );
 }
 
+/** Only the owner can put it back, so ask once. Shift skips that. */
+function DismissShare({ song, close }: Pick<TrackActions, "song" | "close">) {
+  const [asked, ask] = useState(false);
+  const { vaultShare } = song;
+  if (!vaultShare) return null;
+  return (
+    <button
+      type="button"
+      className={asked ? "bare bad" : "bare"}
+      data-id="dismiss-share"
+      onClick={(e) => {
+        if (!asked && !e.shiftKey) return ask(true);
+        close();
+        void dismissShare(vaultShare).catch(complain);
+      }}
+    >
+      <Icon name="minus" size={14} />
+      {asked ? "Click again to remove" : "Remove from Shared tracks"}
+    </button>
+  );
+}
+
 function vaultActions(actions: TrackActions, downloads: string[]) {
   const { at, close, bulk, song } = actions;
   return (
     <Flyout at={at} label="Vault track actions" close={close}>
       <div className="trackOptions">
+        {actions.lead}
         <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
-        <TrackVisibility {...actions} />
         {actions.deckAction}
+        <TrackVisibility {...actions} />
         {!bulk && loadButtons(actions)}
         {playlistPicker(actions)}
         {!bulk && <ShareTrackButton song={song} close={close} />}
@@ -726,6 +764,7 @@ function vaultActions(actions: TrackActions, downloads: string[]) {
           this computer
         </button>
         {!bulk && <CheckRelease song={song} close={close} />}
+        {!bulk && <DismissShare song={song} close={close} />}
       </div>
     </Flyout>
   );
@@ -781,6 +820,7 @@ export function TrackOptions(props: TrackProps) {
   return (
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
+        {actions.lead}
         <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
         {actions.deckAction}
         {sharedPlaylistPicker(actions)}
@@ -790,6 +830,7 @@ export function TrackOptions(props: TrackProps) {
         {!bulk && <ShareTrackButton song={song} close={close} />}
         {!song.unavailable && !song.remote && playlistPicker(actions)}
         {!bulk && trackDetails(actions, removeRow)}
+        {!bulk && <DismissShare song={song} close={close} />}
       </div>
     </Flyout>
   );

@@ -213,7 +213,7 @@ function TracklistActions({
         >
           {choice?.full
             ? "Save full tracklist"
-            : range.mode === "Performance"
+            : range.set === true
               ? "Confirm tracklist"
               : "Save as set"}
         </button>
@@ -248,7 +248,7 @@ export const ReviewTracks = memo(function ReviewTracks({
   const [draft, set] = useState<typeof initial>();
   const [showAll, expand] = useState(false);
   const included = draft ?? initial;
-  const verified = !!range.verified && range.mode === "Performance" && !draft;
+  const verified = !!range.verified && range.set === true && !draft;
   const hidden = entries.length - initial.size;
   const pending = !!draft || trackChanges;
   const unique = new Set(
@@ -281,6 +281,7 @@ export const ReviewTracks = memo(function ReviewTracks({
         {
           ...range,
           mode: "Performance",
+          set: true,
           automatic: false,
           minimumBars: minimum,
           verified,

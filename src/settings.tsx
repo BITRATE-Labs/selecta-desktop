@@ -150,6 +150,10 @@ function Navigation({
     <nav aria-label="Settings sections">
       <h2>Settings</h2>
       <input
+        // The dialog opens after React mounts it and focuses this field.
+        ref={(node) => {
+          if (node) node.autofocus = true;
+        }}
         type="search"
         className="settingsFind"
         data-id="settings-search"
@@ -248,6 +252,7 @@ export function Settings(props: SettingsProps) {
   return (
     <Pop
       title="Settings"
+      page
       close={close}
       heading={
         <>

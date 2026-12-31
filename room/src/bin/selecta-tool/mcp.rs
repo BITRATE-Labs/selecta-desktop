@@ -183,7 +183,8 @@ impl Server {
                     let scene = self.post("scene", &body, 15)?;
                     Ok(json!({"result": scene, "visuals": self.get("visuals")?}))
                 })(),
-                _ => Err("action is list, preview or take".into()),
+                "do" => self.post("visuals", &json!({"do": s("name")}), 15),
+                _ => Err("action is list, do, preview or take".into()),
             },
             "room" => {
                 let opts = [
@@ -446,8 +447,8 @@ pub(super) fn midi_targets() -> Value {
     let controls: Value = serde_json::from_str(include_str!("../../../../src/midi-actions.json"))
         .expect("MIDI actions");
     json!({
-        "deck": controls["deck"], "mix": controls["mix"],
-        "target":"Use a through h for decks 1 through 8, left or right for the active deck on that side, and mix for mixer controls. For example a.play, left.cue or mix.talk. Only decks 1 to 4 and left or right have dual.",
+        "deck": controls["deck"], "mix": controls["mix"], "visuals": controls["visuals"],
+        "target":"Use a through h for decks 1 through 8, left or right for the active deck on that side, mix for mixer controls, and visuals for the picture. For example a.play, left.cue, mix.talk or visuals.next. Only decks 1 to 4 and left or right have dual.",
         "learn":"Open MIDI Learn. With Full access, call midi_learn status, then select using the current session ticket and target. Move the hardware control and review the binding in Selecta."
     })
 }
@@ -525,10 +526,10 @@ pub(super) fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {
             "confirm": flag("Quit anyway. Only when the DJ asked")}}},
         {"name": "visuals", "annotations": write,
-         "description": "list (Watch) returns media, saved layouts, the current preview and Program. preview or take (Play) a saved layout, then returns the visuals read back.",
+         "description": "list (Watch) returns media, saved layouts, the current preview and Program. do (Play) runs one of the actions from list by name, such as visuals.next, also with Visuals closed. preview or take (Play) a saved layout, then returns the visuals read back.",
          "inputSchema": {"type": "object", "properties": {
-            "action": {"enum": ["list", "preview", "take"], "default": "list"},
-            "name": {"type": "string", "description": "Saved layout name from list"},
+            "action": {"enum": ["list", "do", "preview", "take"], "default": "list"},
+            "name": {"type": "string", "description": "From list: an action for do, a saved layout for preview and take"},
             "venue": {"enum": ["simple", "orbit"], "default": "simple"},
             "fade_ms": {"type": "integer", "minimum": 0, "maximum": 10000},
             "revision": {"type": "integer", "description": "Program revision from the last list; rejects intervening changes"}}}},

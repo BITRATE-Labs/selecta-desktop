@@ -610,7 +610,7 @@ pub extern "C" fn work_samples() -> *const f32 {
 pub extern "C" fn work_wave() {
     let wave = WORK
         .with_borrow_mut(Option::take)
-        .map(|c| c.wave())
+        .map(|c| c.measured_wave())
         .unwrap_or_default();
     with(|s| s.out = wave)
 }

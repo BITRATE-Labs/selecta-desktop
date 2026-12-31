@@ -20,6 +20,7 @@ import {
   noMatch,
   preparedPosition,
 } from "./drop-align";
+import { leadingDecks } from "./silence-rule";
 import { startChoice, type StartChoice } from "./start-choice";
 import { savedMixes } from "./mix-context";
 import { rowSource } from "./rekordbox";
@@ -281,7 +282,7 @@ function matchReadyDeck(
         songs[r.preview.side],
       )
     : choosePhrase(
-        board.decks,
+        leadingDecks(board, side),
         songs,
         side,
         r.leader,

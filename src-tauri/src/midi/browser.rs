@@ -122,7 +122,7 @@ impl Controller {
         let routing = Routing::new(layout);
         reply.routing = Some(routing.clone());
         reply.model = Some(model.name());
-        if let Some(req) = model.state_request() {
+        for req in model.state_request() {
             reply.messages.push(req.to_vec());
         }
         Ok(Self {

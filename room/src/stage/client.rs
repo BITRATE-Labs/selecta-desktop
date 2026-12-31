@@ -651,20 +651,6 @@ impl Client {
             _ => self.notice("Room resynchronizing. Press again when live"),
         }
     }
-    fn send_transport(&mut self, link: &SessionLink, ticket: u64, press: DeckPress) -> Result<()> {
-        if link.control.peer.network.minor >= crate::version::GROUP_TRANSPORT {
-            return link.control.send(&Msg::Transport { ticket, press });
-        }
-        // An older clock can still accept these moves without another
-        // desktop round trip between decks.
-        let who = self.status.lock().role;
-        let board = self.live.lock().mix.forecast().2;
-        for m in press.changes(&board, who)? {
-            self.action(link, Local::Change(Box::new(m), Delivery::Once))?;
-        }
-        Ok(())
-    }
-
     fn action(&mut self, link: &SessionLink, a: Local) -> Result<()> {
         if !matches!(
             &a,
@@ -691,17 +677,12 @@ impl Client {
         };
         match a {
             Local::Library(to, body) => link.control.send(&Msg::Library(to, body)),
-            Local::LibraryRequest(to, side, id, _, Some(replace)) => {
-                ensure!(
-                    link.control.peer.network.minor >= crate::version::GUARDED_LOAD,
-                    "Pause this deck to load a shared track in an older room"
-                );
-                link.control
-                    .send(&Msg::LibraryReplace(to, side, id, replace))
-            }
-            Local::LibraryRequest(to, side, id, rev, None) => {
-                link.control.send(&Msg::LibraryRequest(to, side, id, rev))
-            }
+            Local::LibraryRequest(to, side, id, _, Some(replace), matched) => link
+                .control
+                .send(&Msg::LibraryReplace(to, side, id, replace, matched)),
+            Local::LibraryRequest(to, side, id, rev, None, matched) => link
+                .control
+                .send(&Msg::LibraryRequest(to, side, id, rev, matched)),
             Local::LibraryApproval(requester, side, id) => {
                 let entry = self.lib.lookup(id)?;
                 let marks = Box::new(entry.marks);
@@ -785,7 +766,7 @@ impl Client {
             }
             Local::Annotate(message) => link.send_annotation(message),
             Local::Manage(m) => link.control.send(&Msg::Manage(m)),
-            Local::Transport(press) => self.send_transport(link, ticket, press),
+            Local::Transport(press) => link.control.send(&Msg::Transport { ticket, press }),
             Local::Change(mut m, delivery) => {
                 let label = if m.op == Op::Select {
                     number_selection(&mut m, &mut self.issued, &self.live.lock().mix.forecast().2)?;
@@ -814,6 +795,7 @@ impl Client {
             peaks: media::overview(clip),
             audio: None,
             grid: self.lib.first_grid(clip.id),
+            match_gain: self.lib.match_gain(clip),
         }
     }
     fn retire(&self, mix: impl Into<Box<Mixer>>) {

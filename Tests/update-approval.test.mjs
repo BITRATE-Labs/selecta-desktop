@@ -103,7 +103,7 @@ test("confirmation captures exactly the playing decks and the current take", () 
     assert.deepEqual(localSession(s).recording, ["take-1", automatic]);
   }
   assert.match(updateBlock(s), /stream status/);
-  assert.match(updateBlock(s, true), /VRCDN/);
+  assert.match(updateBlock(s, true), /Stop the stream/);
   assert.match(updateBlock({ ...s, review: {} }, false), /decks/);
   assert.match(
     updateBlock({ ...s, importing: { active: true } }, false),
