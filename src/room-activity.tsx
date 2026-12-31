@@ -1,9 +1,9 @@
+import { profileOf } from "./dj-profiles";
 import { RoomThemeChoice } from "./room-theme";
 import { useVisibleSides } from "./deck-count";
 import { laneCount } from "./deck-coverage";
 import { VoicePanel } from "./voice";
 import { roomInterruption } from "./room-control";
-import { ClearAllDrawings } from "./room-chat";
 import { PointerMenu } from "./pointers";
 import {
   type Role,
@@ -43,10 +43,6 @@ export function RoomHeader({ r, g }: Group) {
         </div>
       </div>
       <div className="roomHeadingTools">
-        <ClearAllDrawings
-          group={g}
-          me={g.people.find((person) => person.role === r.role)}
-        />
         <PointerMenu room={r} />
       </div>
     </div>
@@ -231,9 +227,9 @@ function Details({ g, r }: Group) {
           <span key={p.role}>
             {name(p.role)} · {p.connected ? p.rtt_ms + " ms" : "Offline"} · App{" "}
             {p.build.app}
-            {p.profile && (
+            {profileOf(p) && (
               <small className="sharedProfile">
-                vrdex.net/{p.profile.slug}
+                vrdex.net/{profileOf(p)!.slug}
               </small>
             )}
           </span>

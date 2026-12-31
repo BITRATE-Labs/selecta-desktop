@@ -136,6 +136,63 @@ test("A longer later set wins without including the intervening practice", () =>
   const [saved] = readSets(db);
   assert.deepEqual([saved.start, saved.end], [70 * hz, 160 * hz]);
 });
+test("only a sustained mix in Performance becomes a set by itself", () => {
+  const mix = (seconds) => ({
+    ...take,
+    info: { ...take.info, frames: seconds * hz },
+    passages: ["a", "b", "c", "d"].map((id, i) =>
+      section(id, (i * seconds) / 4, ((i + 1) * seconds) / 4),
+    ),
+  });
+  const mark = (recording, mode) => {
+    const db = storage();
+    queueLabel(db, take.name, mode);
+    applyPendingLabel(db, recording);
+    const [saved] = readSets(db);
+    assert.equal(saved.mode, mode);
+    return saved.set;
+  };
+  assert.equal(mark(mix(20 * 60), "Performance"), true);
+  assert.equal(mark(mix(20 * 60), "Practice"), "possible");
+  assert.ok(!mark(mix(8 * 60), "Performance"));
+  assert.ok(!mark(mix(8 * 60), "Practice"));
+  // One long track is not a set either.
+  assert.ok(
+    !mark(
+      { ...mix(60 * 60), passages: [section("a", 0, 3600)] },
+      "Performance",
+    ),
+  );
+  const db = storage();
+  labelSet(db, mix(3 * 60), "Performance");
+  assert.equal(readSets(db)[0].set, true);
+});
+test("a recording from before set marks keeps its history but is no set", async () => {
+  const db = storage();
+  const before = {
+    ...take,
+    info: { ...take.info, frames: 1200 * hz },
+    passages: ["a", "b", "c", "d"].map((id, i) =>
+      section(id, i * 300, i * 300 + 300),
+    ),
+  };
+  // Closed by the old version, first read by the new one.
+  for (const label of ["Practice", { start: 0 }]) {
+    db.setItem(
+      "selecta-recording-labels-v1",
+      JSON.stringify({ [take.name]: label }),
+    );
+    db.setItem("selecta-reviewed-sets-v1", "[]");
+    await importLabels(db, undefined, async () => before);
+    const [saved] = readSets(db);
+    assert.equal(saved.mode, label === "Practice" ? label : "Performance");
+    assert.deepEqual(saved.tracks, ["a", "b", "c", "d"]);
+    assert.ok(!saved.set);
+  }
+  await importLabels(db, undefined, async () => assert.fail("already read"));
+  labelSet(db, before, "Performance");
+  assert.equal(readSets(db)[0].set, true);
+});
 test("opening a just closed performance consumes its pending label before background indexing", async () => {
   const db = storage();
   queueLabel(db, take.name, "Performance", 90 * hz);

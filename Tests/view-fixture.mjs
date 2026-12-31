@@ -66,8 +66,8 @@ export async function openWindow(suite, dist) {
 }
 
 // An isolated desk with cleanup for checks using the built UI.
-export async function openDesk(name, folder = process.argv[2], prepare) {
-  const suite = viewFixture(name, folder);
+export async function openDesk(name, folder = process.argv[2], prepare, flags) {
+  const suite = viewFixture(name, folder, flags);
   const session = await openWindow(suite, await prepare?.(suite.temp));
   return {
     ...session,

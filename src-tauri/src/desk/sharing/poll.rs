@@ -244,7 +244,12 @@ impl Sharing {
             let mode = desk.mode.lock();
             let s = mode.session()?;
             ensure!(s.library_generation() == room, "Room changed");
-            let side = selecta_desk::request_shared_track(s, who, v)?;
+            let side = selecta_desk::request_shared_track(
+                s,
+                who,
+                v,
+                desk.preferences.get().match_loudness,
+            )?;
             // Never `noted`: end an earlier smart load's catch here.
             desk.midi.catch_at_zero(side, false);
             return Ok(());

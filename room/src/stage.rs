@@ -2,7 +2,7 @@
 //! Seekable, verified audio pages travel on a different socket with credits.
 mod annotations;
 mod arriving;
-pub use annotations::{Annotation, ChatLine, DeckTarget, RoomMessage};
+pub use annotations::{Annotation, ChatLine, DeckTarget, Pinged, RoomMessage};
 pub(crate) use arriving::Seat;
 pub use arriving::{Arriving, page};
 mod bridge;
@@ -218,6 +218,9 @@ pub struct Loading {
     pub incomplete: bool,
     pub failed: bool,
     pub waiting_on: Vec<Actor>,
+    /// Who has no Studio stems at the playhead, once someone else has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub studio_waiting: Vec<Actor>,
     pub prepared: usize,
     pub pages: usize,
     pub source: Actor,
@@ -323,6 +326,15 @@ pub struct View {
         skip_serializing_if = "VecDeque::is_empty"
     )]
     pub annotations: VecDeque<RoomMessage>,
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "VecDeque::is_empty"
+    )]
+    pub pings: VecDeque<Pinged>,
+    /// How many came, so that each gets a number of its own.
+    #[serde(skip)]
+    pub pinged: u64,
     /// Recent lines received on this desk. No history for new arrivals.
     #[serde(
         default,
@@ -384,7 +396,7 @@ pub(super) enum Delivery {
 }
 pub(super) enum Local {
     Library(Actor, String),
-    LibraryRequest(Actor, usize, Id, u64, Option<LibraryReplacement>),
+    LibraryRequest(Actor, usize, Id, u64, Option<LibraryReplacement>, bool),
     LibraryApproval(Actor, usize, Id),
     Pointer(Pointer),
     React(Reaction, Option<DeckTarget>),
@@ -412,6 +424,9 @@ struct Spec {
     /// The supplier's measurement of a track that came without a grid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grid: Option<Marks>,
+    /// For a deck that matches loudness (`Library::match_gain`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    match_gain: Option<f32>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Move {
@@ -422,8 +437,9 @@ struct Move {
 enum Msg {
     // The first actor is the destination upstream and the authenticated sender downstream.
     Library(Actor, String),
-    LibraryRequest(Actor, usize, Id, u64),
-    LibraryReplace(Actor, usize, Id, LibraryReplacement),
+    // The last value is whether the requester matches loudness.
+    LibraryRequest(Actor, usize, Id, u64, bool),
+    LibraryReplace(Actor, usize, Id, LibraryReplacement, bool),
     LibraryApproval {
         ticket: u64,
         requester: Actor,
@@ -460,6 +476,8 @@ enum Msg {
     ReactedOn(Actor, Reaction, DeckTarget),
     Annotate(Annotation),
     Annotated(Actor, Annotation),
+    /// A chat message with the room's number for it.
+    Said(Actor, u64, String),
     Marks(VecDeque<RoomMessage>),
     Manage(Manage),
     Lead(Lead),

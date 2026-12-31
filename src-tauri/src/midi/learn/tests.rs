@@ -314,3 +314,29 @@ fn learned_faders_address_all_eight_decks() {
     assert!(shape("i.fader").is_none());
     assert!(shape("h.dual").is_none());
 }
+
+#[test]
+fn a_pad_learned_for_the_visuals_leaves_the_deck_and_ignores_deck_select() {
+    let mut m = pending("visuals.show-tunnel", "az");
+    m.flx.insert("az".into(), Model::XdjAz.decoder());
+    m.parse("az", &[0x95, 0, 127]);
+    let c = m.learn.as_ref().unwrap().candidate.clone().unwrap();
+    assert_eq!(c.target, "visuals.show-tunnel");
+    assert_eq!(
+        c.conflict.as_deref(),
+        Some("a.pad1@0:0"),
+        "it says what the pad did"
+    );
+    m.controls = m.proposed("assign", false, true).unwrap();
+    m.learn = None;
+    m.parse("az", &[0x85, 0, 0]);
+    for side in [1, 3] {
+        m.routing.select(0, Some(side)).unwrap();
+        let g = m.parse("az", &[0x95, 0, 127]).unwrap();
+        assert_eq!((g.target.as_str(), g.down), ("visuals.show-tunnel", true));
+        assert!(m.parse("az", &[0x85, 0, 0]).is_none());
+    }
+    // The other pads of that mode still belong to the deck.
+    let g = m.parse("az", &[0x95, 19, 127]).unwrap();
+    assert_eq!(g.target, "c.pad2");
+}

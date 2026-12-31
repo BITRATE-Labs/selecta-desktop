@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Empty } from "./empty";
 import { songMap, type Library } from "./api";
 import { localBeatportLists, type Sync } from "./beatport";
 import { AccountSync, type Work } from "./beatport-account";
@@ -114,7 +115,10 @@ export function BeatportLists({
           );
         })}
         {!matches.length && (
-          <p>{lists.length ? "No matches" : "No playlists"}</p>
+          <Empty
+            icon={lists.length ? "search" : "playlist"}
+            name={lists.length ? "No matches" : "No playlists"}
+          />
         )}
         {matches.length > limit && (
           <button className="bare" onClick={() => show(limit + 48)}>

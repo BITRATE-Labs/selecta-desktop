@@ -17,6 +17,7 @@ import {
   withProgress,
 } from "./stage-live";
 import { anchor, now, type Anchor } from "./transport-view";
+import { laneCount } from "./stage-lanes";
 import { stageTracks, type Packet } from "./stage-tracks";
 import { beatFrames, demoPacket } from "./stage-demo";
 import { parseLayout, type Layout, type Zone } from "./stage-layout";
@@ -36,9 +37,11 @@ import {
   wearLogo,
 } from "./shader/stage";
 import { cornerMark } from "./stage-brand";
+import { stageDjsNow } from "./dj-board";
 import { codeForTake, drawListenerLink } from "./stream-layout";
 import { drawDmx, supportsDmx } from "./dmx";
 import { FlashLimiter } from "./shader/limiter";
+import { heldGate } from "./stage-hold";
 import { monitorSize, PreviewPerformance } from "./stage-resolution";
 
 const query = new URLSearchParams(location.search);
@@ -102,6 +105,7 @@ let heardAt = -Infinity;
 
 function updateScene(p: Packet, at: number) {
   if (p.sound) hear(p.sound, at);
+  stageDjsNow(p.review === undefined ? p.djs : undefined);
   if (p.logo) wearLogo(p.logo.src, p.logo.on, p.logo.size);
   if (p.director) steer(p.director, p.leader);
   if (!visibleMonitor) program.mix();
@@ -346,7 +350,21 @@ function drawLights(report: Packet | undefined, t: number) {
     drawDmx(ctx, report.dmx, t, true);
 }
 
-function drawOutputs(t: number) {
+const gate = heldGate();
+/** Only what the audience sees goes dark, never a private preview. */
+function blackout(t: number) {
+  const dark = gate(live && packet?.black === true, t);
+  if (dark) {
+    ctx.save();
+    ctx.resetTransform();
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+  }
+  return dark;
+}
+
+function drawMarks(t: number) {
   const report = recentLiveReport(t);
   // Draw after the limiter so no earlier frame can retain a revoked code.
   if (
@@ -357,7 +375,11 @@ function drawOutputs(t: number) {
     drawListenerLink(ctx, report.listenerCode, report.listenerJoin, t, music);
   if (!test && packet?.logo?.mark !== false)
     cornerMark(ctx, program.current?.layout ?? layout!, t, music);
-  drawLights(report, t);
+}
+
+function drawOutputs(t: number, dark: boolean) {
+  if (!dark) drawMarks(t);
+  drawLights(recentLiveReport(t), t);
   encode?.(canvas, t - performance.timeOrigin);
 }
 
@@ -367,9 +389,10 @@ function paint() {
   const t = frozen ? heardAt : now();
   if (paced && !previewDue(t)) return;
   if (drawPicture(t)) {
+    const dark = blackout(t);
     if (clear) limitClear(t);
     else limitFlashing(t);
-    drawOutputs(t);
+    drawOutputs(t, dark);
   }
   paints++;
   reportPaint(t);
@@ -526,8 +549,6 @@ function spoutFrameFor(scene: Layout) {
 }
 
 function frameState(t: number, scene: Layout, windowFrame?: ImageBitmap) {
-  const { w } = scene;
-  const { width } = canvas;
   const p = packet;
   if (p && !monitor) tracks.rank(p, t);
   const deck = tracks.deckViews(p, t, frame);
@@ -543,12 +564,12 @@ function frameState(t: number, scene: Layout, windowFrame?: ImageBitmap) {
   return {
     clear,
     performance: preview,
-    monitorScale: embedded ? Math.min(1, width / w) : undefined,
     windowFrame,
     spoutFrame: spoutFrameFor(scene),
     frame,
     t,
     count: p?.count ?? 0,
+    lanes: p && laneCount(p.lanes, p.decks),
     lastTrack: p && tracks.lastTrack,
     deck,
     test,

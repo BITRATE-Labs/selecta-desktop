@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Empty, Failed } from "./empty";
 import { send } from "./api";
 import { SelectaSignIn, type Status } from "./selecta-account";
 import { readPlaylist } from "./selecta-data";
@@ -31,20 +32,21 @@ function Account({ scope }: { scope: string }) {
   const account = status.data;
   if (!account)
     return status.problem ? (
-      <p role="alert">
-        {status.problem} <button onClick={status.reload}>Try again</button>
-      </p>
+      <Failed problem={status.problem} retry={status.reload} />
     ) : (
-      <p role="status">Checking account…</p>
+      <Empty state="busy" name="Checking account…" />
     );
   if (account.lab)
-    return <p>Account sharing is unavailable in a test profile.</p>;
+    return <Empty icon="cloud" name="Offline in this test profile" />;
   if (!account.configured || !account.member)
     return (
-      <>
-        <SelectaSignIn state={account} update={status.put} warn={warn} />
-        {problem && <p role="alert">{problem}</p>}
-      </>
+      <SelectaSignIn
+        plain
+        state={account}
+        update={status.put}
+        warn={warn}
+        problem={problem}
+      />
     );
   return (
     <OwnedPlaylist key={account.member} scope={scope} member={account.member} />
@@ -108,12 +110,9 @@ function OwnedPlaylist({ scope, member }: { scope: string; member: string }) {
     }
   }
   if (remote.problem)
-    return (
-      <p role="alert">
-        {remote.problem} <button onClick={remote.reload}>Try again</button>
-      </p>
-    );
-  if (remote.data === undefined) return <p role="status">Checking playlist…</p>;
+    return <Failed problem={remote.problem} retry={remote.reload} />;
+  if (remote.data === undefined)
+    return <Empty state="busy" name="Checking playlist…" />;
   if (!remote.data)
     return (
       <>

@@ -51,6 +51,14 @@ function showsCredits(program?: Program) {
   return !!program?.layout && sceneLayers(program.layout).soloCredit;
 }
 
+/** The waveform lanes on the picture follow the decks the DJ has in view. */
+export function useStageLanes(count: number) {
+  useEffect(() => {
+    if (browserStage) browserStage.lanes = count;
+    else void send("visuals", { action: "lanes", count }).catch(() => {});
+  }, [count]);
+}
+
 // A restored Program can start from the broadcast controls before Visuals opens.
 export function useSoloCredit(
   loaded: boolean,

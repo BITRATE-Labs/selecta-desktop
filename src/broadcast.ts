@@ -1,6 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { send } from "./api";
 import { askBeforeStreaming, keepProgram } from "./performance-stream";
+import {
+  outputName,
+  outputsOf,
+  streamName,
+  type Output,
+} from "./stream-services";
 import type { Venue } from "./visual-show";
 
 export type Profile = {
@@ -9,22 +15,26 @@ export type Profile = {
   kbps: number;
   fps?: number;
   venue: Venue;
+  outputs?: Output[];
+};
+export type Transport = {
+  state: "starting" | "live" | "reconnecting" | "failed" | "stopped";
+  error: string | null;
+  kbps: number;
+  audio_kbps: number;
+  live_ms: number;
+  video_dropped: number;
+  audio_dropped: number;
+  silence: number;
+  retries: number;
+  retry_ms: number;
+  queue_ms: number;
 };
 export type Report = {
   profile: Profile;
-  transport: {
-    state: "starting" | "live" | "reconnecting" | "failed" | "stopped";
-    error: string | null;
-    kbps: number;
-    audio_kbps: number;
-    live_ms: number;
-    video_dropped: number;
-    audio_dropped: number;
-    silence: number;
-    retries: number;
-    retry_ms: number;
-    queue_ms: number;
-  };
+  transport: Transport;
+  /** One for each of the profile's outputs once they connect. */
+  outputs?: Transport[];
   skipped: number;
   missed: number;
   age: number;
@@ -109,13 +119,31 @@ export const useBroadcastActive = () =>
   useSyncExternalStore(watch, () =>
     !checked && "__TAURI_INTERNALS__" in window ? undefined : onAir(),
   );
+// One destination can drop out while the others stay live. The title bar has
+// room for one, so it names that one.
+function troubled({ transport, outputs }: Report) {
+  return transport.state === "live"
+    ? outputs?.findIndex((o) => o.state !== "live")
+    : undefined;
+}
 // Keep the full switcher and decks out of the once-per-second redraw.
 export const useBroadcastState = () =>
-  useSyncExternalStore(watch, () =>
-    live.uncertain
-      ? "unknown"
-      : (live.report?.transport.state ?? (live.busy ? "starting" : undefined)),
-  );
+  useSyncExternalStore(watch, () => {
+    const { uncertain, report, busy } = live;
+    if (uncertain) return "unknown";
+    if (!report) return busy ? "starting" : undefined;
+    const { state } = report.outputs?.[troubled(report) ?? -1] ?? {};
+    return state ?? report.transport.state;
+  });
+export const useBroadcastName = () =>
+  useSyncExternalStore(watch, () => {
+    const { report } = live;
+    if (!report?.profile) return;
+    const output = outputsOf(report.profile)[troubled(report) ?? -1];
+    return output
+      ? outputName(output, report.profile)
+      : streamName(report.profile);
+  });
 export async function transmit(
   id?: number,
   automatic = false,
