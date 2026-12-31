@@ -207,7 +207,7 @@ export function RecordingMode({
     <div
       className="recordModes"
       role="group"
-      aria-label="Recording mode"
+      aria-label="Mode"
       data-performance={performance}
     >
       {["Practice", "Performance"].map((name, i) => (
@@ -220,9 +220,7 @@ export function RecordingMode({
           data-stream-ready={
             i === 1 && mode === "always" && !performance ? true : undefined
           }
-          data-hint={
-            i === 1 ? goLive || "Record a set" : "Record a practice session"
-          }
+          data-hint={(i === 1 && goLive) || undefined}
           onClick={(e) => setPerformance(i === 1, e.nativeEvent)}
         >
           <span>{name}</span>

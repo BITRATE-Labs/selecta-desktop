@@ -1,4 +1,6 @@
+import { creditOf } from "./display-credits";
 import { memo, useCallback, useMemo, useState } from "react";
+import { Empty } from "./empty";
 import {
   complain,
   cssSide,
@@ -132,7 +134,8 @@ const TrackRow = memo(function TrackRow({
   player: Props["player"];
   start: number;
 }) {
-  const track = songs.get(row.id) ?? recorded.get(row.id);
+  const file = songs.get(row.id);
+  const track = file ? creditOf(file) : recorded.get(row.id);
   const title = track?.title || "Unknown track";
   return (
     <li data-omitted={!checked}>
@@ -213,7 +216,7 @@ function TracklistActions({
         >
           {choice?.full
             ? "Save full tracklist"
-            : range.mode === "Performance"
+            : range.set === true
               ? "Confirm tracklist"
               : "Save as set"}
         </button>
@@ -248,7 +251,7 @@ export const ReviewTracks = memo(function ReviewTracks({
   const [draft, set] = useState<typeof initial>();
   const [showAll, expand] = useState(false);
   const included = draft ?? initial;
-  const verified = !!range.verified && range.mode === "Performance" && !draft;
+  const verified = !!range.verified && range.set === true && !draft;
   const hidden = entries.length - initial.size;
   const pending = !!draft || trackChanges;
   const unique = new Set(
@@ -281,6 +284,7 @@ export const ReviewTracks = memo(function ReviewTracks({
         {
           ...range,
           mode: "Performance",
+          set: true,
           automatic: false,
           minimumBars: minimum,
           verified,
@@ -309,15 +313,19 @@ export const ReviewTracks = memo(function ReviewTracks({
         pending={pending}
       />
       {!entries.length ? (
-        <p>No tracks reached Master in this range.</p>
+        <Empty icon="song" name="No tracks on Master in this range" />
       ) : (
         <>
           {!visible.length && (
-            <p>
-              {range.verified
-                ? "No entries selected."
-                : "All entries were shorter than the minimum time on Master."}
-            </p>
+            <Empty
+              small
+              icon="song"
+              name={
+                range.verified
+                  ? "No tracks selected"
+                  : "All tracks shorter than the minimum"
+              }
+            />
           )}
           <ol>
             {visible.map((row) => (

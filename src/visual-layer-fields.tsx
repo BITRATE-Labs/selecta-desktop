@@ -117,7 +117,9 @@ function Choice({
                 ? "Last track ticker"
                 : option === "starting-soon"
                   ? "Starting soon"
-                  : option}
+                  : option === "djs"
+                    ? "DJs"
+                    : option}
           </option>
         ))}
       </select>
@@ -709,10 +711,13 @@ function SceneOptions({ content, option, same, patch, number }: Editors) {
           {number("Variant", "variant", 0)}
         </>
       )}
-      {content === "text" && (
+      {(content === "text" || content === "starting-soon") && (
         <Field
           label="Text"
-          value={same("text")}
+          value={same(
+            "text",
+            content === "starting-soon" ? "Starting soon" : "",
+          )}
           maxLength={80}
           onCommit={(text) => patch({ text })}
         />

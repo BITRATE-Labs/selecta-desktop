@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { Empty, Failed } from "./empty";
 import { complain, send } from "./api";
 import { Icon } from "./icons";
 import { exactId } from "./rekordbox";
 import type { Stored } from "./selecta-data";
-import { VaultOptions } from "./vault-options";
+import { Skipped, VaultOptions } from "./vault-options";
 import { chooseVault, refreshVault, useVault } from "./vault-state";
-import { transferNote, type Batch } from "./sync-pause";
+import { transferNote, type Batch, type Skip } from "./sync-pause";
 
 /** Tracks someone asked to keep, as the library shows them. */
 export type Keep = {
@@ -20,6 +21,8 @@ export type Moves = {
   background: boolean;
   transfers: {
     number: number;
+    /** The exact file that goes up, or the entry that comes down. */
+    key: string;
     name: string;
     size: number;
     done: number;
@@ -27,21 +30,14 @@ export type Moves = {
     note: string;
     up: boolean;
   }[];
+  skipped?: Skip[];
 };
-type Reason = "private" | "stored" | "missing" | "format" | "large";
 type Review = {
   ready: { id: string; name: string; size: number }[];
-  skipped: { id: string; name: string; reason: Reason }[];
+  skipped: Skip[];
 };
 type Run = (fn: (signal: AbortSignal) => Promise<void>) => void;
 
-const why: Record<Reason, string> = {
-  private: "Private, stays here",
-  stored: "Already in your vault",
-  missing: "No file on this computer",
-  format: "Not a WAV, AIFF, FLAC or MP3 file",
-  large: "Over 1 GB",
-};
 const total = (rows: { size: number }[]) =>
   rows.reduce((sum, r) => sum + r.size, 0);
 export const size = (bytes: number) =>
@@ -182,40 +178,19 @@ function VaultNotice() {
     </small>
   );
 }
-function Skipped({ rows: skipped }: { rows: Review["skipped"] }) {
-  return (
-    <>
-      {" "}
-      {(Object.keys(why) as Reason[]).map((reason) => {
-        const rows = skipped.filter((s) => s.reason === reason);
-        if (!rows.length) return null;
-        return (
-          <details className="selChange" key={reason} data-skip={reason}>
-            <summary>
-              {why[reason]}: {rows.length}
-            </summary>
-            <ul tabIndex={0}>
-              {rows.map((r) => (
-                <li key={r.id}>{r.name || "Unavailable track"}</li>
-              ))}
-            </ul>
-          </details>
-        );
-      })}
-    </>
-  );
-}
 
 function KeepReview({
   keep,
   run,
   busy,
+  problem,
   act,
   close,
 }: {
   keep: Keep;
   run: Run;
   busy: boolean;
+  problem: string;
   act: (request: object) => void;
   close: () => void;
 }) {
@@ -236,6 +211,7 @@ function KeepReview({
       }
       const found = await send<Review>("selecta_vault", {
         op: "review",
+        sync: !!keep.lists,
         ids: [...ids].filter((id) => {
           const exact = /^[0-9a-f]{64}$/.test(id);
           if (!exact) gone++;
@@ -254,16 +230,21 @@ function KeepReview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   if (!review)
-    return (
-      <div className="selEmpty">
-        {busy ? (
-          <b role="status">Checking your files… {progress}</b>
-        ) : (
+    return problem && !busy ? (
+      <Failed problem={problem} id="vault-check" retry={check} />
+    ) : (
+      <Empty
+        state={busy && "busy"}
+        icon="cloud"
+        name={busy ? "Checking your files…" : keep.name}
+        note={progress}
+      >
+        {!busy && (
           <button data-id="vault-check" onClick={check}>
-            <Icon name="reset" /> Try again
+            Check files
           </button>
         )}
-      </div>
+      </Empty>
     );
   const { ready, skipped } = review;
   const alone = singlePrivate(keep, skipped);
@@ -330,6 +311,7 @@ export function VaultPanel({
   dropKeep,
   run,
   busy,
+  problem,
   moves,
   act,
   landed,
@@ -341,6 +323,7 @@ export function VaultPanel({
   dropKeep: () => void;
   run: Run;
   busy: boolean;
+  problem: string;
   moves?: Moves;
   act: (request: object) => void;
   /** Changes when a queue has finished. */
@@ -377,6 +360,7 @@ export function VaultPanel({
         keep={keep}
         run={run}
         busy={busy}
+        problem={problem}
         act={act}
         close={dropKeep}
       />
@@ -385,15 +369,21 @@ export function VaultPanel({
     return (
       <>
         {options}
-        <div className="selEmpty">
-          {busy ? (
-            <b role="status">Looking in your vault…</b>
-          ) : (
-            <button data-id="vault-list" onClick={list}>
-              <Icon name="reset" /> Try again
-            </button>
-          )}
-        </div>
+        {problem && !busy ? (
+          <Failed problem={problem} id="vault-list" retry={list} />
+        ) : (
+          <Empty
+            state={busy && "busy"}
+            icon="cloud"
+            name={busy ? "Opening Vault…" : "Vault"}
+          >
+            {!busy && (
+              <button data-id="vault-list" onClick={list}>
+                Open
+              </button>
+            )}
+          </Empty>
+        )}
       </>
     );
   const { folders, complete } = shelf;
@@ -419,7 +409,9 @@ export function VaultPanel({
         </button>
       </div>
       {options}
-      {!filled.length && complete && <p>Your Vault is empty.</p>}
+      {!filled.length && complete && (
+        <Empty icon="cloud" name="No tracks in your Vault" />
+      )}
       {!complete && <small>Shortened list</small>}
       <div className="selVault">
         {filled.map((folder, i) => {

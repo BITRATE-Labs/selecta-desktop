@@ -1,4 +1,4 @@
-// Sliding, zooming and clicking markers in the Grid & cues editor, with real
+// Sliding, zooming and clicking markers in the track editor, with real
 // pointer events in headless Edge.
 // Run `npx vite build` first. Usage: node Tests/editor-view.mjs [png folder]
 import console from "node:console";
@@ -128,7 +128,7 @@ try {
   await drag(p.x + 100, clear);
   const elsewhere = await at();
   assert.ok(elsewhere > cues[0].at && elsewhere < cues[1].at, "elsewhere");
-  await drag(p.x, clear, [40], [60]);
+  await drag(p.x + 40, clear, [30], [30]);
   assert.equal(await at(), elsewhere, "drag");
   await drag(p.x, clear);
 
@@ -222,37 +222,38 @@ try {
   assert.equal(await at(), HZ * 66, "phrase marker");
   const selectedMarker = () =>
     e(
-      `document.querySelector('.phraseRow:has([aria-expanded=true])').dataset.frame`,
+      `document.querySelector('.phraseRow:has([aria-expanded=true])')?.dataset.frame`,
     );
   assert.equal(await selectedMarker(), String(HZ * 66));
 
-  // With a marker selected, moving the cursor updates its position below the
-  // waveform. Filtering the list or changing the grid must not shift the waveform.
+  // The waveform stays under the pointer whatever is chosen or shown below it.
   for (const [width, height] of [
     [3840, 2160],
     [900, 700],
   ]) {
     await viewport(call, width, height);
     await delay(300);
-    const controls = '[data-id="pin-grid"]';
-    const top = async () => [(await box(detail)).y, (await box(controls)).y];
+    const top = async () => (await box(detail)).y;
     const was = await top();
     const still = async (what) =>
-      assert.deepEqual(await top(), was, what + " at " + width);
+      assert.equal(await top(), was, what + " at " + width);
     d = await box(detail);
     await drag(d.x + d.w * 0.7, d.y + d.h * 0.55);
-    assert.notEqual(await at(), HZ * 66, "the cursor left the marker");
-    assert.equal(await selectedMarker(), String(HZ * 66));
-    await still("a click beside the marker");
+    assert.notEqual(await at(), HZ * 66, "the line left the marker");
+    assert.equal(await selectedMarker(), undefined);
+    await still("a new marker");
     await button('[data-id="phrase-markers"]');
     await still("the phrase filter");
+    await button('[data-id="editor-grid"]');
+    await still("the grid");
     await button('[data-id="grid-later"]');
     await still("a moved grid");
     await button('[data-id="grid-earlier"]');
+    await button('[data-id="editor-markers"]');
     await button('[data-id="points0"]');
     await still("all markers");
     await button(`${overview} [data-pin="${HZ * 66}"]`);
-    assert.equal(await at(), HZ * 66, "the cursor returned to the marker");
+    assert.equal(await at(), HZ * 66, "the line returned to the marker");
     await still("the marker again");
   }
   await viewport(call, 1440, 900);
@@ -283,6 +284,7 @@ try {
   });
   // A new tempo keeps both the time and the view.
   await held(async () => {
+    await button('[data-id="editor-grid"]');
     const time = await at();
     const half = (await beats()) / 2;
     await button('[aria-label="Halve BPM"]');
@@ -290,8 +292,9 @@ try {
     assert.equal(await beats(), half);
     await button('[aria-label="Double BPM"]');
     assert.equal(await at(), time, "double tempo");
+    await button('[data-id="editor-markers"]');
   });
-  await e(`document.querySelector('.editorRail button[aria-pressed]').click()`);
+  await e(`document.querySelector('[data-id="find-playhead"]').click()`);
   await delay(200);
   assert.equal(await at(), deck, "Find playhead");
 
@@ -323,7 +326,7 @@ try {
   await delay(200);
   mid((await inView(".editorDetail .editorNeedle"))[0], "cue row");
   await e(`document.querySelector('[data-id="show-c"]').click()`);
-  await e(`document.querySelector('.editorRail button[aria-pressed]').click()`);
+  await e(`document.querySelector('[data-id="find-playhead"]').click()`);
   await delay(200);
   mid((await inView(".editorDetail .editorDeckPosition"))[0], "Find playhead");
   await button('.editorRail [aria-label="Zoom out"]');
@@ -339,7 +342,7 @@ try {
   }
   const snapped = near.filter(Boolean).length;
   assert.ok(snapped >= 2 && snapped <= 4, "near a beat: " + near);
-  await e(`document.querySelector('.editorRail button[aria-pressed]').click()`);
+  await e(`document.querySelector('[data-id="find-playhead"]').click()`);
   while ((await beats()) < 32)
     await button('.editorRail [aria-label="Zoom out"]');
 

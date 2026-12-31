@@ -113,7 +113,7 @@ function FolderImport({
         {state?.roots.length ? "Add folders…" : "Choose folders…"}
       </button>
       {state && (
-        <label className="folderPrivacy">
+        <label className="check folderPrivacy">
           <input
             type="checkbox"
             data-id="music-private"
@@ -127,9 +127,8 @@ function FolderImport({
             Keep new tracks private
             <small>
               {state.private
-                ? "Applies to new files in watched folders."
-                : "Room previews can include new tracks."}{" "}
-              Existing locks stay in place.
+                ? "New files in these folders"
+                : "Rooms can preview new tracks"}
             </small>
           </span>
         </label>

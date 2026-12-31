@@ -49,7 +49,7 @@ fn a_storage_request_is_separate_from_the_member_api() {
     let cloud = "https://sandbox-example.convex.cloud";
     a.url =
         Some("https://sandbox-example.convex.cloud/api/storage/abc?signature=fixture".to_owned());
-    assert!(a.storage(cloud).is_ok());
+    assert!(a.piece(cloud, 0).is_ok());
     for bad in [
         "http://sandbox-example.convex.cloud/api/storage/a",
         "https://sandbox-example.convex.site/api/storage/b",
@@ -58,7 +58,7 @@ fn a_storage_request_is_separate_from_the_member_api() {
         "https://127.0.0.1/api/storage/f",
     ] {
         a.url = Some(bad.into());
-        assert!(a.storage(cloud).is_err())
+        assert!(a.piece(cloud, 0).is_err())
     }
     a.filename = "../../music.exe".into();
     assert!(
@@ -75,7 +75,13 @@ fn sealing_matches_the_independent_writer_and_opens_again() -> Result<()> {
         let mut out = tempfile::tempfile_in(folder.path())?;
         let mut source = bytes;
         let key = "31".repeat(32);
-        let made = seal(&mut source, &mut out, pin, size, &key, 9, &|| true)?;
+        let recipe = Recipe {
+            size,
+            part: None,
+            secret: &key,
+            version: 9,
+        };
+        let made = seal(&mut source, &mut out, pin, &recipe, &|| true)?;
         let mut sent = vec![];
         out.read_to_end(&mut sent)?;
         anyhow::Ok((made, sent))
@@ -98,6 +104,71 @@ fn sealing_matches_the_independent_writer_and_opens_again() -> Result<()> {
         assert!(write(&plain[1..], pin, size).is_err());
         assert!(write(&[&plain[..], b"x"].concat(), pin, size).is_err());
         assert!(write(&plain, [3; 32], size).is_err());
+    }
+    Ok(())
+}
+
+/// Both values also stand in the website's own tests.
+#[test]
+fn a_file_in_parts_is_named_by_the_hashes_of_its_parts() -> Result<()> {
+    let mut whole = Whole::new(10, Some(4));
+    for part in [&b"0123"[..], b"4567", b"89"] {
+        whole.add(part);
+    }
+    assert_eq!(
+        hex::encode(whole.finish().0),
+        "20a2099db13f33ce66412c5f58416ee887abcc79f6987ed0c55f6d7db540743b"
+    );
+    let size = 64 * CHUNK + 1;
+    let mut whole = Whole::new(size, Some(32 * CHUNK));
+    let zeros = vec![0; CHUNK];
+    for n in 0..65 {
+        whole.add(&zeros[..(size - n * CHUNK).min(CHUNK)]);
+    }
+    let (name, parts) = whole.finish();
+    assert_eq!(parts.len(), 3);
+    assert_eq!(
+        hex::encode(name),
+        "4e0167693be5ab058342be02fe39f742a4191743a773cc23a3f94d7433b99f16"
+    );
+
+    // The same sealed bytes, named another way.
+    let folder = tempfile::tempdir()?;
+    let plain: Vec<u8> = (0..5 * CHUNK + 9).map(|n| (n * 7 / 5) as u8).collect();
+    let pin = Sha256::digest(&plain).into();
+    let write = |part| {
+        let recipe = Recipe {
+            size: plain.len(),
+            part,
+            secret: &"31".repeat(32),
+            version: 9,
+        };
+        let mut out = tempfile::tempfile_in(folder.path())?;
+        let made = seal(&mut &plain[..], &mut out, pin, &recipe, &|| true)?;
+        let mut sent = vec![];
+        out.read_to_end(&mut sent)?;
+        anyhow::Ok((made, sent))
+    };
+    let (one, sealed) = write(None)?;
+    let (made, same) = write(Some(2 * CHUNK))?;
+    assert!(sealed == same && one.chunk_tags == made.chunk_tags);
+    assert_ne!(one.ciphertext_sha, made.ciphertext_sha);
+    let hashes = sealed
+        .chunks(2 * CHUNK)
+        .map(|p| hex::encode(Sha256::digest(p)));
+    assert_eq!(made.parts, Vec::from_iter(hashes));
+    let (mut access, ..) = data();
+    access.file_sha = hex::encode(pin);
+    access.size_bytes = plain.len();
+    access.chunk_tags = made.chunk_tags;
+    access.ciphertext_sha = made.ciphertext_sha;
+    access.part_size_bytes = Some(2 * CHUNK);
+    assert_eq!(open(&access, &sealed, pin)?, plain);
+    let mut swapped = sealed.clone();
+    swapped[..4 * CHUNK].rotate_left(2 * CHUNK);
+    assert!(open(&access, &swapped, pin).is_err());
+    for odd in [0, CHUNK + 1, MAX_PART + CHUNK] {
+        assert!(part_size(odd).is_err());
     }
     Ok(())
 }

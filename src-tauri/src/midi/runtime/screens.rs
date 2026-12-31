@@ -445,7 +445,7 @@ fn run(weak: &Weak<Desk>) -> Result<()> {
             let Some((_, port)) = out.connection.as_mut() else {
                 break;
             };
-            port.send(HEARTBEAT).map_err(|e| anyhow::anyhow!("{e}"))?;
+            port.send(HEARTBEAT)?;
             next = now + Duration::from_millis(200);
         }
         if let Some(p) = desk.midi.test_lights(&mut Default::default()) {

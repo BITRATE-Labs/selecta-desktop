@@ -5,6 +5,8 @@ import {
   compatibleClock,
   doubling,
   effectiveBpm,
+  isSection,
+  phraseSpacing,
   snapAcrossDecks,
   snapClock,
   snapLeader,
@@ -69,7 +71,7 @@ function boundary(
 ) {
   let closest: Point | undefined;
   for (const p of points) {
-    if (!p.role || p.role === "hype" || p.role === "bass") continue;
+    if (!isSection(p)) continue;
     if (!closest || Math.abs(p.at - pos) < Math.abs(closest.at - pos))
       closest = p;
     if (p.at >= pos) break;
@@ -170,8 +172,14 @@ function phraseProjection(
   const refBeat = (60 * hz) / ref.marks.bpm;
   const count = 2 ** doubling(tempo, clock);
   const phrase = phraseBeats * beat * Math.min(count, 1);
-  // Keep room for a free seek between half phrases on a narrow overview.
-  const half = phrase / 2 > 2 * tolerance ? 2 : 1;
+  // Offer half phrases unless both tracks keep to whole ones, and only with
+  // room for a free seek between them.
+  const whole =
+    phraseSpacing(points(i), ref.marks.bpm * Math.max(count, 1), hz) ===
+      phraseBeats &&
+    phraseSpacing(points(side), target.marks.bpm / Math.min(count, 1), hz) ===
+      phraseBeats;
+  const half = !whole && phrase / 2 > 2 * tolerance ? 2 : 1;
   const anchor = boundary(
     ref,
     points(i),
@@ -231,11 +239,7 @@ function canProject(search: Overview, i: Side, ref: Deck) {
 
 function phraseCost(search: Overview, i: Side, destination: number) {
   const distance = Math.abs(destination - search.at);
-  return (
-    distance / search.tolerance +
-    (search.decks[i].fader === 0 ? 2 : 0) +
-    (search.master === i ? 0 : 0.1)
-  );
+  return distance / search.tolerance + (search.master === i ? 0 : 0.1);
 }
 
 function fallback(search: Overview) {

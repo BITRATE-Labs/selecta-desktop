@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { Empty } from "./empty";
 import { periodicCheck } from "./activity";
 import { Icon } from "./icons";
 import { contacts } from "./room-social-session";
@@ -229,11 +230,11 @@ export function FriendRooms({
       {!request ? (
         <SignIn action="see friends’ rooms" />
       ) : !rows ? (
-        <p>Checking who’s playing…</p>
+        <Empty small state="busy" name="Looking for friends’ rooms…" />
       ) : !rows.list ? (
-        <p>Friends’ rooms unavailable</p>
+        <Empty small state="failed" name="Friends’ rooms unavailable" />
       ) : !rows.list.length ? (
-        <p>No friends are hosting right now.</p>
+        <Empty small icon="people" name="No friends’ rooms right now" />
       ) : (
         <ul data-id="friend-room-list">
           {rows.list.map((r) => (

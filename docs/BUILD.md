@@ -50,13 +50,29 @@ Use `$app = ./Scripts/lab-app.ps1` for desktop tests that need music. This copie
 
 [Recording comparisons](../Tests/recording-variants.py) use eight-second clips from three practice tracks and a single isolated desktop launch. Run this when the decoder or timing changes. Pass a fresh directory under **work** and the folder containing the development executable and its crate.
 
-The sound defaults of a new profile (headroom, compressor, limiter, soft clip and Auto gain) were chosen as a set on real tracks: each alone, then up to four synced with Key Lock at ±6%, a breakdown and its return. Change one only with the same cases. Git history keeps that probe up to 0.8.0 as `engine/tests/chain_probe.rs`.
+The sound defaults of a new profile (headroom, compressor, limiter, soft clip and Auto gain) were chosen as a set on real tracks: each alone, then up to four synced with Key Lock at ±6%, a breakdown and its return. Change one only with the same cases. `cargo run --release -p selecta-engine --example master-lab -- <tracks.json> try='{"lift_threshold":-26}'` compares settings on your own tracks, alone, in their breakdowns and in two-track blends, and prints only numbers. `--render <folder>` writes generated music instead. The list holds library entries.
 
 [Same recording](../Tests/same-recording/README.md) judges any method that says which files hold the same recording. Run it before a change to how tracks are linked without asking.
 
 ## Check account and Vault integration locally
 
-In a prepared website checkout run `pnpm exec vitest run --config packages/schema/desktop-bridge/vitest.config.ts`. The bridge serves the website routes on loopback with disposable accounts and in-memory storage. In this checkout, set `SELECTA_BRIDGE` to its loopback HTTP origin and run `cargo test --locked -p selecta-desktop --bin selecta-desktop vault::tests::website -- --ignored --test-threads=1`. Stop the bridge after the tests. Browser approval pages and deployed storage limits still require separate verification.
+In a prepared website checkout set `SELECTA_BRIDGE_PART_BYTES` to `1048576`, so that files of a few megabytes are stored in parts, and run `pnpm exec vitest run --config packages/schema/desktop-bridge/vitest.config.ts`. The bridge serves the website routes on loopback with disposable accounts and in-memory storage. In this checkout, set `SELECTA_BRIDGE` to its loopback HTTP origin and run `cargo test --locked -p selecta-desktop --bin selecta-desktop vault::tests::website -- --ignored --test-threads=1`. Stop the bridge after the tests. Browser approval pages and deployed storage limits still require separate verification.
+
+## Measure how quickly an action shows
+
+[Tests/bench.mjs](../Tests/bench.mjs) times an action in the real interface with a fake desk in headless Edge. It reports when each milestone was first visible, flicker, how the waveform moved, frames drawn, React commits, blocked time and layout shift. Median and worst of all runs.
+
+~~~powershell
+npm run build
+node Tests/bench.mjs play pause load --json work/before.json
+# change something, then
+npm run build
+node Tests/bench.mjs play pause load --compare work/before.json
+~~~
+
+Run it without a name for the list of scenarios. `all` runs every one, `--runs N` sets the number of presses and `--dist folder` measures another build. A new scenario is a few lines in `scenarios`: the page, the state before each run, one press and its milestones, each a condition in the page. [live-desk.mjs](../Tests/live-desk.mjs) holds the delays of the fake desk. Its numbers compare two builds. They leave out the sound card, a real graphics card and the time Windows takes.
+
+For the native half of a load, `cargo run --release -p selecta-engine --example track-load -- <audio file>` times the file check, decode, grid and waveform. In real use every load writes one line to the log: `load: 330 s of sound after 412 ms, 0 ms of them queued`.
 
 ## Leave nothing running
 
@@ -156,7 +172,7 @@ The desktop test turns on Key Lock for deck 2 and raises its speed by the ratio 
 
 The first checks reconnect, a change of leader, removal, code rotation and a late arrival. The second starts two isolated desktop processes with different source rates and compares their WAV files at the same room frames. Add `--inspect` to the second command to repeat the comparison without another network session. The deployed relay is separate from the updater. Changing its source does not publish the service.
 
-The 48 kHz mixer can split a block at an individual sample. The audio callback does no disk I/O. The writer receives reusable buffers from a fixed pool, and joins their level measurements into rows of up to 50 ms, or one row for any length of silence. The sample position of every row stays exact. The desktop warns when the drive falls two seconds behind. Exhaustion stops the recording and leaves live audio running. An incomplete recording has no completion marker. Moves and levels use the render clock. The desktop acknowledges a displayed state after a paint opportunity. The delayed-display test checks this estimate against recorded pixels. The offline player has no room control handle.
+The 48 kHz mixer can split a block at an individual sample. The audio callback does no disk I/O. The writer receives reusable buffers from a fixed pool, and joins their level measurements into rows of up to 50 ms, or one row for any length of silence. It compresses the logs as it goes and makes them readable up to that point every two seconds. The sample position of every row stays exact. The desktop warns when the drive falls two seconds behind. Exhaustion stops the recording and leaves live audio running. An incomplete recording has no completion marker. Moves and levels use the render clock. The desktop acknowledges a displayed state after a paint opportunity. The delayed-display test checks this estimate against recorded pixels. The offline player has no room control handle.
 
 `SelectaClock` orders accepted moves and confirms which samples can be rendered. Each client checks the chosen edit, revision and available audio. The room uses separate WebSocket connections for controls and audio. Participants supply decoded audio blocks, while paths and headphone settings remain on their own machines. Any DJ can take over the clock by agreement. Each person chooses whether to record a WAV, a replay, both or neither. A clock transfer preserves the common timeline. There is no automatic recovery from losing the active clock.
 
@@ -193,7 +209,7 @@ Without `ADMIN_TOKEN` the endpoint answers 404.
 
 ## Discord activity
 
-For Windows builds, set `SELECTA_DISCORD_APPLICATION_ID` to the numeric Application ID from the Discord Developer Portal. The build workflow reads the repository variable of the same name. You can also set it when launching the desktop app. Leave it unset to disable the integration. Test profiles and candidate builds skip it.
+For Windows builds, set `SELECTA_DISCORD_APPLICATION_ID` to the numeric Application ID from the Discord Developer Portal. The build workflow reads the repository variable of the same name. You can also set it when launching the desktop app. A release build stops without it. Other builds leave the integration off. Test profiles and candidate builds skip it.
 
 Activity uses the local Discord desktop client. You can reuse an application registered for sign-in. No bot token or client secret is needed. Check the Join button from a second account while the DJ is playing in a listed room.
 

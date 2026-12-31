@@ -15,20 +15,19 @@ impl Desk {
         })
     }
     /// An audio switch nobody confirmed must not cut sound. `strict` also
-    /// protects a room or a recording the DJ started. An automatic one carries
-    /// on through a switch. An output that already stopped loses nothing.
+    /// protects a recording the DJ started. An automatic one carries on
+    /// through a switch, and so does a room. An output that already stopped loses nothing.
     pub(in crate::desk) fn interruptible(&self, s: &Session, strict: bool) -> Result<()> {
         if !self.audio.status.lock().running {
             return Ok(());
         }
-        let solo = s.status.lock().role == Actor::Solo;
         let input = self.audio.input_live();
         let live = s.live.lock();
         // The interface looks for this sentence to ask the DJ.
         ensure!(
             !input
                 && silent(&live)
-                && (!strict || (solo && live.recorder.as_ref().is_none_or(|r| r.automatic))),
+                && (!strict || live.recorder.as_ref().is_none_or(|r| r.automatic)),
             "Something started playing or recording. Audio unchanged."
         );
         Ok(())
