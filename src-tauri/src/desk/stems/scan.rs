@@ -96,12 +96,7 @@ impl Scan<'_> {
         }
     }
 
-    fn refresh_deck(
-        &self,
-        i: usize,
-        d: Deck,
-        c: &Arc<Clip>,
-    ) -> Option<Option<schedule::Hints>> {
+    fn refresh_deck(&self, i: usize, d: Deck, c: &Arc<Clip>) -> Option<Option<schedule::Hints>> {
         let read = {
             let st = self.desk.stems.state.lock();
             !st.tracks[i].matches(d, c) || !st.tracks[i].checked
@@ -114,19 +109,21 @@ impl Scan<'_> {
         let job = &mut st.tracks[i];
         job.update(d, c, auto, enabled);
         let area = job.refresh(c, at, disk, self.strained, self.low_memory);
-        if !self.solo {
+        let change = if self.solo {
+            job.detail_change(i, d, area)
+        } else {
             self.notify_room(i, d, c, job.progress.enabled);
-        } else if let Some(change) = job.detail_change(i, d, area) {
-            drop(st);
-            self.request(change);
-            return None;
-        }
+            None
+        };
         // Avoid forecasting, prediction allocations and full-track scans
         // once everything is prepared.
-        if !job.wants_worker() && (!job.progress.enabled || job.disk.is_empty()) {
-            return None;
+        let work = job.wants_worker() || job.progress.enabled && !job.disk.is_empty();
+        let hints = st.hints[i];
+        drop(st);
+        if let Some(change) = change {
+            self.request(change);
         }
-        Some(st.hints[i])
+        work.then_some(hints)
     }
 
     fn consider(&mut self, board: &Board, i: usize, c: Option<&Arc<Clip>>) {
@@ -168,8 +165,7 @@ impl Scan<'_> {
             .progress
             .waiting_audio = pages.is_empty() && taken.is_empty();
         for (nth, page) in pages.into_iter().enumerate() {
-            self.queue
-                .push((plan.rank(page, nth, i, turn), task(page)));
+            self.queue.push((plan.rank(page, nth, i, turn), task(page)));
         }
     }
 }
@@ -177,7 +173,8 @@ impl Scan<'_> {
 impl Desk {
     /// Plan the queue and read at most one saved section. True if it did.
     pub(super) fn stem_scan(&self) -> bool {
-        self.stem_plan().is_some_and(|saved| self.stem_restore(saved))
+        self.stem_plan()
+            .is_some_and(|saved| self.stem_restore(saved))
     }
 
     fn stem_plan(&self) -> Option<Task> {

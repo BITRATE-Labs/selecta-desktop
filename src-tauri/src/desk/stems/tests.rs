@@ -176,7 +176,10 @@ fn a_jump_puts_the_new_place_first_and_leaves_running_sections_alone() -> Result
     desk.mode.lock().session()?.live.lock().mix.board.decks[0].pos = 20.5 * CHUNK as f64;
     desk.check_workers();
     plan(&desk, 2);
-    assert_eq!(claim(&desk, 1).context("no section after the jump")?.page, 20);
+    assert_eq!(
+        claim(&desk, 1).context("no section after the jump")?.page,
+        20
+    );
     let state = desk.stems.state.lock();
     assert!(state.running.iter().flatten().all(|r| !r.cancelled));
     Ok(())

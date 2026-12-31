@@ -293,12 +293,7 @@ impl Desk {
 }
 
 /// Seconds for one section, saved and on its clip. The desk may close meanwhile.
-fn prepare(
-    target: &Weak<Desk>,
-    n: usize,
-    task: &Task,
-    worker: &mut Option<Worker>,
-) -> Result<f64> {
+fn prepare(target: &Weak<Desk>, n: usize, task: &Task, worker: &mut Option<Worker>) -> Result<f64> {
     let desk = target.upgrade().context("Session ended")?;
     let worker = match worker {
         Some(worker) => worker,
