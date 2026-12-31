@@ -95,7 +95,7 @@ async function largeLibrary() {
   await until("runs.finished===1 && !!window.release");
   assert.ok(
     await e(
-      "by('.emptyLibrary')?.innerText.includes('Finding tracks')&&!by('.song')&&!by('[data-id=add-recommendation]')",
+      "by('.trackFooter .emptyState')?.innerText.includes('Finding tracks')&&!by('.song')&&!by('[data-id=add-recommendation]')",
     ),
   );
   await click("[aria-label='Follow Master']");

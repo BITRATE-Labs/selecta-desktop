@@ -402,6 +402,7 @@ fn desk(e: &Entry, spec_audio: Option<Id>) -> Result<Desk> {
             peaks: vec![],
             audio: spec_audio,
             grid: None,
+            match_gain: None,
         }),
     )?;
     Ok(Desk {

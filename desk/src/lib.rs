@@ -155,13 +155,19 @@ pub fn field<T: DeserializeOwned>(v: &Value, name: &str) -> Result<T> {
 }
 
 /// Both clients submit the same one-use decision when the supplier is another DJ.
-pub fn request_shared_track(s: &Session, owner: Actor, v: &Value) -> Result<usize> {
+pub fn request_shared_track(
+    s: &Session,
+    owner: Actor,
+    v: &Value,
+    match_loudness: bool,
+) -> Result<usize> {
     let side = field(v, "side")?;
     s.request_library_track(
         owner,
         side,
         field(v, "id")?,
         serde_json::from_value(v["replace"].clone())?,
+        match_loudness,
     )?;
     Ok(side)
 }

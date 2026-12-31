@@ -404,6 +404,43 @@ try {
     [],
     "paused before eject inside the same command",
   );
+  // One playing deck, in a room: ask first, unless Shift is held.
+  const ejecting = `!!document.querySelector(".liveEject")`;
+  const one = "[[0,id(0),1]]";
+  await click("eject0");
+  await until(ejecting);
+  await shot("eject-playing");
+  assert.equal(await e("stops.length"), 2, "asks first");
+  await click("cancel-eject-0");
+  await until("!" + ejecting);
+  await click("eject0");
+  await click("confirm-eject-0");
+  await until("stops.length === 3");
+  assert.deepEqual(await e("stops[2].decks"), await e(one));
+  assert.equal(await e("stops[2].unload"), true);
+  await e(
+    `void document.querySelector("[data-id=eject0]").dispatchEvent(new MouseEvent("click",{bubbles:true,shiftKey:true}))`,
+  );
+  await until("stops.length === 4");
+  assert.deepEqual(await e("stops[3].decks"), await e(one));
+  assert.equal(await e(ejecting), false);
+  // The DJ's own choice skips the question, until another DJ is here.
+  await e("void (snap.deck_settings.live_eject=true,snap.token++)");
+  await delay(300);
+  await click("eject0");
+  await until(ejecting);
+  await click("cancel-eject-0");
+  await e(
+    "void (window.others=snap.room.group.people.splice(1),others[0].access='listener',snap.room.group.people.push(others[0]),snap.token++)",
+  );
+  await delay(300);
+  await click("eject0");
+  await until("stops.length === 5");
+  assert.equal(await e(ejecting), false);
+  await e(
+    "void (others[0].access='member',snap.deck_settings.live_eject=false,snap.token++)",
+  );
+  await delay(300);
   await click("toolbar-performance");
   await until(`!document.querySelector("[data-id=stop-all]")`);
   assert.ok(await e(`!!document.querySelector("[data-id=play-all]:enabled")`));

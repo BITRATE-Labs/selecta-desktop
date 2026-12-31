@@ -8,6 +8,7 @@ import {
 import { SessionLoads } from "../src/session-loads.ts";
 import {
   initialSet,
+  markSet,
   previewFullRecording,
   readSets,
   saveSet,
@@ -140,7 +141,13 @@ test("Confirmation keeps explicit inclusions and omissions across practice and s
   };
   labelSet(db, take, "Practice", true);
   const [auto] = readSets(db);
-  assert.equal(auto.suggested, true);
+  assert.equal(auto.set, "possible");
+  markSet(take.name, true, db);
+  assert.deepEqual(readSets(db)[0], {
+    ...auto,
+    mode: "Performance",
+    set: true,
+  });
   assert.equal(auto.verified, undefined);
   const draft = {
     ...initialSet(take, []),

@@ -108,6 +108,9 @@ impl Desk {
             .pending_measurements(id)
             .is_some_and(|(_, [_, need_key])| need_key)
             .then(|| tonality::estimate(&clip.data, &|| true));
+        if let Some(found) = clip.loudness() {
+            self.keep_loudness(id, Some(found));
+        }
         if self.keep_measured(id, draft.as_ref(), key) {
             self.save_soon();
         }

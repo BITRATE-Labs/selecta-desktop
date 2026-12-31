@@ -29,7 +29,7 @@ fn denon_names_survive_port_preferences() {
         assert_eq!(serde_json::from_value::<Model>(saved).unwrap(), model);
         let m = rig(kind);
         assert_eq!(m.flx["in"].model(), model);
-        assert_eq!(model.state_request(), None);
+        assert!(model.state_request().is_empty());
         assert!(auto.accepts_lights("out", model.name(), model));
         for name in ["PRIME 4 Jog Wheel", "MIDIOUT2", "DDJ-FLX4"] {
             assert!(!auto.accepts_lights("out", name, model));

@@ -143,6 +143,22 @@ for (const fps of [15, 20, 24, 25, 30]) {
   });
 }
 
+test("services other than VRCDN get a keyframe every two seconds", (t) => {
+  const s = capture(t);
+  s.tell("cast 3 3500 30 2000");
+  for (let i = 0; i < 180; i++) {
+    s.paint((i * 1000) / 30);
+    s.encoders[0].finish();
+    s.tell("ack 3 " + s.frames.at(-1).timestamp + " 0");
+  }
+  const keys = s.encoders[0].calls.flatMap((c, i) =>
+    c.options.keyFrame ? [i] : [],
+  );
+  assert.equal(keys.length, 4);
+  for (let i = 1; i < keys.length; i++)
+    assert.ok([58, 59, 60].includes(keys[i] - keys[i - 1]));
+});
+
 test("unknown stream frame rates cannot start an encoder", (t) => {
   const s = capture(t);
   for (const rate of [0, 1, 31, 60, "no"]) {

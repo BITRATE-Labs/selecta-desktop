@@ -290,6 +290,7 @@ mod tests {
                 peaks: vec![],
                 audio: None,
                 grid: None,
+                match_gain: None,
             };
             let b = pack(4, 0, &data);
             assert_eq!(valid(&b, &spec).unwrap(), 0);

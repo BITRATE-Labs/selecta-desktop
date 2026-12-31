@@ -16,7 +16,7 @@ test("the library row distinguishes a user pause, an automatic wait and a foregr
   assert.equal(useLibraryWork({}).canPause, false);
   assert.equal(useLibraryWork(idle).canPause, true);
   assert.equal(useLibraryWork(idle).active, false);
-  const scanning = useLibraryWork({ ...idle, library_scanning: true });
+  const scanning = useLibraryWork({ ...idle, library_scanning: "folders" });
   assert.equal(scanning.active, true);
   assert.match(scanning.status, /folders/);
   const measuring = useLibraryWork({ ...idle, grids });
