@@ -145,6 +145,7 @@ impl Desk {
             let entry = scan(&file)?;
             let id = entry.id;
             let clip = decode(&entry)?;
+            clip.find_loudness(None);
             self.change(|_| {
                 self.lib
                     .entries
@@ -189,10 +190,9 @@ impl Desk {
         let mode = self.mode.lock();
         let s = mode.session()?;
         self.preview_output(separate)?;
-        let solo = s.status.lock().role == Actor::Solo;
         ensure!(
-            separate || (solo && s.live.lock().idle_for_preview()),
-            "Preview needs separate headphones while playing or in a room"
+            separate || s.live.lock().idle_for_preview(),
+            "Preview needs separate headphones while playing"
         );
         Ok(s.live.clone())
     }
@@ -209,10 +209,6 @@ impl Desk {
             return Ok(json!(s.live.lock().stop_cue_preview(request)));
         }
         let request: CuePreview = field(v, "preview")?;
-        ensure!(
-            s.status.lock().role == Actor::Solo,
-            "Preview auto cues in offline practice"
-        );
         self.preview_output(request.separate)?;
         if let Some(clip) = file {
             s.live.lock().listen_to_library_cue(request, clip)?;

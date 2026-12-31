@@ -1,3 +1,4 @@
+import { roles } from "./indicators";
 import { phraseSymbols } from "./phrase-symbol";
 
 export function PhrasePin({
@@ -7,8 +8,8 @@ export function PhrasePin({
   phase: keyof typeof phraseSymbols;
   manual: boolean;
 }) {
-  const { ink, direction } = phraseSymbols[phase];
-  const x = direction * -3;
+  const { role, turn } = phraseSymbols[phase];
+  const x = turn * -3;
   return (
     <svg
       aria-hidden="true"
@@ -18,8 +19,8 @@ export function PhrasePin({
       viewBox="-6.5 -6.5 13 13"
     >
       <path
-        d={direction ? `M${-x} -5H${x}V5H${-x}` : "M0 -5V5"}
-        stroke={ink}
+        d={turn ? `M${-x} -5H${x}V5H${-x}` : "M0 -5V5"}
+        stroke={roles[role].ink}
         strokeWidth={manual ? 2.5 : 1.75}
         fill="none"
       />

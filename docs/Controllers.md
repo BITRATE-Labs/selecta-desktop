@@ -2,12 +2,13 @@
 
 Selecta connects automatically when you plug in a recognized USB controller. Choose the device for your speakers and headphones in **Audio**.
 
-| Compatibility | Controllers |
-| --- | --- |
-| Verified on hardware | [DDJ-FLX10](DDJ-FLX10.md) |
-| Built in, awaiting hardware confirmation | DDJ-FLX4, DDJ-FLX6, DDJ-FLX6-GT |
-| Preliminary profiles in development | DDJ-FLX2, DDJ-GRV6, DDJ-400, DDJ-1000, [XDJ-AZ](#xdj-az) |
-| Preliminary [Denon DJ](#denon-dj) profiles | MC7000, MCX8000, DN-MC6000, MC6000MK2, PRIME 4, PRIME 4+, SC LIVE 4 |
+| Compatibility                                                           | Controllers                                                                                                       |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Tested on hardware                                                      | [DDJ-FLX10](DDJ-FLX10.md)                                                                                         |
+| Mapped, not tested on hardware yet                                      | DDJ-FLX2, DDJ-FLX4, DDJ-FLX6, DDJ-FLX6-GT, DDJ-GRV6, DDJ-400, DDJ-1000, [XDJ-AZ](#xdj-az)                         |
+| Mapped, not tested on hardware yet: [Denon DJ](#denon-dj)               | MC7000, MCX8000, DN-MC6000, MC6000MK2, PRIME 4, PRIME 4+, SC LIVE 4                                               |
+| Mapped, not tested on hardware yet: [Traktor Kontrol](#traktor-kontrol) | S2 MK3, S4 MK3                                                                                                    |
+| Mapped, not tested on hardware yet: [Numark](#numark)                   | Mixtrack Platinum FX, Mixtrack Pro FX, Mixtrack Go, NS4FX, DJ2GO2 Touch, Party Mix, Party Mix MKII, Party Mix III |
 
 ## Connect
 
@@ -46,13 +47,59 @@ Key Sync and Booth level work in the desktop app. Selecta leaves Gate Cue, micro
 
 Connect by USB, then choose your speaker and headphone outputs in **Audio**. If Windows needs a driver, use [Denon DJ downloads](https://www.denondj.com/downloads). Selecta listens for control movements after connection. Check the faders, jog direction and lights in **Check controls** before playing. These four-deck profiles have only been tested with simulated MIDI.
 
-| Controller | Setup | Browse and pads |
-| --- | --- | --- |
-| [MC7000](https://cdn.inmusicbrands.com/denondj/MC7000/MC7000-UserGuide-v1.1.pdf#page=7) and [MCX8000](https://cdn.inmusicbrands.com/denondj/MCX8000/MCX8000-UserGuide-v1.1.pdf#page=14) | On MC7000, choose the connected USB port and set inputs to USB. On MCX8000, choose PC. | Turn Select/Load to browse. Press it on the same deck to confirm a replacement. Cue, Roll, Slicer and Sampler select Hot Cue, Beat Loop, Beat Jump and Sampler. |
-| [DN-MC6000](https://cdn.inmusicbrands.com/denondj/legacy/dnmc6000/DN-MC6000_ownersmanual.pdf#page=26) and [MC6000MK2](https://cdn.inmusicbrands.com/denondj/MC6000Mk2/MC6000MK2_ENGLISH.pdf#page=23) | On the original, choose PC MIX and MIDI channels 1 to 4. Set the outer strips to MIDI and the middle pair to USB/MIDI. On MK2, choose PC. | Turn and press the selector. Each deck has four Hot Cues and four sampler buttons. |
-| PRIME 4, PRIME 4+ and SC LIVE 4 | Choose Computer Mode. If you see multiple MIDI ports, use Control Surface. | Turn and press the selector. Hot Cue, Loop or Roll, and Slicer select Hot Cue, Beat Loop and Beat Jump. |
+| Controller                                                                                                                                                                                           | Setup                                                                                                                                     | Browse and pads                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [MC7000](https://cdn.inmusicbrands.com/denondj/MC7000/MC7000-UserGuide-v1.1.pdf#page=7) and [MCX8000](https://cdn.inmusicbrands.com/denondj/MCX8000/MCX8000-UserGuide-v1.1.pdf#page=14)              | On MC7000, choose the connected USB port and set inputs to USB. On MCX8000, choose PC.                                                    | Turn Select/Load to browse. Press it on the same deck to confirm a replacement. Cue, Roll, Slicer and Sampler select Hot Cue, Beat Loop, Beat Jump and Sampler. |
+| [DN-MC6000](https://cdn.inmusicbrands.com/denondj/legacy/dnmc6000/DN-MC6000_ownersmanual.pdf#page=26) and [MC6000MK2](https://cdn.inmusicbrands.com/denondj/MC6000Mk2/MC6000MK2_ENGLISH.pdf#page=23) | On the original, choose PC MIX and MIDI channels 1 to 4. Set the outer strips to MIDI and the middle pair to USB/MIDI. On MK2, choose PC. | Turn and press the selector. Each deck has four Hot Cues and four sampler buttons.                                                                              |
+| PRIME 4, PRIME 4+ and SC LIVE 4                                                                                                                                                                      | Choose Computer Mode. If you see multiple MIDI ports, use Control Surface.                                                                | Turn and press the selector. Hot Cue, Loop or Roll, and Slicer select Hot Cue, Beat Loop and Beat Jump.                                                         |
 
 **Back** cancels a load. Standalone playback, displays and automatic audio routing are outside these profiles. Selecta sends only transport and mode lights to PRIME. PRIME 4+ provisionally shares the PRIME 4 controls. See the [MIDI references](ORIGINS.md#denon-dj-controllers).
+
+## Traktor Kontrol
+
+Connect the S2 MK3 or S4 MK3 by USB in its normal mode and close Traktor. Then choose your speaker and headphone outputs in **Audio**: channels 1 and 2 are Main, 3 and 4 are headphones. These controllers use USB HID instead of MIDI. They appear in **MIDI ports** with **(HID)** after the name, and MIDI Learn, Deck Select and **Check controls** work as with any other profile. Both have only been tested with simulated reports.
+
+| Control                           | Action                                                 |
+| --------------------------------- | ------------------------------------------------------ |
+| Play, Cue, Sync, REV, FLX         | Play, Cue, Sync, reverse while held, slip              |
+| Keylock (S2), Master (S4)         | Key Lock, tempo master                                 |
+| Jog wheel                         | Scratch from the top, nudge from the rim               |
+| Browse                            | Turn to browse, press to load that side                |
+| Loop                              | Press for a 4-beat loop, turn to halve or double it    |
+| Move                              | Jump 4 beats                                           |
+| Hotcues, Samples                  | Hot Cue and Sampler pads. Shift and a pad clears a cue |
+| FX Select 1 to 4 on S2            | Filter, Space, Dub Echo, Crush                         |
+| Filter and FX Select 1 to 4 on S4 | Filter, Space, Dub Echo, Crush, Noise                  |
+| List view                         | Back                                                   |
+| Deck buttons, JOG (S4)            | Deck 1 to 4, touch scratching on or off                |
+
+Gain, EQ, the filter knob, channel faders, the crossfader, tempo and channel cue control the same things in Selecta. On the S2 so do Cue Mix and the sample level. Main, booth and headphone volume act inside the controller.
+
+Turntable mode, wheel motors and rings, displays, level meters, FX units, external inputs, the crossfader switches on the front, Grid, Quantize, Mic, Rec, Mute and Stems have no factory action. The S2 MK3 also has a MIDI mode, entered by holding the left FLX button while connecting. It has no profile. Use MIDI Learn there. See the [report references](ORIGINS.md#traktor-kontrol-controllers).
+
+## Numark
+
+Connect by USB, then choose your speaker and headphone outputs in **Audio**. The built-in audio interface usually has the speakers on outputs 1 + 2 and the headphones on 3 + 4. If a jog wheel moves the track too far or not far enough, choose **Measure a turn** under **Jog sensitivity**. These profiles have only been tested with simulated MIDI.
+
+Every model has Play, Cue, Sync, jog wheels, tempo, volume, crossfader, headphone cue, headphone level, Browse, Load, hot cue pads and button lights.
+
+| Controller                  | Decks | Also mapped                                                                                                     | Pads                                                                     |
+| --------------------------- | ----- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Mixtrack Platinum FX, NS4FX | 4     | Gain, EQ, filter, pitch bend, Key Lock, tempo range, loop buttons, main level, cue mix, Scratch and deck switch | Eight. Cue, Auto Loop and Sampler select Hot Cue, Beat Loop and Sampler. |
+| Mixtrack Pro FX             | 2     | The same, without the deck switch                                                                               | Eight, as above                                                          |
+| Party Mix MKII              | 2     | Gain, two-band EQ, filter, main level                                                                           | Four. Cue, Loop and Sampler.                                             |
+| Party Mix                   | 2     | Gain, two-band EQ, main level, cue mix                                                                          | Four. Cue, Loop and Sampler.                                             |
+| Party Mix III               | 2     | EQ, filter, search with Shift and the jog wheel                                                                 | Four. They follow the pad mode chosen on screen.                         |
+| Mixtrack Go                 | 2     | Filter, search with Shift and the jog wheel                                                                     | Four. They follow the pad mode chosen on screen.                         |
+| DJ2GO2 Touch                | 2     | Main level                                                                                                      | Four. Cue, Auto Loop, Manual Loop and Sampler.                           |
+
+- **Shift + Cue** on the Mixtrack Platinum FX and Pro FX selects Beat Jump. On the NS4FX, Slicer selects Beat Jump, Pitch Play selects Key Shift and Roll selects Beat Loop.
+- In Fader Cuts the controller moves the crossfader itself. Selecta ignores its pads there, and in Scratch Banks and Effects.
+- The Party Mix has no touch sensor. Its jog wheels bend a playing track and search a paused one, but do not scratch.
+- Effect controls, the jog displays, level meters, Tap, Fade FX, Acapella and Instrumental have no factory action. On the NS4FX, the crossfader assign switches have none either.
+- The main level knob of the Party Mix III and Mixtrack Go is unassigned.
+
+The Party Mix Live, Mixtrack Platinum, Mixtrack Pro 3, NS6II and Mixstream Pro have no profile. Use [MIDI Learn](MIDI%20Learn.md). See the [MIDI references](ORIGINS.md#numark-controllers).
 
 ## Browse and load
 

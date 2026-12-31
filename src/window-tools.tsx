@@ -5,7 +5,13 @@ import { Icon } from "./icons";
 import { ariaKeys, keys, withKey } from "./shortcuts";
 
 type WindowAction =
-  "drag" | "minimize" | "toggle" | "menu" | "contextMenu" | "close";
+  | "drag"
+  | "minimize"
+  | "toggle"
+  | "menu"
+  | "contextMenu"
+  | "close"
+  | "attention";
 export function request(action: WindowAction) {
   void invoke("caption", { action }).catch(complain);
 }

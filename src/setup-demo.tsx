@@ -153,7 +153,9 @@ export function LoadingDemo({
         style={{ "--start": positions[start] + "%" } as CSSProperties}
       >
         <Wave />
-        <span className="setupDrop">Drop</span>
+        <span className="setupDrop">
+          <b>Drop</b>
+        </span>
         <i className="setupMarker" />
         {live && <i className="setupNeedle" key={start} />}
       </div>

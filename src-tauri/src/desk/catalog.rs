@@ -17,6 +17,8 @@ use privacy::LockSource;
 pub(crate) mod rekordbox;
 #[cfg(windows)]
 mod reveal;
+#[cfg(windows)]
+pub(super) use reveal::show_in_explorer;
 mod shelf;
 pub(super) mod single;
 pub(super) mod sounds;
@@ -32,7 +34,7 @@ use crate::exchange::{self, Cue, Linked, List, Prepared};
 use crossbeam_channel::{Sender, bounded};
 use selecta_desk::catalog::{self as shared, Local, on_grid};
 #[cfg(test)]
-use selecta_desk::catalog::{CueStyle, Edits, Ink, Symbol, nearest_memory_beat};
+use selecta_desk::catalog::{CueStyle, Edits, Ink, LineWeight, Symbol, nearest_memory_beat};
 use selecta_desk::{
     lists::Shelf,
     written::{Era, Mark, Part, Writer},
@@ -694,10 +696,11 @@ impl Desk {
                 v["reanalysis"] = message.into();
             }
         }
-        if self.scanning_music() {
-            v["library_scanning"] = true.into();
+        if let Some(work) = self.scanning_music() {
+            v["library_scanning"] = work.into();
         }
         v["generation"] = json!(self.generation.load(Ordering::Relaxed));
+        v["asked"] = json!(self.generation.asked());
         let mut tally = self.plays.record.lock();
         v["recent"] = json!(tally.recent);
         if let Some(e) = tally.error.take() {
@@ -730,6 +733,25 @@ impl Desk {
                 "key":key,"name":list.name,"ids":list.ids,"rows":list.rows
             }}),
         )
+    }
+    /// What the signed-in account sees of a collection that is otherwise the
+    /// one the window already has.
+    pub(super) fn known_collection(&self, known: u64) -> Option<Value> {
+        let mut account = {
+            let data = self.data.lock();
+            if self.generation.load(Ordering::Acquire) != known {
+                return None;
+            }
+            let catalog = json!({
+                "selecta_links": data.catalog.selecta_links,
+                "selecta_owner": data.catalog.selecta_owner,
+                "selecta_files": data.catalog.selecta_files,
+                "selecta_vault": data.catalog.selecta_vault,
+            });
+            catalog
+        };
+        self.account_view(account.as_object_mut()?);
+        Some(json!({"generation": known, "account": account}))
     }
     pub(super) fn collection(&self) -> Value {
         let (mut view, mut songs) = {

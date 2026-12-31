@@ -40,6 +40,12 @@ impl Source for Fake {
     fn dmx(&self) -> Option<Arc<Value>> {
         self.store.dmx()
     }
+    fn dj(&self, logo: &str) -> Option<crate::services::Picture> {
+        (logo == "oxide-cloud/p-1").then(|| crate::services::Picture {
+            mime: "image/svg+xml",
+            bytes: Arc::new(b"<svg/>".to_vec()),
+        })
+    }
     fn camera(&self) -> Option<Arc<camera::Camera>> {
         Some(self.camera.clone())
     }
@@ -365,6 +371,9 @@ fn serves_only_the_token_path_and_refuses_strangers() {
     assert!(get(&link, &format!("{base}wave/{id}"), None).contains("200 OK"));
     assert!(get(&link, &format!("{base}wave/nothex"), None).contains("404"));
     assert!(get(&link, &format!("{base}cover/{id}"), None).contains("404"));
+    let logo = get(&link, &format!("{base}dj/oxide-cloud/p-1"), None);
+    assert!(logo.contains("image/svg+xml") && logo.contains("sandbox"));
+    assert!(get(&link, &format!("{base}dj/other/p-1"), None).contains("404"));
 }
 #[test]
 fn state_events_are_json_with_one_entry_per_deck() {
@@ -578,6 +587,34 @@ fn solo_dj_is_scoped_to_this_session_and_not_saved() {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     set("").unwrap();
     assert_eq!(store.solo_dj(), "");
+}
+#[test]
+fn djs_on_stage_are_checked_and_never_saved_or_shown_in_a_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = visuals::Store::open(dir.path());
+    let set = |djs: Value| store.command(dir.path(), &json!({"action":"djs","djs":djs}));
+    let dj = |name: &str, logo: &str| json!({"name":name,"color":"#86e9cb","logo":logo});
+    let shown = |review: Value| {
+        let mut state = json!({ "review": review });
+        store.write_djs(&mut state);
+        state["djs"].clone()
+    };
+    set(json!([dj("One", "oxide-cloud/p-1")])).unwrap();
+    assert_eq!(shown(Value::Null)[0]["logo"], "oxide-cloud/p-1");
+    assert_eq!(shown(json!(true)), json!([]));
+    for bad in [
+        json!([dj("One", "../p-1")]),
+        json!([dj("One", "https://example.invalid/x")]),
+        json!([dj(&"long".repeat(8), "oxide-cloud/p-1")]),
+        json!(vec![dj("One", "oxide-cloud/p-1"); 9]),
+        Value::Null,
+    ] {
+        assert!(set(bad).is_err());
+    }
+    assert_eq!(shown(Value::Null)[0]["name"], "One");
+    set(json!([{"name":"Two","color":"#ffffff"}])).unwrap();
+    assert!(shown(Value::Null)[0].get("logo").is_none());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 #[test]
 fn loader_is_visible_only_for_the_matching_public_track() {

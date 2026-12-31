@@ -131,6 +131,8 @@ export class Screen {
     if (!data && previous && sameDrawing(previous, lane)) {
       if (previous.pos === lane.pos) return;
       if (!this.painter) return this.sync(current());
+      this.painter.move(lane.pos);
+      return this.queue();
     }
     if (this.painter) {
       this.painter.setup(lane, data);

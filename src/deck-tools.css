@@ -483,14 +483,6 @@
   color: #ffd37b;
   background: #322715;
 }
-.railBase .pickup {
-  position: absolute;
-  left: 0;
-  width: 100%;
-  height: 2px;
-  background: var(--amber);
-  box-shadow: 0 0 3px #1008;
-}
 .prefBody .deckDefaults {
   background: #111720;
   border-radius: 2px;
@@ -654,6 +646,14 @@
 }
 .quickParts .partKey.lit {
   color: var(--color);
+}
+/* Studio is ready here and the room keeps this deck on Instant. */
+.quickParts:has(.studioWaiting) {
+  border-color: var(--desk-amber, #ffb174);
+}
+.deck .quickParts .partKey.gridEdit.bare.studioWaiting,
+.partTools .stemQuality .studioWait {
+  color: var(--desk-amber, #ffb174);
 }
 .partRoute .partDestination {
   flex-wrap: wrap;
