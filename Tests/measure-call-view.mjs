@@ -70,7 +70,8 @@ async function sample(clip) {
     const img=await createImageBitmap(new Blob([Uint8Array.from(atob("${data}"),c=>c.charCodeAt(0))]));
     const ctx=new OffscreenCanvas(img.width,img.height).getContext("2d");
     ctx.drawImage(img,0,0);
-    const row=ctx.getImageData(0,Math.floor(img.height*.64),img.width,1).data;
+    // A stop without a marker has a line. On a marker it only has its arrow.
+    const row=ctx.getImageData(0,Math.floor(img.height*(ask.has("packed")?.64:.45)),img.width,1).data;
     const bar=img.width/4;
     const white=[],purple=[];
     const backs=[],nexts=[];

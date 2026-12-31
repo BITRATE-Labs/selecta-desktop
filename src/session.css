@@ -162,6 +162,13 @@ dialog:has(> .popScroll > .inRoom) > .popHead {
   white-space: nowrap;
   border-radius: 5px;
 }
+.djInvite {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--amber);
+}
 .roomInvite .codeGroup {
   display: flex;
   align-items: center;

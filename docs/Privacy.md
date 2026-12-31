@@ -66,7 +66,7 @@ Room previews are on by default and skip locked tracks. **Share once and load** 
 
 ## Discord activity
 
-While Selecta is open on Windows, Discord on the same computer shows **Selecta** as your activity. When you play in a listed public room, it adds the room's name and a Join button that opens the public listener in a browser. It never shows a private room. Choose **Off** in **Settings > Privacy** to stop it. Discord controls who sees your activity.
+While Selecta is open on Windows, Discord on the same computer shows **Selecta** as your activity. When you play in a listed public room, it adds the room's name and a Join button that opens the public listener in a browser. Discord shows that button to other people, not on your own profile. A private room stays unnamed. With **On + track** it also shows the track you play, alone and in any room, except private tracks, hidden titles and another DJ's tracks. **Settings > Privacy** shows what Discord has accepted. Choose **Off** there to stop it. Discord controls who sees your activity.
 
 **On + track** also shows the title and artist of a track you're playing through the master output. Selecta leaves out private tracks and hidden titles. When you stop playing, leave, make the room private or turn activity off, Selecta removes the room or track at once. People may already have seen it.
 

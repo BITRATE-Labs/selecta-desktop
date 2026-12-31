@@ -58,7 +58,7 @@ Right-click a message and choose **Delete**, or use the button beside it, to del
 
 Right-click a name in the chat to add that DJ as a friend, give them a nickname, make a listener a DJ, add or remove the moderator role, or remove them from the room. You only see what you can do right now. With the keyboard, focus the chat, press **Up** to reach a name or a delete button, then **Enter** or the menu key.
 
-To make the other DJs look somewhere, **Alt-click** the spot. Two rings and your name show there on every DJ’s desk for a moment, without a sound. You can also choose **Ping** in the smiley menu and click the spot. You can ping four times a second.
+To make the other DJs look somewhere, **Alt-click** the spot. Two rings and your name show there on every DJ’s desk for a moment, without a sound. The middle mouse button does the same, except in a track list. You can also right-click the spot and choose **Ping**, or press the ping button beside the smiley and click the spot. You can ping four times a second. Outside a room, **Alt-click** only shows you your own rings.
 
 To add words, hold **Alt**, press the mouse on the spot and keep it still until the ring closes. Type a message and press **Enter**. You can also choose **Annotate** in the smiley menu and click the spot. Click somewhere else to move the draft or press **Esc** to cancel. The click leaves the control underneath alone. Other DJs see your message at the matching control in their layout, or the nearest shared area. This works with cursor sharing off.
 

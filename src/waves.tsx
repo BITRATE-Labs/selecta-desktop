@@ -126,6 +126,8 @@ function useWaveMarkers(
     [rows, view.autoCues, view.trackPhrases, overview, d.length, beat],
   );
   const { mine, source, notes: privateNotes } = song ?? {};
+  // Compare the places, not the list. A new list alone keeps the hint open.
+  const drops = overview ? "" : dropStarts(sections).join();
   const notes = useMemo(
     () =>
       view.markers
@@ -136,19 +138,10 @@ function useWaveMarkers(
             span,
             overview,
             undefined,
-            dropStarts(sections),
+            drops ? drops.split(",").map(Number) : [],
           )
         : [],
-    [
-      mine,
-      source,
-      privateNotes,
-      bounds,
-      span,
-      overview,
-      view.markers,
-      sections,
-    ],
+    [mine, source, privateNotes, bounds, span, overview, view.markers, drops],
   );
   // Keep the original, possibly long, text out of the animation messages.
   const tagsToPaint = useMemo(

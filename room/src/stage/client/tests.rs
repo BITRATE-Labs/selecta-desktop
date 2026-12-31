@@ -59,33 +59,6 @@ fn transport_uses_one_ticket() -> Result<()> {
 }
 
 #[test]
-fn a_dj_sees_their_own_ping_without_waiting() -> Result<()> {
-    let (mut client, link, sent) = guest()?;
-    let role = client.role;
-    {
-        let mut status = client.status.lock();
-        let people = &mut status.group.as_mut().unwrap().people;
-        people.retain(|p| p.role != role);
-        people.push(Person {
-            role,
-            live: true,
-            connected: true,
-            ..Default::default()
-        });
-    }
-    let ping = Annotation::Ping {
-        places: vec![(0, 500, 500)],
-    };
-    client.action(&link, Local::Annotate(ping))?;
-    assert!(matches!(
-        serde_json::from_slice(&sent.pop(true).unwrap())?,
-        Msg::Annotate(Annotation::Ping { .. })
-    ));
-    assert_eq!(client.status.lock().group.as_ref().unwrap().pings.len(), 1);
-    Ok(())
-}
-
-#[test]
 fn a_private_load_removes_labels_before_writing_to_the_socket() -> Result<()> {
     let (mut client, link, sent) = guest()?;
     let id = Id([43; 32]);

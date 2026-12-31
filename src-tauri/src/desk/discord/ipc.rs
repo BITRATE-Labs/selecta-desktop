@@ -1,14 +1,18 @@
 //! Discord desktop RPC. No OAuth scopes, bot connection or network fallback.
-use super::{Activity, Duration, Instant, Result, Value, ensure, json};
+use super::{Activity, Duration, Instant, Result, Shown, Value, ensure, json};
 use std::{
+    collections::VecDeque,
     fs::File,
     io::{Read, Write},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const MAX_FRAME: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(8);
 const RETRY: Duration = Duration::from_secs(15);
-const INTERVAL: Duration = Duration::from_secs(6);
+/// Discord takes five updates in this time. One is kept for hiding something.
+const WINDOW: Duration = Duration::from_secs(20);
+const UPDATES: usize = 4;
 const HANDSHAKE: u32 = 0;
 const FRAME: u32 = 1;
 const PING: u32 = 3;
@@ -134,23 +138,31 @@ fn line(s: &str) -> String {
     }
 }
 
-fn activity(a: &Activity) -> Value {
-    let mut result = json!({"type": 0});
-    if let Some(room) = &a.room {
-        result["details"] = line(&format!("DJing in {}", room.name)).into();
-        result["buttons"] = json!([{"label":"Join room", "url":format!("https://selecta.basicbit.net/#listen={}",room.public_id)}]);
+/// The text under the app's name. Discord refuses a single character.
+pub(super) fn lines(a: &Activity) -> Vec<String> {
+    let room = a.room.as_ref().map(|r| format!("DJing in {}", r.name));
+    [room.as_ref(), a.track.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(|s| line(s))
+        .filter(|s| s.chars().count() > 1)
+        .collect()
+}
+
+/// `since` is when this started, in Unix milliseconds. Discord counts up from it.
+fn activity(a: &Activity, since: u64) -> Value {
+    let mut result = json!({"type": 0, "timestamps": {"start": since}});
+    for (field, text) in ["details", "state"].into_iter().zip(lines(a)) {
+        result[field] = text.into();
     }
-    if let Some(track) = &a.track {
-        let title = line(track);
-        if title.chars().count() > 1 {
-            result["state"] = Value::String(title);
-        }
+    if let Some(room) = &a.room {
+        result["buttons"] = json!([{"label":"Join room", "url":format!("https://selecta.basicbit.net/#listen={}",room.public_id)}]);
     }
     result
 }
 
-fn set_activity(output: &mut impl Write, nonce: u64, a: Option<&Activity>) -> Result<()> {
-    let request = json!({"cmd":"SET_ACTIVITY","args":{"pid":std::process::id(),"activity":a.map(activity)},"nonce":nonce.to_string()});
+fn set_activity(output: &mut impl Write, nonce: u64, activity: Option<Value>) -> Result<()> {
+    let request = json!({"cmd":"SET_ACTIVITY","args":{"pid":std::process::id(),"activity":activity},"nonce":nonce.to_string()});
     send(output, FRAME, &serde_json::to_vec(&request)?)
 }
 
@@ -160,7 +172,9 @@ struct Session<T> {
     ready: bool,
     nonce: u64,
     waiting: Option<Instant>,
-    last: Option<(Activity, Instant)>,
+    last: Option<Activity>,
+    accepted: Option<Activity>,
+    sent: VecDeque<Instant>,
 }
 
 impl<T: Read + Write> Session<T> {
@@ -177,6 +191,8 @@ impl<T: Read + Write> Session<T> {
             nonce: 0,
             waiting: Some(now),
             last: None,
+            accepted: None,
+            sent: VecDeque::new(),
         })
     }
     fn receive(&mut self, op: u32, bytes: &[u8]) -> Result<()> {
@@ -196,6 +212,7 @@ impl<T: Read + Write> Session<T> {
             && id.parse::<u64>() == Ok(self.nonce)
         {
             self.waiting = None;
+            self.accepted.clone_from(&self.last);
         }
         Ok(())
     }
@@ -220,28 +237,43 @@ impl<T: Read + Write> Session<T> {
         );
         Ok(())
     }
-    fn update(&mut self, a: Activity, now: Instant) -> Result<&'static str> {
+    fn update(&mut self, a: Activity, since: u64, now: Instant) -> Result<Shown> {
         self.poll(now)?;
-        if !self.ready {
-            return Ok("connecting");
+        if self.ready {
+            self.offer(a, since, now)?;
         }
-        if let Some((last, at)) = &self.last {
-            let redact = (last.track.is_some() && a.track.is_none())
-                || (last.room.is_some() && last.room != a.room);
-            if last == &a || (!redact && now.duration_since(*at) < INTERVAL) {
-                return Ok(if self.waiting.is_none() {
-                    "live"
-                } else {
-                    "connecting"
-                });
-            }
+        let status = if self.accepted.is_some() {
+            "live"
+        } else {
+            "connecting"
+        };
+        Ok((status, self.accepted.clone()))
+    }
+    fn offer(&mut self, a: Activity, since: u64, now: Instant) -> Result<()> {
+        if self.last.as_ref() == Some(&a) {
+            return Ok(());
+        }
+        let hides = self.last.as_ref().is_some_and(|last| {
+            (last.track.is_some() && a.track.is_none())
+                || (last.room.is_some() && last.room != a.room)
+        });
+        while self
+            .sent
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= WINDOW)
+        {
+            self.sent.pop_front();
+        }
+        if !hides && self.sent.len() >= UPDATES {
+            return Ok(());
         }
         self.nonce += 1;
-        set_activity(&mut self.pipe, self.nonce, Some(&a))?;
-        self.last = Some((a, now));
+        set_activity(&mut self.pipe, self.nonce, Some(activity(&a, since)))?;
+        self.sent.push_back(now);
+        self.last = Some(a);
         // A new title must not reset the timeout on an unresponsive pipe.
         self.waiting.get_or_insert(now);
-        Ok("connecting")
+        Ok(())
     }
     fn clear(&mut self) {
         if self.last.take().is_some() {
@@ -254,6 +286,8 @@ impl<T: Read + Write> Session<T> {
 pub(super) struct Client {
     session: Option<Session<Pipe>>,
     retry: Option<Instant>,
+    /// What is on now, and since when.
+    current: Option<(Activity, u64)>,
 }
 impl Client {
     pub(super) fn clear(&mut self) {
@@ -262,30 +296,30 @@ impl Client {
         }
         self.retry = None;
     }
-    pub(super) fn update(&mut self, id: &str, activity: Activity, now: Instant) -> &'static str {
-        if self.retry.is_some_and(|at| now < at) {
-            return "offline";
+    pub(super) fn update(&mut self, id: &str, activity: Activity, now: Instant) -> Shown {
+        if self.current.as_ref().is_none_or(|(a, _)| *a != activity) {
+            let since = SystemTime::now().duration_since(UNIX_EPOCH);
+            let since = since.map_or(0, |t| t.as_millis() as u64);
+            self.current = Some((activity, since));
         }
-        let result = self.update_while_active(id, activity, now);
-        result.unwrap_or_else(|_| {
+        if self.retry.is_some_and(|at| now < at) {
+            return ("offline", None);
+        }
+        self.update_while_active(id, now).unwrap_or_else(|_| {
             self.clear();
             self.retry = Some(now + RETRY);
-            "offline"
+            ("offline", None)
         })
     }
-    fn update_while_active(
-        &mut self,
-        id: &str,
-        activity: Activity,
-        now: Instant,
-    ) -> Result<&'static str> {
+    fn update_while_active(&mut self, id: &str, now: Instant) -> Result<Shown> {
         let session = match &mut self.session {
             Some(session) => session,
             None => self.session.insert(Session::open(connect()?, id, now)?),
         };
-        session.update(activity, now)
+        let (activity, since) = self.current.clone().unwrap_or_default();
+        session.update(activity, since, now)
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
