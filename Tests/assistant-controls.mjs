@@ -4,15 +4,10 @@ import { chatControls } from "./assistant-fixture.mjs";
 
 export async function checkControls(desk) {
   const { e, until, call, shot, size } = desk;
-  const { q, click, send, done, confirm, boot, open } = chatControls(desk);
-  const chooser =
-    q("[data-id=assistant-control] [aria-pressed=true]") +
-    ".dataset.id.slice(15)";
-  const mode = () => e(chooser);
-  const choose = async (key) => {
-    await click("[data-id=assistant-mode-" + key + "]");
-    await until(chooser + "===" + JSON.stringify(key));
-  };
+  const { q, click, send, done, confirm, boot, open, settings, choose } =
+    chatControls(desk);
+  const mode = async () => (await settings()).mode;
+  const audio = async () => (await settings()).audio;
   const moves = 'writes.filter(r=>r.op==="assistant_moves")';
   const pause = 'tool("control",{action:"pause",deck:"all"}),final("Paused.")';
   const loaded = "snap.view.board.decks";
@@ -212,7 +207,7 @@ export async function checkControls(desk) {
   await choose("auto");
   await send(
     "Move the drop one phrase earlier, keep both markers",
-    'tool("set_drop",{track:"t1",offsetPhrases:-1,keepOriginal:true}),final("Kept both.",["t1"])',
+    'tool("set_drop",{track:"t1",action:"add",by:-1,unit:"phrase"}),final("Kept both.",["t1"])',
   );
   await done("Kept both.");
   const earlier = Math.round((66 - (64 * 60) / 174) * 48000);
@@ -236,16 +231,10 @@ export async function checkControls(desk) {
   await click(confirm);
   await done("Heard both.");
   assert.equal(await e("asked.filter(a=>a.clips.length).length"), 2);
-  assert.equal(
-    await e(q("[data-id=assistant-audio]") + ".ariaPressed"),
-    "true",
-  );
+  assert.equal(await audio(), true);
   await boot("member=drop-operator");
   await open();
-  assert.equal(
-    await e(q("[data-id=assistant-audio]") + ".ariaPressed"),
-    "true",
-  );
+  assert.equal(await audio(), true);
   // A remembered grant must not let a follow-up search send excerpts.
   await send(
     "Review my track list",
@@ -260,15 +249,165 @@ export async function checkControls(desk) {
     await e("asked.at(-1).context.results[0].result.error"),
     /No listening/,
   );
-  await click("[data-id=assistant-audio]");
-  assert.equal(
-    await e(q("[data-id=assistant-audio]") + ".ariaPressed"),
-    "false",
-  );
+  await settings("assistant-audio");
+  assert.equal(await audio(), false);
   await boot("member=other-audio");
   await open();
+  assert.equal(await audio(), false);
+  await checkDefaults(desk);
+}
+
+async function checkDefaults(desk) {
+  const { e, until, shot, size } = desk;
+  const {
+    q,
+    click,
+    send,
+    done,
+    confirm,
+    boot,
+    open,
+    settings,
+    choose,
+    toggle,
+  } = chatControls(desk);
+  const loaded = "snap.view.board.decks";
+  const pause = 'tool("control",{action:"pause",deck:1}),final("Paused.")';
+  const saved = (key) =>
+    e(`localStorage.getItem("selecta-assistant-${key}-v1:"+member())`);
+  // A new member: nothing saved, no controls in the chat, nothing to confirm.
+  await boot("defaults&member=new-member");
+  await e('window.member=()=>"new-member";0');
+  await open();
   assert.equal(
-    await e(q("[data-id=assistant-audio]") + ".ariaPressed"),
-    "false",
+    await e(
+      q(
+        ".askPanel [data-id=assistant-control], .askPanel [data-id=assistant-audio]",
+      ),
+    ),
+    null,
   );
+  assert.equal(await saved("control"), null);
+  await e(`${loaded}[0].playing=true;snap.token++`);
+  await delay(180);
+  await send("Pause deck 1", pause);
+  await done("Paused.");
+  assert.equal(await e("!!" + q(confirm)), false);
+  assert.equal(await e("writes.length"), 1);
+  // Only a request to listen sends audio, and now it sends without a prompt.
+  await send(
+    "What key is this in",
+    'tool("listen",{track:"t1",starts:[60]}),final("No audio needed.")',
+  );
+  await done("No audio needed.");
+  assert.equal(await e("asked.some(a=>a.clips.length)"), false);
+  await send(
+    "Listen to the first drop",
+    'tool("listen",{track:"t1",starts:[60]}),final("Heard it.")',
+  );
+  await done("Heard it.");
+  assert.equal(await e("asked.filter(a=>a.clips.length).length"), 1);
+  // Deleting still asks. The live and sharing suites cover their own prompts.
+  await send(
+    "Delete the first playlist",
+    'tool("playlists",{limit:1}),tool("playlist",{action:"delete",playlist:"p1"}),final("Deleted.")',
+  );
+  await until("!!" + q(confirm));
+  assert.equal(await e(q(confirm) + ".textContent"), "Confirm removal");
+  await click(".askConfirm button");
+  await done("Cancelled");
+  // The gear opens Settings at Ask. Off there stops a request in the same click.
+  await shot("ask-header");
+  await send("Wait", '"wait"');
+  await until("!!window.respond");
+  await click("[data-id=assistant-settings]");
+  await until("!!" + q("dialog [data-id=assistant-control]"));
+  assert.equal(
+    await e(q("dialog [data-id=settings-privacy]") + ".ariaCurrent"),
+    "page",
+  );
+  await delay(400);
+  await shot("ask-settings");
+  const before = await e("writes.length");
+  await e(
+    `${q("dialog [data-id=assistant-mode-off]")}.click();respond(tool("control",{deck:1,action:"play"}));0`,
+  );
+  await delay(200);
+  assert.equal(await e("writes.length"), before);
+  assert.equal(
+    await e(q("dialog [data-id=assistant-audio]") + ".disabled"),
+    true,
+  );
+  await click("dialog [data-id=settings-back]");
+  await done("Stopped");
+  assert.match(
+    await e(q("[data-id=assistant-settings]") + ".innerText"),
+    /Off/,
+  );
+  // Asking again is a choice of its own. It survives a restart.
+  await choose("ask");
+  await settings("assistant-audio");
+  assert.deepEqual(
+    [await saved("control"), await saved("audio")],
+    ["ask", "ask"],
+  );
+  await boot("defaults&member=new-member");
+  await open();
+  assert.deepEqual(await settings(), { mode: "ask", audio: false });
+  // A choice made in the old chat header keeps counting.
+  await e(
+    'localStorage.setItem("selecta-assistant-control-v1:old-member","off");0',
+  );
+  await boot("defaults&member=old-member");
+  await open();
+  assert.deepEqual(await settings(), { mode: "off", audio: false });
+  await e(
+    'localStorage.setItem("selecta-assistant-control-v1:odd-member","???");0',
+  );
+  await boot("defaults&member=odd-member");
+  await open();
+  assert.equal((await settings()).mode, "ask");
+  // Search finds it by what it does. Without the assistant there is no row.
+  const find = (text) =>
+    e(
+      `(()=>{const f=${q("dialog .settingsFind")};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(f,${JSON.stringify(text)});f.dispatchEvent(new Event("input",{bubbles:true}))})()`,
+    );
+  await click("[data-id=assistant-settings]");
+  await until("!!" + q("dialog .settingsFind"));
+  await find("turn off ask");
+  await until("!!" + q("dialog [data-id=find-assistant]"));
+  await click("dialog [data-id=find-assistant]");
+  await until("!!" + q("dialog [data-id=assistant-control]"));
+  await click("dialog [data-id=settings-back]");
+  for (const [width, height] of [
+    [760, 620],
+    [420, 300],
+  ]) {
+    await size(width, height);
+    await delay(120);
+    assert.ok(
+      await e(
+        `[...document.querySelectorAll(".askHeader button")].every(b=>{const r=b.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.width>=24&&r.height>=24})`,
+      ),
+      "header fits " + width,
+    );
+  }
+  await size(1366, 768);
+  await boot("ordinary");
+  await delay(240);
+  assert.equal(await e("!!" + q(toggle)), false);
+  const press = async (name) => {
+    const found = `[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===${JSON.stringify(name)})`;
+    await until("!!" + found);
+    await e(found + ".click()");
+  };
+  await press("File");
+  await press("Settings…");
+  await until("!!" + q("dialog .settingsFind"));
+  await click("dialog [data-id=settings-privacy]");
+  await until("!!" + q("dialog [data-id=usage_analytics]"));
+  assert.equal(await e("!!" + q("dialog [data-id=assistant-control]")), false);
+  await find("turn off ask");
+  await delay(100);
+  assert.equal(await e("!!" + q("dialog [data-id=find-assistant]")), false);
 }

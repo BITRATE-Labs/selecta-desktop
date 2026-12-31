@@ -13,6 +13,7 @@ export function SceneControls({ desk }: { desk: VisualDesk }) {
   const switches = [
     ["room", "Room link", "Show the public room link"],
     ["waveforms", "All waveforms", "Show or hide all waveforms together"],
+    ["djs", "DJs", "Show who is on stage"],
     [
       "logo",
       "Logo",

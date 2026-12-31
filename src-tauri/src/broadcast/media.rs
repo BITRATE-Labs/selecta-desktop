@@ -74,11 +74,31 @@ impl Clock {
         self.last = Some((page_ms, ts));
         (ts, reset)
     }
+    /// The time of a picture that did not come from the page.
+    pub fn still(&mut self, now: Instant) -> u64 {
+        let ts = self.stream_ms(now).round() as u64;
+        let Some((_, last)) = &mut self.last else {
+            return ts;
+        };
+        *last = ts.max(*last);
+        *last
+    }
+}
+
+/// A keyframe that is sent again. Its delimiter tells a decoder that this is
+/// the next picture and not another part of the same one.
+pub(super) fn again(key: &[u8]) -> Vec<u8> {
+    const DELIMITER: &[u8] = &[0, 0, 0, 2, 9, 0x10];
+    if key.get(4).is_some_and(|nal| nal & 31 == 9) {
+        return key.to_vec();
+    }
+    [DELIMITER, key].concat()
 }
 
 pub(super) struct Packet {
     pub ts: u64,
-    pub data: Vec<u8>,
+    // One copy, however many destinations it waits for.
+    pub data: Arc<Vec<u8>>,
     pub kind: Kind,
     pub at: Instant,
 }
@@ -278,16 +298,24 @@ impl Audio {
         })
     }
 
-    fn feed(&mut self, shared: &Shared, now: Instant, block: Option<&Block>) -> anyhow::Result<()> {
-        {
+    fn feed(
+        &mut self,
+        outputs: &[Arc<Shared>],
+        now: Instant,
+        block: Option<&Block>,
+    ) -> anyhow::Result<()> {
+        for shared in outputs {
             let mut state = shared.inner.lock();
+            if state.cancelled {
+                continue;
+            }
             state.clock.audio(now);
             state.status.audio_kbps = self.encoder.kbps;
             if block.is_none() {
                 state.status.silence += 1;
             }
+            shared.wake.notify_one();
         }
-        shared.wake.notify_one();
         let mut samples = &block.unwrap_or(&[[0.; 2]; 480])[..];
         while !samples.is_empty() {
             let n = samples.len().min(self.pcm.len() - self.filled);
@@ -296,13 +324,16 @@ impl Audio {
             samples = &samples[n..];
             if self.filled == self.pcm.len() {
                 self.encoder.encode(&self.pcm, |frame, data| {
-                    shared.inner.lock().push(Packet {
-                        ts: frame / 48,
-                        data,
-                        kind: Kind::Audio,
-                        at: Instant::now(),
-                    });
-                    shared.wake.notify_one();
+                    let data = Arc::new(data);
+                    for shared in outputs {
+                        shared.inner.lock().push(Packet {
+                            ts: frame / 48,
+                            data: data.clone(),
+                            kind: Kind::Audio,
+                            at: Instant::now(),
+                        });
+                        shared.wake.notify_one();
+                    }
                 })?;
                 self.filled = 0;
             }
@@ -311,11 +342,11 @@ impl Audio {
     }
 }
 
-pub(super) fn encode(shared: &Shared, rx: Receiver<Block>) -> anyhow::Result<()> {
+pub(super) fn encode(outputs: &[Arc<Shared>], rx: Receiver<Block>) -> anyhow::Result<()> {
     let mut audio = Audio::new()?;
     let mut clock = TapClock::new(Instant::now());
     let mut disconnected = false;
-    while !shared.cancelled() {
+    while outputs.iter().any(|s| !s.cancelled()) {
         let block = if disconnected {
             std::thread::sleep(TICK);
             None
@@ -334,10 +365,13 @@ pub(super) fn encode(shared: &Shared, rx: Receiver<Block>) -> anyhow::Result<()>
         // insert silence for the real audio it is about to receive.
         let available = rx.len() + usize::from(block.is_some());
         for _ in 0..clock.poll(now, available, disconnected) {
-            audio.feed(shared, now, None)?;
+            audio.feed(outputs, now, None)?;
         }
         if let Some(block) = &block {
-            audio.feed(shared, now, Some(block))?;
+            audio.feed(outputs, now, Some(block))?;
+        }
+        for shared in outputs {
+            shared.keep_picture(now);
         }
     }
     Ok(())
@@ -466,8 +500,9 @@ mod tests {
 
     #[test]
     fn tap_gaps_keep_partial_samples_and_the_audio_clock_in_step() {
-        let shared = Shared::default();
+        let shared = Arc::new(Shared::default());
         shared.inner.lock().queue.open = true;
+        let outputs = [shared.clone()];
         let mut audio = Audio::new().unwrap();
         let start = Instant::now();
         let signal = [[0.25, -0.25]; 480];
@@ -475,7 +510,7 @@ mod tests {
         // sides of a sample boundary, then the tap resumes.
         for tick in 0..32 {
             let block = (!(5..8).contains(&tick)).then_some(&signal);
-            audio.feed(&shared, start + TICK * tick, block).unwrap();
+            audio.feed(&outputs, start + TICK * tick, block).unwrap();
             assert_eq!(audio.filled, (tick as usize + 1) * 480 % aac::FRAMES);
         }
         let mut state = shared.inner.lock();
@@ -494,7 +529,7 @@ mod tests {
             ts,
             at,
             kind,
-            data: vec![0; 256],
+            data: Arc::new(vec![0; 256]),
         }
     }
     #[test]
@@ -539,7 +574,7 @@ mod tests {
         assert!(q.pop(now + Duration::from_secs(3), &mut status).is_none());
         assert!(q.packets.is_empty() && q.need_key);
         let mut huge = packet(105_001, now, Kind::Video(Some(Arc::from([0]))));
-        huge.data.resize(MAX_BYTES, 0);
+        huge.data = Arc::new(vec![0; MAX_BYTES]);
         q.push(huge, &mut status);
         q.push(packet(105_002, now, Kind::Audio), &mut status);
         assert_eq!(q.bytes, 256);

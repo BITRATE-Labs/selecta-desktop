@@ -2,19 +2,44 @@
 use super::*;
 
 impl Mixer {
-    /// Apply a prevalidated solo mixer level on this exact sample. The caller
-    /// has drained pending moves and records this change like a manual one.
-    pub(crate) fn apply_level(&mut self, m: Change) -> Result<()> {
+    /// Apply a prevalidated solo change on this exact sample. The caller has
+    /// applied the moves due by now and records this one like a manual one.
+    pub(crate) fn apply_planned(&mut self, m: Change) -> Result<()> {
         ensure!(
             !self.lockstep
-                && self.pending.is_empty()
-                && matches!(m.op, Op::Fader | Op::Low | Op::Mid | Op::High | Op::Trim),
+                && self.pending.len() <= 16
+                && matches!(
+                    m.op,
+                    Op::Fader
+                        | Op::Low
+                        | Op::Mid
+                        | Op::High
+                        | Op::Trim
+                        | Op::Play
+                        | Op::Pause
+                        | Op::AlignPoint
+                ),
             "Mixer is busy"
         );
         self.board.apply(Actor::Solo, m)?;
         self.processors.forget_plan();
         self.seq += 1;
+        self.follow_planned();
         Ok(())
+    }
+    /// A press may be waiting for its beat. It now comes one move later, on a
+    /// desk that includes this change.
+    fn follow_planned(&mut self) {
+        let mut board = self.board;
+        let mut at = self.frame;
+        for Prepared { event, .. } in &mut self.pending {
+            event.seq += 1;
+            board.advance(event.at.saturating_sub(at));
+            if board.apply(event.who, event.change).is_ok() {
+                event.board = board;
+            }
+            at = event.at;
+        }
     }
     /// Last accepted action, including actions waiting in the audio queue.
     pub fn accepted_sequence(&self) -> u64 {

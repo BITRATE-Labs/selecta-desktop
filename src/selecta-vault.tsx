@@ -3,9 +3,9 @@ import { complain, send } from "./api";
 import { Icon } from "./icons";
 import { exactId } from "./rekordbox";
 import type { Stored } from "./selecta-data";
-import { VaultOptions } from "./vault-options";
+import { Skipped, VaultOptions } from "./vault-options";
 import { chooseVault, refreshVault, useVault } from "./vault-state";
-import { transferNote, type Batch } from "./sync-pause";
+import { transferNote, type Batch, type Skip } from "./sync-pause";
 
 /** Tracks someone asked to keep, as the library shows them. */
 export type Keep = {
@@ -20,6 +20,8 @@ export type Moves = {
   background: boolean;
   transfers: {
     number: number;
+    /** The exact file that goes up, or the entry that comes down. */
+    key: string;
     name: string;
     size: number;
     done: number;
@@ -27,21 +29,14 @@ export type Moves = {
     note: string;
     up: boolean;
   }[];
+  skipped?: Skip[];
 };
-type Reason = "private" | "stored" | "missing" | "format" | "large";
 type Review = {
   ready: { id: string; name: string; size: number }[];
-  skipped: { id: string; name: string; reason: Reason }[];
+  skipped: Skip[];
 };
 type Run = (fn: (signal: AbortSignal) => Promise<void>) => void;
 
-const why: Record<Reason, string> = {
-  private: "Private, stays here",
-  stored: "Already in your vault",
-  missing: "No file on this computer",
-  format: "Not a WAV, AIFF, FLAC or MP3 file",
-  large: "Over 1 GB",
-};
 const total = (rows: { size: number }[]) =>
   rows.reduce((sum, r) => sum + r.size, 0);
 export const size = (bytes: number) =>
@@ -182,29 +177,6 @@ function VaultNotice() {
     </small>
   );
 }
-function Skipped({ rows: skipped }: { rows: Review["skipped"] }) {
-  return (
-    <>
-      {" "}
-      {(Object.keys(why) as Reason[]).map((reason) => {
-        const rows = skipped.filter((s) => s.reason === reason);
-        if (!rows.length) return null;
-        return (
-          <details className="selChange" key={reason} data-skip={reason}>
-            <summary>
-              {why[reason]}: {rows.length}
-            </summary>
-            <ul tabIndex={0}>
-              {rows.map((r) => (
-                <li key={r.id}>{r.name || "Unavailable track"}</li>
-              ))}
-            </ul>
-          </details>
-        );
-      })}
-    </>
-  );
-}
 
 function KeepReview({
   keep,
@@ -236,6 +208,7 @@ function KeepReview({
       }
       const found = await send<Review>("selecta_vault", {
         op: "review",
+        sync: !!keep.lists,
         ids: [...ids].filter((id) => {
           const exact = /^[0-9a-f]{64}$/.test(id);
           if (!exact) gone++;
