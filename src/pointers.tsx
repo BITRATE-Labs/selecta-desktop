@@ -345,16 +345,18 @@ function find(places: Place[]) {
   return { node, best };
 }
 
+export const wholePixel = (v: number) =>
+  Math.round(v * devicePixelRatio) / devicePixelRatio;
+
 // Resolve once on arrival, then only if the desk geometry changes.
 export function messageAnchor(places: Place[]) {
   const { node, best } = find(places);
   const at = node && spot(node, places[best]);
-  if (at) return { ...at, node };
   const [, x, y] = places[places.length - 1];
   return {
-    x: (innerWidth * x) / 1000,
-    y: (innerHeight * y) / 1000,
-    node: undefined,
+    x: wholePixel(at ? at.x : (innerWidth * x) / 1000),
+    y: wholePixel(at ? at.y : (innerHeight * y) / 1000),
+    node: at && node,
   };
 }
 

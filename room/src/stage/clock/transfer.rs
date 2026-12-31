@@ -564,6 +564,7 @@ impl Clock {
             waiting: !self.board.decks[i].ready()
                 || !self.board.decks[i].playing && waits.is_some_and(|w| self.now < w.until),
             waiting_on,
+            studio_waiting: self.studio_waiting[i].clone(),
             incomplete,
             failed: slot.failed,
             prepared,
@@ -622,6 +623,7 @@ impl Clock {
             }
             let mut ready = Change::new(side, Op::Ready, frames as f64).on(&d);
             ready.marks = d.first_grid(slot.spec.as_ref().and_then(|s| s.grid));
+            ready.match_gain = slot.spec.as_ref().and_then(|s| s.match_gain);
             if let Err(e) = self.commit(Actor::System, ready) {
                 self.fail(key, e.to_string());
                 continue;

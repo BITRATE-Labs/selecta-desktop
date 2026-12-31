@@ -6,6 +6,11 @@ export const scene =
 {
   const bridge=window.__TAURI_INTERNALS__,original=bridge.invoke;
   const member=ask.get("member")??"test-owner";
+  // Most checks review each action. ?defaults starts like a new member.
+  for(const [key,value] of [["control",ask.get("control")??"ask"],["audio","ask"]]){
+    const name="selecta-assistant-"+key+"-v1:"+member;
+    if(!ask.has("defaults")&&localStorage.getItem(name)==null)localStorage.setItem(name,value);
+  }
   window.granted=!ask.has("denied");
   window.audit=[];
   window.turn=[];
@@ -45,7 +50,7 @@ export const scene =
     const req=a.req;
     if(req.cmd==="selecta"){
       audit.push(req.op);
-      if(req.op==="session")return {configured:true,stays:true,pending:null,member,vault:false,lab:false,scopes:ask.has("ordinary")?[]:["agent:chat"]};
+      if(req.op==="session"||req.op==="account")return {configured:true,stays:true,pending:null,member,vault:false,lab:false,scopes:ask.has("ordinary")?[]:["agent:chat"]};
       if(req.member!==member)throw Error("Wrong member");
       if(req.op==="assistant_access")return {enabled:granted};
       if(!granted)return {enabled:false};
@@ -141,5 +146,33 @@ export function chatControls({ e, navigate, until }) {
     await click(toggle);
     await until('!!document.querySelector(".askPanel form")');
   }
-  return { q, click, send, done, toggle, confirm, boot, open };
+  // Through the real page, which opens at Ask's own row.
+  const option = (id) => q('dialog [data-id="' + id + '"]');
+  async function settings(change) {
+    await click("[data-id=assistant-settings]");
+    await until("!!" + option("assistant-control"));
+    if (change) await e(option(change) + ".click()");
+    const read = await e(
+      `({mode:${q("dialog [data-id=assistant-control] [aria-checked=true]")}?.dataset.id.slice(15),audio:${option("assistant-audio")}.checked})`,
+    );
+    await e(option("settings-back") + ".click()");
+    await until("!" + option("assistant-control"));
+    return read;
+  }
+  const choose = async (mode) => {
+    const now = await settings("assistant-mode-" + mode);
+    if (now.mode !== mode) throw Error("Mode is " + now.mode);
+  };
+  return {
+    q,
+    click,
+    send,
+    done,
+    toggle,
+    confirm,
+    boot,
+    open,
+    settings,
+    choose,
+  };
 }

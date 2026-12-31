@@ -1,3 +1,4 @@
+import { readActivity, type Activity } from "./chat-activity";
 import { deckLimits, type RoomAllocation } from "./room-deck-policy";
 import { contacts } from "./room-social-session";
 import { myRoomTheme } from "./theme-session";
@@ -17,7 +18,12 @@ import {
   type DeckTarget,
   type ReactionBubble,
 } from "./shell-rules";
-import type { Deck, RoomAnnotation } from "./desk-snapshot";
+import type {
+  Deck,
+  Person,
+  RoomAnnotation,
+  RoomPointer,
+} from "./desk-snapshot";
 
 import type { Listing } from "./room-preferences";
 export type { Listing } from "./room-preferences";
@@ -62,15 +68,28 @@ export const sendReaction = (kind: string, deck?: DeckTarget) =>
   issue("react", deck ? { kind, deck } : { kind });
 export const sendAnnotation = (message: RoomAnnotation) =>
   issue("annotate", { message });
+export const sendCut = (deck: DeckTarget) =>
+  void sendAnnotation({ kind: "cut", deck });
+export const sendPing = (places: RoomPointer["places"]) =>
+  void sendAnnotation({ kind: "ping", places });
 
 // Something a listener did that needs a deck: a track or a deck's name, and
 // what the room's next DJ will do with it.
 type Wish = { what: string; verb?: "load" | "play"; run: () => void };
-type State = Feed & { hidden: boolean; wish?: Wish };
+type State = Feed & {
+  hidden: boolean;
+  wish?: Wish;
+  activity: Activity[];
+  gone: Person[];
+};
 let feed: State = {
   ...outside,
   hidden: getSetting("room.hideReactions"),
+  activity: [],
+  gone: [],
 };
+const empty = { lines: [], gone: [] };
+let log: ReturnType<typeof readActivity>;
 const watchers = new Set<() => void>();
 const bubbles = new Set<(r: Bubble) => void>();
 function patch(next: Partial<State>) {
@@ -111,7 +130,13 @@ function announceRoom(next: Feed, shown: Bubble[]) {
     complain("The host said yes. Take a free deck to play.");
   if (
     JSON.stringify(next) !==
-    JSON.stringify({ ...feed, hidden: undefined, wish: undefined })
+    JSON.stringify({
+      ...feed,
+      hidden: undefined,
+      wish: undefined,
+      activity: undefined,
+      gone: undefined,
+    })
   )
     patch(next);
 }
@@ -163,6 +188,10 @@ export function roomSnapshot(r: Room | undefined, decks: Deck[]) {
   if (!next.inRoom && !feed.inRoom) return;
   contacts.follow(r, next.count);
   announceRoom(next, shown);
+  log = readActivity(log, r, decks, Date.now());
+  const { lines: activity, gone } = log ?? empty;
+  if (activity !== feed.activity || gone !== feed.gone)
+    patch({ activity, gone });
   if (!next.live) return;
   startRoom(next);
   if (after && next.name) {

@@ -177,6 +177,8 @@ test("a stopped deck repaints for a changed note or look without measuring at ev
   assert.equal(draw(), false, "cloning a mix mark preserves its appearance");
   current.mixTags[0].offMaster = true;
   assert.equal(draw(), true);
+  current.mixTags[0].favorite = true;
+  assert.equal(draw(), true, "a star takes the place of the diamond");
   current.mixTags[0].at++;
   assert.equal(draw(), true);
   current.notes = [{ ...flags[0], note: "Turn left" }];

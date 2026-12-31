@@ -36,7 +36,7 @@ export function selectedPad(s: Snapshot, index: number) {
     room,
     shared,
     slots,
-    nameLimit: group && (group.network?.minor ?? 24) < 24 ? 32 : 120,
+    nameLimit: 120,
     index,
     page,
     assigned,

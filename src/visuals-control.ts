@@ -436,10 +436,9 @@ export function useVisuals(listenerRoom?: string) {
     return () => window.removeEventListener("focus", refresh);
   }, [loaded, open, refreshLayouts]);
 
-  const start = useCallback(async () => {
-    if (starting.current) return;
+  const load = useCallback(async () => {
+    if (starting.current) return true;
     starting.current = true;
-    display(true);
     warn("");
     try {
       const link = await send<Stage>("stage", { enable: true });
@@ -452,12 +451,18 @@ export function useVisuals(listenerRoom?: string) {
       } else if (browserStage) {
         await refreshLayouts();
       }
+      return true;
     } catch (e) {
       warn(String(e));
+      return false;
     } finally {
       starting.current = false;
     }
   }, [loaded, refreshLayouts]);
+  const start = useCallback(() => {
+    display(true);
+    return load();
+  }, [load]);
   useEffect(() => {
     const show = () => void start();
     window.addEventListener("open-visuals", show);
@@ -707,6 +712,34 @@ export function useVisuals(listenerRoom?: string) {
     direct({ scene });
     if (showing.some((cue) => cue !== "+auto")) cue("+auto");
   }
+  /** The Director gets the picture back, unless a screen already follows it. */
+  function follow() {
+    const { follows } = visibleScene(live, sceneTargets(live), venue);
+    if (!follows)
+      go((s) => assign(s, surfacesOf(s, sceneTargets(s), venue), "+auto"));
+  }
+  // What a pad asks while a clip or a visual chosen by hand is on: only the
+  // window can replace that. It waits until the visuals are read.
+  const asked = useRef("");
+  useEffect(() => {
+    const run = () => {
+      const action = asked.current;
+      if (!action || !loaded || pending) return;
+      asked.current = "";
+      if (action === "visuals.next") next();
+      else follow();
+    };
+    const ask = (e: Event) => {
+      const action = (e as CustomEvent<string>).detail;
+      if (action.startsWith("visuals.scene-")) return;
+      asked.current = action;
+      if (loaded) run();
+      else void load().then((ok) => ok || (asked.current = ""));
+    };
+    run();
+    window.addEventListener("visual-action", ask);
+    return () => window.removeEventListener("visual-action", ask);
+  });
   function pace(every: number) {
     const scene = screen?.scene,
       starts = whole && !follows;

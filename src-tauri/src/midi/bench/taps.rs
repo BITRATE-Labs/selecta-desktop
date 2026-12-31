@@ -47,8 +47,8 @@ impl JumpCheck {
         }
     }
     pub(super) fn read(&mut self, status: u8, n: u8, down: bool, accepted: bool) {
-        // A Denon pad note does not identify a Beat Jump bank by itself.
-        if matches!(self.model, Model::Denon(_)) {
+        // Denon and Numark pad notes don't identify a Beat Jump bank.
+        if matches!(self.model, Model::Denon(_) | Model::Numark(_)) {
             return;
         }
         if self.model == Model::XdjAz {

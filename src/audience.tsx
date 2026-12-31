@@ -6,18 +6,11 @@ import { LiveVisibility } from "./room-visibility";
 import { DeckAllocation } from "./room-deck-options";
 import { rememberRoom, roomDefaults } from "./room-preferences";
 import { Icon } from "./icons";
-import {
-  complain,
-  roleName,
-  type RoomPointer,
-  type Snapshot,
-  type Song,
-} from "./api";
-import { labelled } from "./heard";
+import { complain, type RoomPointer, type Snapshot } from "./api";
 import { ReactionPicker } from "./reaction-picker";
 import { AnnotationComposer } from "./room-annotations";
 import { RoomPen, type DrawingMode } from "./room-drawing";
-import { DrawingActions, DjChat } from "./room-chat";
+import { DrawingActions, DjChat, lastHeard } from "./room-chat";
 import { ChatHost } from "./room-chat-dock";
 import { djColor } from "./room-identity";
 import { ListenerPanel, type ListenerTrack } from "./listener-panel";
@@ -32,7 +25,6 @@ import {
   request,
   respond,
   sendReaction,
-  sendAnnotation,
   setAnnotations,
   setListing,
   setOpenControl,
@@ -64,13 +56,7 @@ export function Reactions({ compact = false }: { compact?: boolean }) {
 }
 
 // A quick reaction without covering the mixer.
-export function ReactionMenu({
-  s,
-  songs,
-}: {
-  s: Snapshot;
-  songs: (Song | undefined)[];
-}) {
+export function ReactionMenu({ s }: { s: Snapshot }) {
   const feed = useRoomFeed();
   const { settings } = feed;
   const messages = settings?.annotations && feed.access !== "listener";
@@ -79,53 +65,35 @@ export function ReactionMenu({
     <DeskFeedback
       key={messages ? (settings.chat_and_pins ? "chat" : "dj") : "react"}
       s={s}
-      songs={songs}
       settings={settings}
       messages={!!messages}
     />
   );
 }
 
-function reactionTracks(s: Snapshot, songs: (Song | undefined)[]) {
-  const group = s.room?.group;
-  return s.view.board.decks.map((deck, i) => {
-    if (!deck.length || !deck.playing) return null;
-    const card = group?.decks[i];
-    const song = songs[i]?.id === deck.id ? songs[i] : undefined;
-    return {
-      id: deck.id,
-      rev: deck.rev,
-      playing: deck.playing,
-      title: labelled(
-        card?.id === deck.id ? (card.masked ? undefined : card) : song,
-      ).title,
-      dj: deck.owner ? roleName(deck.owner, group) : undefined,
-    };
-  });
-}
-
 function chatTools(
   {
+    room,
     group,
     me,
     dock,
-  }: Pick<ComponentProps<typeof DjChat>, "group" | "me" | "dock">,
+  }: Pick<ComponentProps<typeof DjChat>, "room" | "group" | "me" | "dock">,
   show: boolean,
   pin: () => void,
 ): Pick<ComponentProps<typeof ReactionPicker>, "chat" | "incoming" | "tools"> {
-  const latest = group.chat?.at(-1);
   return {
     chat: (open, unread, close) => (
       <DjChat
         open={open}
         unread={unread}
+        room={room}
         group={group}
         me={me}
         dock={dock}
         close={close}
       />
     ),
-    incoming: show && latest && latest.role !== me.role ? latest.id : undefined,
+    incoming: show ? lastHeard(group, me)?.id : undefined,
     tools: (close) => (
       <DrawingActions group={group} me={me} close={close} pin={pin} />
     ),
@@ -133,12 +101,10 @@ function chatTools(
 }
 function DeskFeedback({
   s,
-  songs,
   settings,
   messages,
 }: {
   s: Snapshot;
-  songs: (Song | undefined)[];
   settings: RoomSettings;
   messages: boolean;
 }) {
@@ -148,7 +114,8 @@ function DeskFeedback({
   const [drawing, arm] = useState<DrawingMode | null>(null);
   const group = s.room?.group;
   const me = group?.people.find((p) => p.role === s.room?.role);
-  const extended = messages && settings.chat_and_pins && group && me;
+  const room = s.room;
+  const extended = messages && settings.chat_and_pins && group && me && room;
   const dock = useContext(ChatHost);
   const show = useSetting("room.showAnnotations");
   return (
@@ -156,23 +123,14 @@ function DeskFeedback({
       <ReactionPicker
         desk
         send={settings.reactions ? sendReaction : undefined}
-        tracks={
-          settings.deck_reactions || messages
-            ? () => reactionTracks(s, songs)
-            : undefined
-        }
         annotate={messages ? () => compose("aim") : undefined}
+        ping={messages && me ? () => arm("ping") : undefined}
         draw={messages && me ? () => arm("quick") : undefined}
 
         reading={!!dock}
         {...(extended
-          ? chatTools({ group, me, dock }, show, () => arm("pin"))
+          ? chatTools({ room, group, me, dock }, show, () => arm("pin"))
           : {})}
-        cut={
-          messages
-            ? (deck) => void sendAnnotation({ kind: "cut", deck })
-            : undefined
-        }
       />
       {writing && messages && (
         <AnnotationComposer
