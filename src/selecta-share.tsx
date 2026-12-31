@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Empty, Failed } from "./empty";
 import { send } from "./api";
 import { PlaylistInvite } from "./playlist-invite";
 import { askFriends, useRemote } from "./selecta-people";
@@ -89,11 +90,9 @@ export function PlaylistAccess({ member, playlist, refused, refresh }: Manage) {
 
   if (!viewers.data)
     return viewers.problem ? (
-      <p role="alert">
-        {viewers.problem} <button onClick={viewers.reload}>Try again</button>
-      </p>
+      <Failed small problem={viewers.problem} retry={viewers.reload} />
     ) : (
-      <small role="status">Checking access…</small>
+      <Empty small state="busy" name="Checking access…" />
     );
 
   return (

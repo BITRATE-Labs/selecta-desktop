@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { dropLeader, planDrop } from "../src/drop-align.ts";
+import { leadingDecks } from "../src/silence-rule.ts";
 import { compatibleClock } from "../src/smart-snap.ts";
 const beat = 24000;
 function deck(pos = 0, drop = 128, bpm = 120) {
@@ -403,14 +404,16 @@ test("early and late imported markers preserve phase without changing track data
 });
 
 test("a double-click can keep a clock when several tracks play without an active master", () => {
-  const quiet = { ...deck(80), fader: 0 },
-    audible = deck(100),
+  const mix = { cross: 0, master: 1 },
+    open = { trim: 1, fader: 1, assign: 0, playing: true };
+  const quiet = { ...deck(80), ...open, fader: 0 },
+    audible = { ...deck(100), ...open },
     incoming = deck();
-  assert.equal(
-    dropLeader({ decks: [quiet, audible, incoming], tempo_master: 2 }, 2),
-    1,
-  );
-  assert.equal(dropLeader({ decks: [quiet, audible, incoming] }, 2), 1);
+  const decks = [quiet, audible, incoming];
+  assert.equal(dropLeader({ ...mix, decks, tempo_master: 2 }, 2), 1);
+  assert.equal(dropLeader({ ...mix, decks }, 2), 1);
+  // Nobody hears either of them: the first one that plays.
+  assert.equal(dropLeader({ ...mix, master: 0, decks }, 2), 0);
 });
 
 test("a matching named cue on another deck can rescue a load with no detected drop", () => {
@@ -716,15 +719,22 @@ test("an intro that ends just short of the line takes the half line, not 16 beat
   assert.equal(lands(rows, 141, { next }), 160);
   assert.equal(lands(rows, 157, { next }), 192);
 });
-test("a deck nobody hears only counts when no open deck fits", () => {
+test("a deck nobody hears is no reference while another one is on Master", () => {
   const rows = [...before, [192, "phrase"], [256, "break"]];
   const a = track("a", rows, 576, 150),
     quiet = track("c", rows, 576, 182),
     b = track("b", incoming, 320);
-  quiet.deck.fader = 0;
+  const open = { trim: 1, fader: 1, assign: 0 };
+  Object.assign(a.deck, open);
+  Object.assign(quiet.deck, open, { fader: 0 });
+  const board = {
+    cross: 0,
+    master: 1,
+    decks: [a.deck, quiet.deck, { ...b.deck, ...open }],
+  };
   const side = () =>
     choosePhrase(
-      [a.deck, quiet.deck, b.deck],
+      leadingDecks(board, 2),
       [a.song, quiet.song, b.song],
       2,
       0,
@@ -735,6 +745,8 @@ test("a deck nobody hears only counts when no open deck fits", () => {
     )?.side;
   assert.equal(side(), 0);
   a.song.phrases = [];
+  assert.equal(side(), undefined);
+  board.master = 0;
   assert.equal(side(), 1);
 });
 test("a paused load names its reason", () => {
@@ -797,4 +809,113 @@ test("a track counted at half the tempo lands at its own speed", () => {
     c.pos += (0.2 * 2880000) / own;
     assert.ok(!compatibleClock([a, c], 1, 0, lead, 48000));
   }
+});
+
+import { ending, lastEntry } from "../src/drop-align.ts";
+// `left` beats of the playing track remain. The incoming intro is too short
+// for its drop to reach a line, or it has no drop at all.
+const lastBars = (left, song, start = "one", more = {}) => {
+  const open = { trim: 1, fader: 1, assign: 0 };
+  const a = { ...deck(512 - left), ...open },
+    b = { ...deck(0, 0), ...open, ...more };
+  const board = { cross: 0, master: 1, decks: [a, b] };
+  const last = ending(board, 1, 48000);
+  return {
+    last,
+    phrase: choosePhrase(
+      [a, b],
+      [timeline(a), song],
+      1,
+      0,
+      120,
+      48000,
+      [],
+      start,
+    ),
+    entry:
+      last &&
+      lastEntry(
+        [a, b],
+        [timeline(a), song],
+        1,
+        0,
+        last.side,
+        120,
+        48000,
+        start,
+      ),
+  };
+};
+test("with no phrase left, a load comes in on the next bar of the track that ends", () => {
+  const song = { phrases: [marker(32), marker(96, "drop")] };
+  const { last, phrase, entry } = lastBars(18.5, song);
+  assert.equal(phrase, undefined);
+  assert.deepEqual(last, { side: 0, left: 9.25 });
+  // Bar line 496 is 2.5 beats on. The usual start, beat 32, lands on it.
+  assert.equal(entry.at, 496 * beat);
+  assert.equal(entry.targetAt, 32 * beat);
+  assert.equal(entry.destination, 29.5 * beat);
+  // With no drop marked, the usual start is its cue.
+  const none = lastBars(18.5, { phrases: [marker(0)] });
+  assert.equal(none.phrase, undefined);
+  // Nothing comes before the first bar, so the second one meets the line.
+  assert.equal(none.entry.targetAt, 4 * beat);
+  assert.equal(none.entry.destination, 1.5 * beat);
+});
+test("after the last bar line, a load comes in on the next beat", () => {
+  const { entry } = lastBars(3.5, { phrases: [marker(0)] });
+  assert.equal(entry.at, 510 * beat);
+  assert.equal(entry.targetAt, 4 * beat);
+  assert.equal(entry.destination, 2.5 * beat);
+  // Less than one beat of music is too late.
+  assert.equal(lastBars(0.8, { phrases: [marker(0)] }).entry, undefined);
+});
+test("a half-time load comes in on the bar with its own count", () => {
+  const b = deck(0, 0, 60);
+  const { entry } = lastBars(18.5, { phrases: [] }, "one", {
+    marks: b.marks,
+  });
+  assert.equal(entry.at, 496 * beat);
+  assert.equal(entry.targetAt, 4 * 48000);
+  assert.equal(entry.destination, 4 * 48000 - 2.5 * beat);
+});
+test("a load without a beat grid is never lined up", () => {
+  const { last, entry } = lastBars(18.5, { has_grid: false, phrases: [] });
+  assert.equal(entry, undefined);
+  assert.equal(noMatch({}, {}, { has_grid: false }, last), "No beat grid");
+});
+test("only the last deck people hear counts as ending", () => {
+  const open = { trim: 1, fader: 1, assign: 0 };
+  const at = (left, part) => ({ ...deck(512 - left), ...open, ...part });
+  const last = (decks, line, part) =>
+    ending(
+      { cross: 0, master: 1, decks: [...decks, deck()], ...part },
+      decks.length,
+      48000,
+      line,
+    );
+  assert.deepEqual(last([at(16), at(20)]), { side: 1, left: 10 });
+  // Nobody hears the second one.
+  assert.deepEqual(last([at(16), at(200, { fader: 0 })]), { side: 0, left: 8 });
+  // The music goes on, or there is none.
+  assert.equal(last([at(16), at(200)]), undefined);
+  assert.equal(last([at(64)]), undefined);
+  assert.equal(last([at(16, { loop_in: 1, loop_out: 2 })]), undefined);
+  assert.equal(last([at(16)], undefined, { master: 0 }), undefined);
+  assert.equal(
+    last([at(16), { ...open, playing: false }], (i) => i === 1),
+    undefined,
+  );
+  // At +100% the same music lasts half as long.
+  assert.equal(last([at(16, { pitch: 100 })]).left, 4);
+});
+test("a load that stays paused names the time left", () => {
+  const drop = { phrases: [marker(64, "drop")] };
+  const say = (left, song) =>
+    noMatch(deck(100), deck(), song, left && { side: 0, left });
+  assert.equal(say(8.1, drop), "Deck 1 ends in 8 s");
+  assert.equal(say(8.1, { phrases: [] }), "Deck 1 ends in 8 s");
+  assert.equal(say(0.3, drop), "Deck 1 ends in 1 s");
+  assert.equal(say(undefined, drop), "No matching phrase in range");
+  assert.equal(say(undefined, { phrases: [] }), "No drop marked");
 });

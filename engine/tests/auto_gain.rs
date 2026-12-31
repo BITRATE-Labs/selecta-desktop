@@ -88,13 +88,13 @@ fn performance_uses_gentle_three_band_lift_and_preserves_saved_dynamics() {
     let mut full = MasterBus::performance();
     assert!(full.valid() && full.compressor && full.limiter && full.clip && full.rider);
     assert!(full.multiband && full.upward);
-    assert_eq!((full.rider_max, full.lift_max, full.makeup), (1., 1., 0.));
-    assert_eq!((full.lift_threshold, full.lift_ratio), (-36., 1.5));
+    assert_eq!((full.rider_max, full.lift_max, full.makeup), (2., 2., 0.));
+    assert_eq!((full.lift_threshold, full.lift_ratio), (-22., 1.5));
     assert_eq!(
         (full.lift_attack_ms, full.lift_release_ms, full.lift_makeup),
         (300., 4., 0.)
     );
-    assert_eq!(full.threshold - 3., -full.headroom);
+    assert_eq!((full.threshold, full.headroom), (-6., 4.));
     assert!(!MasterBus::default().upward && !MasterBus::default().multiband);
     for enabled in [true, false] {
         full.set(Op::Multiband, f64::from(enabled)).unwrap();
@@ -142,6 +142,7 @@ fn full_scale_solo_and_quiet_pairs_keep_their_original_dynamics() {
         m.board.output.multiband = false;
         m.board.output.upward = false;
         m.board.output.rider_max = 0.;
+        m.board.output.threshold = -1.;
         let fixed = 10f32.powf(-m.board.output.headroom / 20.) * master;
         let mut block = [Output::default(); STEP];
         for _ in 0..600 {

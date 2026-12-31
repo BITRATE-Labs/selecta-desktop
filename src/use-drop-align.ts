@@ -17,9 +17,12 @@ import {
   loadStart,
   dropLeader,
   choosePhrase,
+  ending,
+  lastEntry,
   noMatch,
   preparedPosition,
 } from "./drop-align";
+import { leadingDecks } from "./silence-rule";
 import { startChoice, type StartChoice } from "./start-choice";
 import { savedMixes } from "./mix-context";
 import { rowSource } from "./rekordbox";
@@ -263,15 +266,20 @@ function matchReadyDeck(
     preparePaused(side, b, incoming, r);
     return;
   }
+  const last = ending(board, side, HZ, (i) => external(s.audio, i));
   const awaitingAnalysis =
     elapsed < 2000 &&
+    // Sync still has to be confirmed before the last beat.
+    !(last && last.left < 3) &&
     !r.preview &&
     (incoming?.phrases == null ||
       board.decks.some(
         (_, i) => unchanged(i as Side) && songs[i]?.phrases == null,
       ));
   if (elapsed < 1200 && awaitingAnalysis) return;
-  const pair = r.preview
+  const decks = leadingDecks(board, side),
+    tempo = bpm(board, r.leader);
+  let pair = r.preview
     ? previewMatch(
         r.preview,
         board.decks[r.preview.side],
@@ -281,17 +289,28 @@ function matchReadyDeck(
         songs[r.preview.side],
       )
     : choosePhrase(
-        board.decks,
+        decks,
         songs,
         side,
         r.leader,
-        bpm(board, r.leader),
+        tempo,
         HZ,
         r.groups,
         r.choice.start,
         unchanged,
         r.leadIn,
       );
+  if (!pair && !awaitingAnalysis && !r.preview && last && unchanged(last.side))
+    pair = lastEntry(
+      decks,
+      songs,
+      side,
+      r.leader,
+      last.side,
+      tempo,
+      HZ,
+      r.start,
+    );
   if (pair) {
     alignWhenSynced(requests, side, r, s, now, r.leader, pair);
     return;
@@ -300,7 +319,9 @@ function matchReadyDeck(
   requests.delete(side);
   if (!r.preview) preparePaused(side, b, incoming, r);
   const a = board.decks[r.leader];
-  complain("Deck " + (side + 1) + " paused. " + noMatch(a, b, incoming) + ".");
+  complain(
+    "Deck " + (side + 1) + " paused. " + noMatch(a, b, incoming, last) + ".",
+  );
 }
 
 function advanceDrop(

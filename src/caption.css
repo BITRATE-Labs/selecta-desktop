@@ -116,8 +116,7 @@ header .captionSpace {
   align-self: stretch;
 }
 /* Quiet title-bar notices: plain text, no fill until hover. */
-header button.bare.updateButton,
-header .playRequest {
+header button.bare.updateButton {
   flex: none;
   gap: 6px;
   margin-right: 6px;
@@ -138,8 +137,7 @@ header button.updateButton:not(.bare) {
 header button.updateButton:not(.bare):hover {
   background: color-mix(in srgb, var(--accent) 28%, #121a22);
 }
-header .updateButton span,
-header .playRequest > span {
+header .updateButton span {
   color: var(--muted);
   font-weight: 450;
 }
@@ -190,17 +188,6 @@ header .reactions > span {
   line-height: 1;
   opacity: 0;
   will-change: transform, opacity;
-}
-header .playRequest {
-  display: flex;
-  align-items: center;
-  color: var(--ink);
-}
-header .playRequest > b {
-  max-width: 11em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .captionLookup {
@@ -305,12 +292,8 @@ header .presetPicker[aria-expanded="true"] > svg:last-child {
 /* What gives way when the bar is full. Caption adds these one by one, in this
    order, until the rest fits. */
 header[data-without~="names"] {
-  & :is(.updateButton, .voiceJoin) > span,
-  & .recordModes span {
+  & :is(.updateButton, .voiceJoin, .performanceSetup) > span {
     display: none;
-  }
-  & .recordModes small {
-    display: inline;
   }
 }
 header[data-without~="words"] {
@@ -319,11 +302,6 @@ header[data-without~="words"] {
   & .voiceTalk ~ .voiceMute,
   & .voiceTalk svg {
     display: none;
-  }
-  & .setTimes {
-    flex-direction: column;
-    gap: 1px;
-    font-size: 11px;
   }
   & .vjStopWindow {
     max-width: calc(6.4em + 16px);
@@ -375,11 +353,21 @@ header[data-without~="menus"] {
     max-height: calc(100vh - 2 * max(60px, 3.4rem));
   }
 }
+/* The words of the main switch outlast every other word. */
+header[data-without~="clip"] .recordModes {
+  & span {
+    display: none;
+  }
+  & small {
+    display: inline;
+  }
+}
+header[data-without~="reactions"] .reactButton,
 header[data-without~="clip"] .liveClip,
 header[data-without~="panels"] nav [data-panel],
 header[data-without~="visuals"] .vjQuick,
 header[data-without~="modes"] :is(.recordModes, .practiceTools, .presetPicker),
-header[data-without~="clock"] .performanceClock,
+header[data-without~="clock"] .performanceClock > :not(.setTake),
 header[data-without~="clock"] .captionLookup {
   display: none;
 }
@@ -394,12 +382,8 @@ header[data-without~="labels"] {
   & .roomFaces > span + span:not([data-speaking]),
   & .roomFaces:has(> span + span[data-speaking]) > span:first-child,
   & .roomFaces > span + span[data-speaking] ~ span,
-  & .playRequest > span,
   & .badge {
     display: none;
-  }
-  & .playRequest > b {
-    max-width: 4em;
   }
   & .updateButton {
     font-size: 0;
@@ -426,7 +410,6 @@ header[data-without~="signs"] {
   }
   & .liveFlag,
   & .roomFaces:has(~ .roomAttention),
-  & .playRequest > b,
   & .voiceTalk span,
   & .visualsWord em {
     display: none;
@@ -439,9 +422,6 @@ header[data-without~="signs"] {
     font-size: 0;
   }
 }
-header .playRequest svg {
-  display: none;
-}
 /* With everything at once in half of a small screen. */
 header[data-without~="icons"] {
   & button:where(:not(.menuBar *)),
@@ -451,7 +431,15 @@ header[data-without~="icons"] {
   & .agentActive {
     display: none;
   }
-  & .playRequest,
+  & .setTake {
+    padding-inline: 3px;
+    gap: 3px;
+    font-size: 11px;
+  }
+  & .setTake i {
+    width: 7px;
+    height: 7px;
+  }
   & button.updateButton[data-id] {
     margin-right: 0;
   }
@@ -471,17 +459,6 @@ header[data-without~="icons"] {
   & .vjStopWindow {
     font-size: min(1.25rem, 12px);
     max-width: calc(6.4em + 10px);
-  }
-  & .playRequest {
-    gap: 0;
-    & button {
-      gap: 0;
-      padding-inline: 5px;
-      font-size: 0;
-    }
-    & svg {
-      display: block;
-    }
   }
 }
 @media (max-width: 900px) {

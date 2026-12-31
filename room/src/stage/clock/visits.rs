@@ -5,6 +5,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const LIMIT: usize = 100;
 
+pub(super) fn at_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 #[derive(Default)]
 pub(super) struct Visits {
     pub entries: VecDeque<Visit>,
@@ -36,10 +43,7 @@ impl Visits {
         }
         self.entries.push_back(Visit {
             kind,
-            at_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64,
+            at_ms: at_ms(),
             name: person.name.clone(),
             listener: person.access == Access::Listener,
         });

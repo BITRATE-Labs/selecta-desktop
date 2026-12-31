@@ -187,13 +187,6 @@ impl Desk {
         };
         match &*self.mode.lock() {
             Mode::Active(s) => {
-                if !phones {
-                    let status = s.status.lock();
-                    ensure!(
-                        status.role == Actor::Solo && status.group.is_none(),
-                        "Use separate headphones in a room"
-                    );
-                }
                 let mut live = s.live.lock();
                 ensure!(
                     phones
@@ -430,10 +423,23 @@ fn a_clip_plays_to_its_end_and_stops_when_asked() -> Result<()> {
         };
         session.status.lock().role = role;
     };
+    // Only sound holds it back, also in a room.
     role(Actor::Host);
     desk.clip_status(&mut status);
-    assert!(status["clip_blocked"].as_str().unwrap().contains("room"));
+    assert_eq!(status.get("clip_blocked"), Some(&Value::Null));
+    // The device thread would stop an empty deck. A mic on the air stays.
+    let talking = |mic| {
+        let mode = desk.mode.lock();
+        mode.session().unwrap().live.lock().mix.board.mic = mic;
+    };
+    talking(Some(selecta_engine::OnAir {
+        who: Actor::Host,
+        mode: 1,
+    }));
+    desk.clip_status(&mut status);
+    assert!(status["clip_blocked"].is_string());
     assert!(desk.clip_request("clip_preview", &ask).is_err());
+    talking(None);
     role(Actor::Solo);
     desk.audio.status.lock().choice.microphone = "Test".into();
     desk.audio.local.lock().mic_cue = true;

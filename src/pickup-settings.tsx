@@ -160,8 +160,8 @@ export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
             <span>
               Smart mute
               <small>
-                Live Load and waveform snaps start with the fader down. Raise it
-                when you’re ready.
+                Live Load starts with the fader down. Raise it when you’re
+                ready.
               </small>
             </span>
           ) : (

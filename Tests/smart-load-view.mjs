@@ -24,6 +24,12 @@ try {
     localStorage.removeItem("test.settings");
     if(ask.has("paused"))localStorage.setItem("selecta-control-choices-v1",JSON.stringify({live:false}));
     if(ask.has("unmatched"))songs[2].has_grid=false;
+    const beat=48000*60/174;
+    // 20.5 beats are left and the new drop is 16 beats in: no phrase fits.
+    if(ask.has("ending"))b.cross=0;
+    if(ask.has("ending"))Object.assign(b.decks[0],{marks:{...b.decks[0].marks,grid:b.decks[0].length-400*beat},pos:b.decks[0].length-20.5*beat});
+    if(ask.has("ending"))songs[2].phrases=ask.has("nodrop")?[]:[{at:16*beat,kind:"drop",origin:"manual"}];
+    if(ask.has("late"))b.decks[0].pos=b.decks[0].length-.5*beat;
     const invoke=window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
       const c=a?.req?.change;
@@ -48,6 +54,9 @@ try {
     "empty&lead&unmatched",
     "empty&lead&refused",
     "empty&lead&silent",
+    "empty&lead&ending&late",
+    "empty&lead&ending",
+    "empty&lead&ending&nodrop",
     "empty&lead",
   ]) {
     await call("Page.navigate", {
@@ -59,11 +68,27 @@ try {
     await until('sent.some(r=>r.change.op==="select")');
     const request = await read('sent.find(r=>r.change.op==="select")');
     assert.ok(!request.change.mute_on_load && !request.catch, query);
-    if (query === "empty&lead") {
+    if (query.endsWith("late"))
+      await until('notices.includes("Deck 2 paused. Deck 1 ends in 1 s.")');
+    if (query === "empty&lead" || /ending(&nodrop)?$/.test(query)) {
       await until('sent.some(r=>r.change.op==="align_point")');
       const start = await read('sent.find(r=>r.change.op==="align_point")');
       assert.ok(start.change.mute_on_load && start.catch);
       assert.equal(start.change.side, 1);
+      if (query.includes("ending")) {
+        // The next bar line is 4.5 beats on, or 380 beats after the grid.
+        const [left, target] = await read(
+          "[(b.decks[0].length - sent.at(-1).change.align.at) / beat, sent.at(-1).change.value / beat]",
+        );
+        assert.ok(Math.abs(left - 16) < 0.001, `${query}: ${left}`);
+        assert.ok(Math.abs(target - 8) < 0.001, `${query}: ${target}`);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        assert.equal(
+          await read('sent.filter(r=>r.change.op==="align_point").length'),
+          1,
+        );
+        assert.deepEqual(await read("notices"), []);
+      }
     } else {
       if (query.includes("refused") || query.includes("silent")) {
         await until('sent.some(r=>r.change.op==="sync")');

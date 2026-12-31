@@ -1,44 +1,45 @@
 //! Prepare, list and finalize recordings in the active desk.
 use crate::desk::*;
+use std::collections::BTreeMap;
 
 impl Desk {
     pub(in crate::desk) fn take_dir(&self, key: &str) -> Result<PathBuf> {
-        self.find_take(key, &self.take_folders())
+        if key == "example" && self.has_example() {
+            return Ok(self.app_dir.join("Example"));
+        }
+        // A recording stays where it was made, in this or an earlier folder.
+        let key = simple(key)?;
+        let folders = self.take_folders();
+        Ok(folders
+            .iter()
+            .map(|f| f.join(key))
+            .find(|d| d.is_dir())
+            .unwrap_or_else(|| folders[0].join(key)))
     }
 
-    fn find_take(&self, key: &str, folders: &[PathBuf]) -> Result<PathBuf> {
-        if key == "example" && !self.qa.is_empty() && !self.demo_ids.is_empty() {
-            Ok(self.app_dir.join("Example"))
-        } else {
-            // A recording stays where it was made, in this or an earlier folder.
-            let key = simple(key)?;
-            Ok(folders
-                .iter()
-                .map(|f| f.join(key))
-                .find(|d| d.is_dir())
-                .unwrap_or_else(|| folders[0].join(key)))
-        }
+    fn has_example(&self) -> bool {
+        !self.qa.is_empty() && !self.demo_ids.is_empty()
     }
 
-    fn take_names(&self, folders: &[PathBuf]) -> Result<Vec<String>> {
-        let mut names = Vec::new();
-        if !self.demo_ids.is_empty() && self.app_dir.join("Example/take.json").is_file() {
-            names.push("example".to_owned());
+    /// Every recording by name, from the same folders as `take_dir`.
+    fn take_dirs(&self) -> Result<BTreeMap<String, PathBuf>> {
+        let mut found = BTreeMap::new();
+        if self.has_example() {
+            found.insert("example".to_owned(), self.app_dir.join("Example"));
         }
-        for folder in folders {
+        for folder in self.take_folders() {
             let Ok(list) = fs::read_dir(folder) else {
                 continue;
             };
             for p in list {
                 let p = p?;
-                if p.file_type()?.is_dir() {
-                    names.push(p.file_name().to_string_lossy().into_owned())
+                let name = p.file_name().to_string_lossy().into_owned();
+                if p.file_type()?.is_dir() && simple(&name).is_ok() {
+                    found.entry(name).or_insert_with(|| p.path());
                 }
             }
         }
-        names.sort_by(|a, b| b.cmp(a));
-        names.dedup();
-        Ok(names)
+        Ok(found)
     }
 
     pub(in crate::desk) fn takes(&self) -> Result<Value> {
@@ -48,26 +49,26 @@ impl Desk {
             .session()
             .ok()
             .and_then(|s| s.live.lock().recorder.as_ref().map(|r| r.root.clone()));
-        // Keep the same search order for the whole list, even if the DJ
-        // changes the recording folder while we read the headers.
-        let folders = self.take_folders();
-        let mut result = vec![];
-        for key in self.take_names(&folders)? {
-            let Ok(dir) = self.find_take(&key, &folders) else {
-                continue;
-            };
-            if open.as_ref() == Some(&dir) {
-                continue;
-            }
-            if let Ok(info) = takes::listed(&dir) {
-                let data = self.data.lock();
-                let favorite = data.favorites.get(&key).copied();
-                let flags = data.flags(&key, info.frames);
-                result.push(
-                    json!({"name":key,"info":info,"favorite":favorite,"flags":flags,"folder":dir}),
-                )
+        let mut found = vec![];
+        for (key, dir) in self.take_dirs()?.into_iter().rev() {
+            if open.as_ref() != Some(&dir)
+                && let Ok(info) = takes::listed(&dir)
+            {
+                found.push((key, dir, info));
             }
         }
+        // Saves and background work hold the library for a while at a time.
+        // Wait for it once, not once per recording.
+        let data = self.data.lock();
+        let mut result: Vec<_> = found
+            .into_iter()
+            .map(|(key, dir, info)| {
+                let favorite = data.favorites.get(&key);
+                let flags = data.flags(&key, info.frames);
+                json!({"name":key,"info":info,"favorite":favorite,"flags":flags,"folder":dir})
+            })
+            .collect();
+        drop(data);
         result.sort_by_key(|r| r["favorite"].is_null());
         Ok(Value::Array(result))
     }

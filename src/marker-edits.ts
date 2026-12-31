@@ -2,7 +2,7 @@ import type { Song } from "./api";
 import type { CueArt } from "./cue-art";
 import { isMemory, plainMemory, type Marker } from "./markers.ts";
 
-type State = {
+export type State = {
   at?: number;
   end: number | null;
   memory: boolean;

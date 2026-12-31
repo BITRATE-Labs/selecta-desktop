@@ -8,6 +8,8 @@ export type Head = {
   pos: number;
   speed: number;
   remaining: number;
+  /** Mixer frames until a stop that the desk has planned. */
+  stops?: number;
   loop_in: number;
   loop_out: number;
   starts: number;
@@ -99,7 +101,11 @@ export function position(
   history = 0,
   reach = horizon,
 ) {
-  const max = Math.min(h.remaining || Infinity, reach * framesPerMs);
+  const max = Math.min(
+    h.remaining || Infinity,
+    h.stops ?? Infinity,
+    reach * framesPerMs,
+  );
   const frames = Math.min(Math.max(-history, elapsed) * framesPerMs, max);
   let p = h.pos + h.speed * frames;
   if (h.speed > 0 && h.loop_out > h.loop_in && p >= h.loop_out)

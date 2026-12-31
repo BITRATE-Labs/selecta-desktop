@@ -17,6 +17,9 @@ import {
   type Load,
 } from "./tauri";
 import "./practice.css";
+import { setLogoSource } from "../../src/dj-logo";
+
+setLogoSource((ref) => "/dj/" + ref);
 
 // web/check-practice.mjs reads the desk and the audio-thread load, and
 // records the mix. It plays only through the UI.

@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { type Board, type Side, type Snapshot, external, issue } from "./api";
-import { softwareFader } from "./control-choices";
+import { withDjs } from "./room-control";
 import { useSetting } from "./settings-store";
 import type { useDropAlign } from "./use-drop-align";
 
@@ -9,8 +9,8 @@ export function autoplayBlock(
   performance: boolean,
   autoMix: boolean,
 ) {
-  if (performance || s.room?.role !== "solo" || s.room.group)
-    return "Available when practicing alone";
+  if (performance) return "Paused in Performance";
+  if (withDjs(s.room)) return "Off with another DJ";
   if (!s.deck_settings.smart_load)
     return "Turn on Smart deck loading to use Autoplay";
   if (autoMix) return "Paused by Auto Mix";
@@ -74,7 +74,7 @@ function advance(s: Snapshot, p: Pending, waitingForPosition: boolean) {
   const d = s.view.board.decks[p.side];
   if (d.rev === p.before) return;
   p.rev ??= d.rev;
-  if (p.rev !== d.rev || d.starts || d.offered || d.owner !== "solo")
+  if (p.rev !== d.rev || d.starts || d.offered || d.owner !== s.room?.role)
     return "done";
   if (!p.id || !d.length || waitingForPosition) return;
   if (!sameLoad(p.id, d, s.plan?.decks[p.side])) return "done";
@@ -86,7 +86,6 @@ function advance(s: Snapshot, p: Pending, waitingForPosition: boolean) {
       rev: d.rev,
       value: 0,
       play_if_idle: true,
-      ...(softwareFader() && { solo_fader: true }),
     },
   });
   return "done";

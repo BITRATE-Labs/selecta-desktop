@@ -1,3 +1,4 @@
+import { JoinRequests } from "./join-requests";
 import { mapSplit, paneTree, bands } from "./workspace-splits";
 import { SideLibrary } from "./library-resize";
 import { createPortal } from "react-dom";
@@ -48,6 +49,7 @@ export { splitNames, splits } from "./library-state";
 const sourceNames = new Map([
   ["recommended", "Recommended"],
   ["favorites", "Favorites"],
+  ["mixes", "Favorite mixes"],
   ["hidden", "Hidden"],
   ["all", "All tracks"],
   ["local", "Local"],
@@ -87,6 +89,7 @@ type Props = {
     gesture?: "double" | "shift" | "queue",
   ) => void;
   xml: () => void;
+  libraries: () => void;
   music: () => void;
   shared: boolean;
   demo: () => void;
@@ -104,6 +107,7 @@ export const Browser = memo(function Browser({
   allowed,
   put,
   xml,
+  libraries,
   music,
   shared,
   demo,
@@ -496,6 +500,7 @@ export const Browser = memo(function Browser({
       inert={!layout.library}
       aria-label="Library"
     >
+      <JoinRequests />
       {paneSelector()}
       <div
         className="paneGrid"
@@ -566,6 +571,7 @@ export const Browser = memo(function Browser({
               catalog={catalog}
               keys={keys}
               xml={xml}
+              libraries={libraries}
               music={music}
               camelot={layout.camelot}
               dense={layout.dense}

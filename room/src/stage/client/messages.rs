@@ -114,6 +114,10 @@ impl Client {
                 requests,
             } => self.roster(people, voting, timing, first_seq, settings, requests),
             Msg::Ping(t) => return link.control.send(&Msg::Pong(t)),
+            Msg::AskAs(scope) => {
+                let id = roles::handle(scope);
+                return link.control.send(&Msg::Manage(Manage::Handle { id }));
+            }
             Msg::Pulse(t) => return self.pulse(link, t),
             Msg::Commit(m) => return self.commit_event(*m),
             Msg::First(_)
@@ -220,6 +224,12 @@ impl Client {
                 .retain(|entry| entry.seen_ms.is_some() && dj(entry.role));
             g.chat.clear();
         }
+        if !people
+            .iter()
+            .any(|p| p.role == self.role && p.access == Access::Owner)
+        {
+            g.nevers = None;
+        }
         g.people = people;
         g.timing = timing;
         g.settings = settings;
@@ -246,7 +256,7 @@ impl Client {
                 self.status.lock().group.as_mut().unwrap().visits = entries;
             }
             Msg::Library(from, body) => self.library_mail.lock().receive(from, body),
-            Msg::LibraryRequest(from, side, id, _) => {
+            Msg::LibraryRequest(from, side, id, ..) => {
                 self.library_mail.lock().request(from, side, id)
             }
             Msg::Reacted(role, kind) | Msg::ReactedOn(role, kind, _) => {
@@ -268,11 +278,17 @@ impl Client {
                     group.receive_annotation(self.now(), self.role, role, message);
                 }
             }
+            Msg::Said(role, message, text) => {
+                if let Some(group) = self.status.lock().group.as_mut() {
+                    group.receive_chat(self.role, role, message, text);
+                }
+            }
             Msg::Pointers(frame) => {
                 if let Some(group) = self.status.lock().group.as_mut() {
                     group.receive_pointers(self.now(), self.role, frame);
                 }
             }
+            Msg::Nevers(list) => self.status.lock().group.as_mut().unwrap().nevers = Some(list),
             Msg::Notice(text) => self.notice(text),
             Msg::Ballot(b) => self.status.lock().group.as_mut().unwrap().ballot = Some(b),
             Msg::Update(text) => {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { crossGain, silence } from "../src/silence-rule.ts";
+import { crossGain, silence, watchSilence } from "../src/silence-rule.ts";
 
 const deck = (part = {}) => ({
   playing: true,
@@ -91,4 +91,105 @@ test("trim and master at zero use the same notice", () => {
   });
   // Fix the deck first. The master shows once the crossfader is open.
   assert.equal(silence(board(1, [deck()], 0), 0, false)?.by, "cross");
+});
+
+// Plays `steps` of [time, board] and says when deck 1 names what mutes it.
+function timeline(steps, end, watched = 0) {
+  let watch = {},
+    n = 0,
+    on = false;
+  const changes = [];
+  for (let now = 0; now <= end; now += 10) {
+    while (n + 1 < steps.length && steps[n + 1][0] <= now) n++;
+    watch = watchSilence(watch, steps[n][1], watched, false, () => false, now);
+    const shown = !!watch.muted && now >= watch.muted.from;
+    if (shown !== on) changes.push(now);
+    on = shown;
+  }
+  return changes;
+}
+const muted = board(1, [deck()]),
+  paused = board(1, [deck({ playing: false })]),
+  open = board(0, [deck()]);
+
+test("with nothing heard, a deck that starts muted says so at once", () => {
+  assert.deepEqual(
+    timeline(
+      [
+        [0, paused],
+        [5000, muted],
+      ],
+      9000,
+    ),
+    [5000],
+  );
+});
+test("the notice stays through pause and play while nothing is heard", () => {
+  const steps = [
+    [0, open],
+    [1000, muted],
+    [3000, paused],
+    [4000, muted],
+    [5000, paused],
+    [6500, muted],
+  ];
+  assert.deepEqual(timeline(steps, 9000), [1700]);
+  // A longer pause ends it.
+  assert.deepEqual(timeline(steps.slice(0, 3), 9000), [1700, 5000]);
+  // So does the fix, at once and also during the pause.
+  assert.deepEqual(
+    timeline([...steps.slice(0, 3), [3500, board(0, paused.decks)]], 9000),
+    [1700, 3500],
+  );
+});
+test("cuts on the only deck that plays never show a notice", () => {
+  const cuts = Array.from({ length: 40 }, (_, n) => [
+    n * 690,
+    n % 2 ? muted : open,
+  ]);
+  assert.deepEqual(timeline(cuts, 27000), []);
+});
+test("while other music is heard, the notice keeps its two seconds", () => {
+  const other = deck({ assign: 1 });
+  const on = board(1, [deck(), other]);
+  assert.deepEqual(
+    timeline(
+      [
+        [0, board(0, [deck(), other])],
+        [1000, on],
+      ],
+      9000,
+    ),
+    [3000],
+  );
+  // One that is already on stays on when the other deck starts.
+  assert.deepEqual(
+    timeline(
+      [
+        [0, paused],
+        [1000, muted],
+        [1500, on],
+      ],
+      9000,
+    ),
+    [1000],
+  );
+  // Scratching pauses it. Each pause starts over.
+  const cuts = Array.from({ length: 10 }, (_, n) => [
+    n * 1500,
+    n % 2 ? board(1, [deck({ playing: false }), other]) : on,
+  ]);
+  assert.deepEqual(timeline(cuts, 14000), []);
+  // The other deck drops out for a moment.
+  assert.deepEqual(
+    timeline(
+      [
+        [0, on],
+        [1000, board(1, [deck(), { ...other, fader: 0 }])],
+        [1400, on],
+      ],
+      1900,
+    ),
+    [],
+  );
 });

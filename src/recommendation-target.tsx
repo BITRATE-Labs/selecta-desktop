@@ -1,3 +1,4 @@
+import { creditOf } from "./display-credits";
 import { PlaylistTarget, type PlaylistChoice } from "./playlist-target";
 import {
   createContext,
@@ -37,7 +38,7 @@ function pinTrack(board: Board, songs: (Song | undefined)[], side: Side) {
   if (!song) return;
   return {
     side,
-    title: song.title,
+    title: creditOf(song).title,
     anchors: [song.id],
     key: deckKey(board, side, song),
     tempo: Math.round((knownBpm(board, side) ?? 0) * 2) / 2,
@@ -64,7 +65,7 @@ export function useDeckTargets(board: Board, songs: (Song | undefined)[]) {
   const labels = JSON.stringify(
     board.decks.map((_, i) => {
       const song = trackAt(board, songs, i);
-      return song && { id: song.id, title: song.title };
+      return song && { id: song.id, title: creditOf(song).title };
     }),
   );
   return useMemo(

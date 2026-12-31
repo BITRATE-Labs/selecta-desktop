@@ -1,6 +1,7 @@
 import { rushSeconds, travelCost, type SnapSchedule } from "./snap-schedule.ts";
 import { dropPairs, isDrop } from "./drop-timing.ts";
 import { cues, label } from "./markers.ts";
+import { phraseBeats } from "./call-positions.ts";
 import type { Deck, Song, Side } from "./api";
 
 export function snapLeader(
@@ -104,8 +105,9 @@ function referenceFilter(
   };
 }
 
-function referenceCost(pair: SnapPair, muted: boolean, master: boolean) {
-  return pair.cost + (muted ? 16 : 0) + (master ? 0 : 0.25);
+// A pair that may miss the phrase only wins when no deck has a better one.
+function referenceCost(pair: SnapPair, master: boolean) {
+  return pair.cost + (master ? 0 : 0.25) + (pair.loose ? 64 : 0);
 }
 
 export function snapAcrossDecks(
@@ -140,7 +142,7 @@ export function snapAcrossDecks(
       ref.playing ? schedule : undefined,
     );
     if (!pair) continue;
-    const cost = referenceCost(pair, ref.fader === 0, i === master);
+    const cost = referenceCost(pair, i === master);
     if (best) schedule?.crossing(cost, best.cost, schedule.rate, bestRate);
     if (best && !(cost < best.cost)) continue;
     best = { ...pair, side: i, cost };
@@ -271,6 +273,61 @@ export function landmarks(
   return [...points.values()].sort((a, b) => a.at - b.at);
 }
 
+/** Where a phrase starts. Bass hits and hype markers can sit inside one. */
+export const isSection = (p: Point) =>
+  !!p.role && p.role !== "hype" && p.role !== "bass";
+
+/** The spacing a track's own sections keep, in beats: a whole phrase, or half
+ * of one as soon as a section starts there. Nothing without sections. */
+export function phraseSpacing(points: Point[], bpm: number, hz: number) {
+  const sections = points.filter(isSection);
+  if (!sections.length) return;
+  const whole = sections.every(({ at }) => {
+    const apart = ((at - sections[0].at) * bpm) / (60 * hz) / phraseBeats;
+    return Math.abs(apart - Math.round(apart)) * phraseBeats <= 0.6;
+  });
+  return whole ? phraseBeats : phraseBeats / 2;
+}
+
+/** Beats from the nearest section to each point, or nothing for a track
+ * without sections. `beats` counts in the faster deck. */
+function phrasePhases(points: Point[], beats: number, hz: number) {
+  const sections = points.filter(isSection);
+  if (!sections.length) return;
+  return points.map(({ at }) => {
+    let from = sections[0].at;
+    for (const p of sections)
+      if (Math.abs(p.at - at) < Math.abs(from - at)) from = p.at;
+    return ((at - from) * beats) / (60 * hz);
+  });
+}
+
+/** Two tracks with known phrases line up on whole phrases. Only a pair the DJ
+ * made on purpose may cross them: a marked mix, cues with one name, or for
+ * the button two cues they saved. */
+function keepsPhrases(
+  search: SnapSearch,
+  a: Point,
+  b: Point,
+  i: number,
+  j: number,
+) {
+  const [lead, follow] = search.phases;
+  if (!lead || !follow) return true;
+  const apart = (lead[i] - follow[j]) / search.spacing;
+  if (Math.abs(apart - Math.round(apart)) * search.spacing <= 0.6) return true;
+  return onPurpose(search, a, b);
+}
+
+function onPurpose(search: SnapSearch, a: Point, b: Point) {
+  const distinct = search.master.id !== search.follower.id;
+  return (
+    (distinct && !!a.mixes?.some((id) => b.mixes?.includes(id))) ||
+    (!!a.label && a.label === b.label) ||
+    (!search.click && a.key != null && b.key != null)
+  );
+}
+
 // Compare the two projected playheads, not the absolute cue times.
 // On a close split, give the DJ the extra run-up on the moving deck.
 export function preferEntry(
@@ -339,6 +396,8 @@ type SnapPair = {
   index: number[];
   reason: string;
   cost: number;
+  /** Only the follower's phrases are known, so the pair may miss them. */
+  loose: boolean;
 };
 
 type SnapSearch = {
@@ -353,6 +412,8 @@ type SnapSearch = {
   schedule?: SnapSchedule;
   best?: SnapPair;
   bestMarked: boolean;
+  phases: [number[] | undefined, number[] | undefined];
+  spacing: number;
 };
 
 // Keep the cue pair for scoring. Only shift the temporary alignment target
@@ -446,7 +507,9 @@ function consider(
     scheduleCandidate(search, schedule, lead, follow, destination, cost, wins);
   if (wins) {
     search.bestMarked = marked;
-    search.best = { targetAt, destination, index: [i, j], reason, cost };
+    const [known, follows] = search.phases;
+    const loose = !known && !!follows && !onPurpose(search, a, b);
+    search.best = { targetAt, destination, index: [i, j], reason, cost, loose };
   }
 }
 
@@ -469,6 +532,7 @@ function projectCues(
     const destination = targetAt - travel;
     if (destination < 0) schedule?.before(-destination / speedB);
     if (destination < 0 || destination >= follower.length) continue;
+    if (!keepsPhrases(search, a, b, i, j)) continue;
     if (click && !nearPointer(click, master, a.at, b.at, targetAt, destination))
       continue;
     if (b.at <= origin) continue;
@@ -502,6 +566,8 @@ export function smartSnap(
     follower.sync || (master.sync && masterBpm * count === followerBpm)
       ? (Math.min(count, 1) * hz * 60) / follower.marks.bpm
       : undefined;
+  const leadBpm = master.marks.bpm * Math.max(count, 1),
+    followBpm = follower.marks.bpm / Math.min(count, 1);
   const search: SnapSearch = {
     master,
     follower,
@@ -513,7 +579,32 @@ export function smartSnap(
     click,
     schedule,
     bestMarked: false,
+    spacing: Math.min(
+      phraseSpacing(lists[0], leadBpm, hz) ?? phraseBeats,
+      phraseSpacing(lists[1], followBpm, hz) ?? phraseBeats,
+    ),
+    phases: [
+      phrasePhases(lists[0], leadBpm, hz),
+      phrasePhases(lists[1], followBpm, hz),
+    ],
   };
+  pairCues(search, lists, speedA, masterBpm, Math.max(count, 1));
+  // Near the end of a track there may be no whole phrase left to match.
+  if (!search.best && !click) {
+    search.phases[0] = undefined;
+    pairCues(search, lists, speedA, masterBpm, Math.max(count, 1));
+  }
+  return search.best;
+}
+
+function pairCues(
+  search: SnapSearch,
+  lists: Point[][],
+  speedA: number,
+  masterBpm: number,
+  count: number,
+) {
+  const { master, hz, step, speedB, schedule } = search;
   for (let i = 0; i < lists[0].length; i++) {
     const a = lists[0][i];
     const frames = a.at - master.pos;
@@ -523,8 +614,7 @@ export function smartSnap(
     const phase =
       step === undefined
         ? 0
-        : (((a.at - master.marks.grid) * master.marks.bpm) / (hz * 60)) *
-          Math.max(count, 1);
+        : (((a.at - master.marks.grid) * master.marks.bpm) / (hz * 60)) * count;
     const lead = (secondsA * masterBpm) / 60;
     projectCues(
       search,
@@ -536,5 +626,4 @@ export function smartSnap(
       (frames * speedB) / speedA,
     );
   }
-  return search.best;
 }

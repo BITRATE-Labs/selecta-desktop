@@ -2,7 +2,7 @@
 //! Seekable, verified audio pages travel on a different socket with credits.
 mod annotations;
 mod arriving;
-pub use annotations::{Annotation, ChatLine, DeckTarget, RoomMessage};
+pub use annotations::{Annotation, ChatLine, DeckTarget, Pinged, RoomMessage};
 pub(crate) use arriving::Seat;
 pub use arriving::{Arriving, page};
 mod bridge;
@@ -23,7 +23,10 @@ mod rejoin;
 pub use pointers::{Pointer, Visible};
 mod roles;
 pub use edge::{HOST, PublicRoom, lookup_listener, public_rooms};
-pub use roles::{Access, Ballot, DeckLimits, Exit, Manage, Reacted, Reaction, RoomTheme, Settings};
+pub use roles::{
+    Access, Ballot, DeckLimits, Exit, Manage, Never, Nevers, Reacted, Reaction, RoomTheme,
+    Settings, ask_as,
+};
 mod socket;
 mod studio;
 mod timing;
@@ -52,11 +55,28 @@ pub fn sample_name(name: &str) -> String {
 }
 
 fn label(s: &str, n: usize) -> String {
-    s.trim()
+    let name: String = s
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\'))
-        .take(n)
-        .collect()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\') && !hidden(*c))
+        .collect();
+    let name: String = name.trim().chars().take(n).collect();
+    // Joiners belong inside a name. Alone they are no name.
+    if name
+        .chars()
+        .all(|c| c.is_whitespace() || JOINERS.contains(&c))
+    {
+        return String::new();
+    }
+    name.trim_end().into()
+}
+const JOINERS: [char; 3] = ['\u{200c}', '\u{200d}', '\u{fe0f}'];
+/// Characters that draw nothing, or turn the text around them.
+fn hidden(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+        | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+        | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
 }
 // A public link chosen by a DJ conveys no privileges or proof of identity.
 // Send a small reference only, never avatar bytes or an arbitrary URL.
@@ -218,6 +238,9 @@ pub struct Loading {
     pub incomplete: bool,
     pub failed: bool,
     pub waiting_on: Vec<Actor>,
+    /// Who has no Studio stems at the playhead, once someone else has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub studio_waiting: Vec<Actor>,
     pub prepared: usize,
     pub pages: usize,
     pub source: Actor,
@@ -313,6 +336,9 @@ pub struct View {
     /// Named listeners waiting for an answer to a request to play.
     #[serde(default)]
     pub requests: Vec<Actor>,
+    /// Only on the owner's desk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nevers: Option<Nevers>,
     /// The most recent reactions, oldest first.
     #[serde(default)]
     pub reactions: VecDeque<Reacted>,
@@ -323,6 +349,15 @@ pub struct View {
         skip_serializing_if = "VecDeque::is_empty"
     )]
     pub annotations: VecDeque<RoomMessage>,
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "VecDeque::is_empty"
+    )]
+    pub pings: VecDeque<Pinged>,
+    /// How many came, so that each gets a number of its own.
+    #[serde(skip)]
+    pub pinged: u64,
     /// Recent lines received on this desk. No history for new arrivals.
     #[serde(
         default,
@@ -384,7 +419,7 @@ pub(super) enum Delivery {
 }
 pub(super) enum Local {
     Library(Actor, String),
-    LibraryRequest(Actor, usize, Id, u64, Option<LibraryReplacement>),
+    LibraryRequest(Actor, usize, Id, u64, Option<LibraryReplacement>, bool),
     LibraryApproval(Actor, usize, Id),
     Pointer(Pointer),
     React(Reaction, Option<DeckTarget>),
@@ -412,6 +447,9 @@ struct Spec {
     /// The supplier's measurement of a track that came without a grid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grid: Option<Marks>,
+    /// For a deck that matches loudness (`Library::match_gain`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    match_gain: Option<f32>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Move {
@@ -422,8 +460,9 @@ struct Move {
 enum Msg {
     // The first actor is the destination upstream and the authenticated sender downstream.
     Library(Actor, String),
-    LibraryRequest(Actor, usize, Id, u64),
-    LibraryReplace(Actor, usize, Id, LibraryReplacement),
+    // The last value is whether the requester matches loudness.
+    LibraryRequest(Actor, usize, Id, u64, bool),
+    LibraryReplace(Actor, usize, Id, LibraryReplacement, bool),
     LibraryApproval {
         ticket: u64,
         requester: Actor,
@@ -460,6 +499,8 @@ enum Msg {
     ReactedOn(Actor, Reaction, DeckTarget),
     Annotate(Annotation),
     Annotated(Actor, Annotation),
+    /// A chat message with the room's number for it.
+    Said(Actor, u64, String),
     Marks(VecDeque<RoomMessage>),
     Manage(Manage),
     Lead(Lead),
@@ -539,6 +580,10 @@ enum Msg {
     },
     Leave,
     Visits(VecDeque<Visit>),
+    /// To someone who asks to play: who are they to this room's owner?
+    AskAs(Id),
+    /// To the owner alone.
+    Nevers(Nevers),
 }
 #[derive(Clone, Copy)]
 struct Route {
