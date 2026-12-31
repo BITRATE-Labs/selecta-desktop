@@ -295,7 +295,7 @@ try {
   await wait('document.querySelector("[data-id=update-now]")?.disabled');
   assert.match(
     await e('document.querySelector("[data-id=update-offer]").innerText'),
-    /VRCDN/,
+    /Stop the stream/,
   );
   await e("window.streamEnded=true");
   await wait("up.busy");
@@ -310,7 +310,7 @@ try {
   await wait('document.querySelector("[data-id=update-now]")?.disabled');
   assert.match(
     await e('document.querySelector("[data-id=update-offer]").innerText'),
-    /VRCDN/,
+    /Stop the stream/,
   );
   await e("window.streamEnded=true");
   await wait('!document.querySelector("[data-id=update-now]")?.disabled');

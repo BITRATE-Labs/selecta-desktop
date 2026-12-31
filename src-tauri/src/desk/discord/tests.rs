@@ -95,11 +95,12 @@ fn presence_requires_own_audible_deck_and_dj_role() {
 }
 
 #[test]
-fn no_default_sharing_or_filename_fallback() -> Result<()> {
+fn tracks_are_off_until_chosen_and_never_a_filename() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let p = Presence::open(dir.path(), "laboratory");
     assert!(p.app.is_none());
-    assert!(!p.control.lock().prefs.enabled);
+    let prefs = p.control.lock().prefs;
+    assert!(prefs.enabled && !prefs.tracks);
     assert!(p.control.lock().wake.is_none());
     assert!(valid_id("123456789012345678"));
     for id in ["", "0", "1234", "1234567890123456x", "99999999999999999999"] {

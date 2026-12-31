@@ -16,13 +16,11 @@ export type SetupTransport = {
   change: (style: Transport) => void;
 };
 
-const switches = [
-  "smart_load",
-  "snap_cue",
-  "solo_fader",
-  "phrase_call",
-] as const;
-function change(setting: (typeof switches)[number], on: boolean) {
+const switches = ["smart_load", "snap_cue", "phrase_call"] as const;
+function change(
+  setting: (typeof switches)[number] | "solo_fader",
+  on: boolean,
+) {
   void issue("deck_setting", { setting, on });
 }
 
@@ -197,7 +195,7 @@ export function FirstTrack({ s }: { s: Snapshot }) {
         <Option
           id="setup-fader"
           label="Raise a closed fader"
-          detail="When playing solo without a controller fader, open the channel on load or first Play."
+          detail="To full on Play. Only decks without a controller fader."
           on={!!lift}
           toggle={(on) => change("solo_fader", on)}
         />

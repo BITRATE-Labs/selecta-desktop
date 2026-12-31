@@ -84,7 +84,12 @@ function sameCalls(a?: DetailCalls, b?: DetailCalls) {
 const sameFrame = (a: number, b: number) => a === b;
 type MixTag = NonNullable<Lane["mixTags"]>[number];
 function sameMix(a: MixTag, b: MixTag) {
-  return a.at === b.at && a.color === b.color && a.offMaster === b.offMaster;
+  return (
+    a.at === b.at &&
+    a.color === b.color &&
+    a.offMaster === b.offMaster &&
+    a.favorite === b.favorite
+  );
 }
 
 function sameVocal(a: [number, number], b: [number, number]) {
@@ -579,11 +584,46 @@ function paintPoints(view: View, points: Point[]) {
   }
 }
 
-// Separate diamonds leave the original cue flag and its color intact.
+// A gold star, or its outline when the track was off master.
+function paintStar(
+  ctx: Context,
+  x: number,
+  y: number,
+  radius: number,
+  hollow?: boolean,
+) {
+  ctx.save();
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 ? radius * 0.5 : radius;
+    const turn = (i * Math.PI) / 5;
+    ctx.lineTo(x + r * Math.sin(turn), y - r * Math.cos(turn));
+  }
+  ctx.closePath();
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "#080b10";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = hollow ? "#080b10" : "#ffbd55";
+  ctx.fill();
+  if (hollow) {
+    ctx.strokeStyle = "#ffbd55";
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Separate diamonds leave the original cue flag and its color intact. A
+// favorite is a gold star in the same place.
 function paintMix({ ctx, lane, x }: View, tags: NonNullable<Lane["mixTags"]>) {
   const { w, h } = lane;
   const dots = mixDiamonds(tags, x, w, h, lane.overview ? 3.5 : 5);
-  for (const { x: px, y: py, radius, color, offMaster } of dots) {
+  for (const { x: px, y: py, radius, color, offMaster, favorite } of dots) {
+    if (favorite) {
+      paintStar(ctx, px, py, radius + 2, offMaster);
+      continue;
+    }
     ctx.beginPath();
     ctx.moveTo(px, py - radius);
     ctx.lineTo(px + radius, py);

@@ -5,9 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub const APP: &str = env!("CARGO_PKG_VERSION");
-pub(crate) const GROUP_TRANSPORT: u16 = 24;
-pub const GUARDED_LOAD: u16 = 24;
-pub(crate) const WAVEFORMS: u16 = 25;
 pub const ROOM: Network = Network {
     major: 2,
     // Raise the minor for a change both sides can do without. Raise the
@@ -29,12 +26,14 @@ pub const ROOM: Network = Network {
     // 2.23 renders pointer targets, their gain and optional reverse coast
     // on the sample clock. An older engine would seek instead.
     // 2.24 groups transport presses and checks replacements before stopping
-    // the previous track, including after a library approval. The clock still
-    // sends ordinary moves to every participant, including 2.23 clients.
-    // 2.25 sends the finished waveform ahead of most of the sound. A 2.23 or
-    // 2.24 client draws the outline until each page arrives, as before.
-    minor: 25,
-    min_minor: 23,
+    // the previous track, including after a library approval.
+    // 2.25 sends the finished waveform ahead of most of the sound.
+    // 2.26 carries the gain that matches each track's loudness, lets DJs keep
+    // Studio stems while someone listens, numbers chat messages so one can be
+    // deleted, sends pings, and takes strokes of 384 points. A load or a
+    // start can raise a closed fader while nobody else plays.
+    minor: 26,
+    min_minor: 26,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

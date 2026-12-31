@@ -1,11 +1,13 @@
-//! A software load can bring up a closed strip, or leave one chance for
-//! its first Play. The decision belongs to the same event as the transport:
-//! no later UI command races a fade, and a recording reproduces the move.
+//! A load or a start can bring up a closed strip while nothing else plays.
+//! The desk allows it with `Change::solo_fader`. The decision belongs to the
+//! same event as the transport: no later UI command races a fade, every
+//! computer in a room agrees, and a recording reproduces the move.
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SoloFader {
+    /// Closed since the load, and not by hand.
     Waiting,
     Raised,
 }
@@ -38,13 +40,10 @@ impl Board {
             })
     }
 
-    pub(super) fn fader_at_load(&self, who: Actor, m: &Change) -> (f32, Option<SoloFader>) {
+    pub(super) fn fader_at_load(&self, m: &Change) -> (f32, Option<SoloFader>) {
         let d = &self.decks[m.side];
         let ordinary = if m.mute_on_load { 0. } else { d.fader };
-        if !enabled(who, m) || m.replace_before.is_some() || d.playing {
-            return (ordinary, None);
-        }
-        if self.alone(m.side) {
+        if m.solo_fader && m.replace_before.is_none() && !d.playing && self.alone(m.side) {
             // A partial mix level is deliberate. On a smart double-click
             // there is no reason to close it just to bring it back up.
             return if d.fader == 0. {
@@ -55,24 +54,21 @@ impl Board {
         }
         (ordinary, (ordinary == 0.).then_some(SoloFader::Waiting))
     }
-    pub(super) fn fader_on_start(&mut self, who: Actor, m: &Change) {
+    /// `playing` holds the decks that ran before this move.
+    pub(super) fn fader_on_start(&mut self, m: &Change, playing: u8) {
         let d = &self.decks[m.side];
-        if d.solo_fader != Some(SoloFader::Waiting) || !d.playing {
-            return;
-        }
-        let lift = m.op == Op::Play
-            && d.starts == 1
+        let starts = m.op == Op::Play || (m.hot_cue && playing & (1 << m.side) == 0);
+        if starts
+            && m.solo_fader
+            && m.partner.is_none()
+            && d.playing
             && d.fader == 0.
-            && enabled(who, m)
-            && self.alone(m.side);
-        let d = &mut self.decks[m.side];
-        d.solo_fader = lift.then_some(SoloFader::Raised);
-        if lift {
+            && d.solo_fader == Some(SoloFader::Waiting)
+            && self.alone(m.side)
+        {
+            let d = &mut self.decks[m.side];
+            d.solo_fader = Some(SoloFader::Raised);
             d.fader = 1.;
         }
     }
-}
-
-fn enabled(who: Actor, m: &Change) -> bool {
-    m.solo_fader && who == Actor::Solo && m.partner.is_none() && m.input != InputSource::Midi
 }

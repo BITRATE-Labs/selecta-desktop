@@ -87,7 +87,7 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
         </>
       )}
       <label>
-        Raise a closed fader when playing solo
+        Raise a closed fader when nothing else plays
         <input
           type="checkbox"
           data-id="solo-fader"
@@ -95,10 +95,7 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
           onChange={(e) => change("solo_fader", e.currentTarget.checked)}
         />
       </label>
-      <p>
-        Without a controller fader, the channel opens on load or first Play if
-        nothing else is playing. Moving it yourself cancels the lift.
-      </p>
+      <p>To full on Play. Only decks without a controller fader.</p>
       <label>
         Turn off Sync when I turn the jog wheel
         <input

@@ -1,0 +1,1789 @@
+[
+  {
+    "bpm": 120,
+    "grid": 0,
+    "length": 23040000,
+    "detected": [
+      ["drop", 3840000],
+      ["change", 4608000],
+      ["change", 6144000],
+      ["change", 7680000],
+      ["change", 9216000],
+      ["change", 10752000],
+      ["change", 12288000],
+      ["change", 13824000],
+      ["change", 15360000],
+      ["change", 16896000],
+      ["change", 18432000],
+      ["break", 19968000]
+    ],
+    "labels": [],
+    "name": "a detected drop, 32 beats later",
+    "drop": 0,
+    "ask": {
+      "by": 32
+    },
+    "before": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "hype",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "drop",
+        "origin": "detected"
+      },
+      {
+        "at": 4608000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "after": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "phrase",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "undone": [],
+    "saved": [
+      {
+        "original": {
+          "at": 3840000,
+          "kind": "drop"
+        },
+        "replacement": {
+          "at": 3840000,
+          "kind": "phrase",
+          "origin": "manual"
+        }
+      },
+      {
+        "original": {
+          "at": 4608000,
+          "kind": "phrase"
+        },
+        "replacement": {
+          "at": 4608000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ]
+  },
+  {
+    "bpm": 120,
+    "grid": 0,
+    "length": 23040000,
+    "detected": [
+      ["drop", 3840000],
+      ["change", 4608000],
+      ["change", 6144000],
+      ["change", 7680000],
+      ["change", 9216000],
+      ["change", 10752000],
+      ["change", 12288000],
+      ["change", 13824000],
+      ["change", 15360000],
+      ["change", 16896000],
+      ["change", 18432000],
+      ["break", 19968000]
+    ],
+    "labels": [],
+    "name": "a detected drop, 32 beats earlier",
+    "drop": 0,
+    "ask": {
+      "by": -32
+    },
+    "before": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "hype",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "drop",
+        "origin": "detected"
+      },
+      {
+        "at": 4608000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "after": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 3840000,
+        "kind": "phrase",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "undone": [],
+    "saved": [
+      {
+        "original": {
+          "at": 3840000,
+          "kind": "drop"
+        },
+        "replacement": {
+          "at": 3840000,
+          "kind": "phrase",
+          "origin": "manual"
+        }
+      },
+      {
+        "original": {
+          "at": 3072000,
+          "kind": "hype"
+        },
+        "replacement": {
+          "at": 3072000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ]
+  },
+  {
+    "bpm": 120,
+    "grid": 0,
+    "length": 23040000,
+    "detected": [
+      ["drop", 3840000],
+      ["change", 4608000],
+      ["change", 6144000],
+      ["change", 7680000],
+      ["change", 9216000],
+      ["change", 10752000],
+      ["change", 12288000],
+      ["change", 13824000],
+      ["change", 15360000],
+      ["change", 16896000],
+      ["change", 18432000],
+      ["break", 19968000]
+    ],
+    "labels": [],
+    "name": "a chosen drop that was also detected, 32 beats later",
+    "drop": 3840000,
+    "ask": {
+      "by": 32
+    },
+    "before": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "hype",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "after": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "phrase",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "undone": [
+      {
+        "replacement": {
+          "at": 3840000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ],
+    "saved": [
+      {
+        "original": {
+          "at": 3840000,
+          "kind": "drop"
+        },
+        "replacement": {
+          "at": 3840000,
+          "kind": "phrase",
+          "origin": "manual"
+        }
+      },
+      {
+        "original": {
+          "at": 4608000,
+          "kind": "phrase"
+        },
+        "replacement": {
+          "at": 4608000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ]
+  },
+  {
+    "bpm": 120,
+    "grid": 0,
+    "length": 23040000,
+    "detected": [
+      ["drop", 3840000],
+      ["change", 4608000],
+      ["change", 6144000],
+      ["change", 7680000],
+      ["change", 9216000],
+      ["change", 10752000],
+      ["change", 12288000],
+      ["change", 13824000],
+      ["change", 15360000],
+      ["change", 16896000],
+      ["change", 18432000],
+      ["break", 19968000]
+    ],
+    "labels": [],
+    "name": "8 bars later says the same",
+    "drop": 3840000,
+    "ask": {
+      "by": 8,
+      "unit": "bar"
+    },
+    "before": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "hype",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "after": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "phrase",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "undone": [
+      {
+        "replacement": {
+          "at": 3840000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ],
+    "saved": [
+      {
+        "original": {
+          "at": 3840000,
+          "kind": "drop"
+        },
+        "replacement": {
+          "at": 3840000,
+          "kind": "phrase",
+          "origin": "manual"
+        }
+      },
+      {
+        "original": {
+          "at": 4608000,
+          "kind": "phrase"
+        },
+        "replacement": {
+          "at": 4608000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ]
+  },
+  {
+    "bpm": 120,
+    "grid": 0,
+    "length": 23040000,
+    "detected": [
+      ["drop", 3840000],
+      ["change", 4608000],
+      ["change", 6144000],
+      ["change", 7680000],
+      ["change", 9216000],
+      ["change", 10752000],
+      ["change", 12288000],
+      ["change", 13824000],
+      ["change", 15360000],
+      ["change", 16896000],
+      ["change", 18432000],
+      ["break", 19968000]
+    ],
+    "labels": [],
+    "name": "one beat later leaves no line behind",
+    "drop": 3840000,
+    "ask": {
+      "by": 1
+    },
+    "before": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "hype",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "after": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "hype",
+        "origin": "estimated"
+      },
+      {
+        "at": 3864000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "undone": [
+      {
+        "replacement": {
+          "at": 3840000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ],
+    "saved": [
+      {
+        "original": {
+          "at": 3840000,
+          "kind": "drop"
+        }
+      },
+      {
+        "replacement": {
+          "at": 3864000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ]
+  },
+  {
+    "bpm": 120,
+    "grid": 0,
+    "length": 23040000,
+    "detected": [
+      ["drop", 3840000],
+      ["change", 4608000],
+      ["change", 6144000],
+      ["change", 7680000],
+      ["change", 9216000],
+      ["change", 10752000],
+      ["change", 12288000],
+      ["change", 13824000],
+      ["change", 15360000],
+      ["change", 16896000],
+      ["change", 18432000],
+      ["break", 19968000]
+    ],
+    "labels": [],
+    "name": "keep both",
+    "drop": 3840000,
+    "ask": {
+      "action": "add",
+      "by": 32
+    },
+    "before": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "hype",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "after": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "hype",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "undone": [
+      {
+        "replacement": {
+          "at": 3840000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ],
+    "saved": [
+      {
+        "replacement": {
+          "at": 3840000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      },
+      {
+        "original": {
+          "at": 4608000,
+          "kind": "phrase"
+        },
+        "replacement": {
+          "at": 4608000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ]
+  },
+  {
+    "bpm": 120,
+    "grid": 0,
+    "length": 23040000,
+    "detected": [
+      ["drop", 3840000],
+      ["change", 4608000],
+      ["change", 6144000],
+      ["change", 7680000],
+      ["change", 9216000],
+      ["change", 10752000],
+      ["change", 12288000],
+      ["change", 13824000],
+      ["change", 15360000],
+      ["change", 16896000],
+      ["change", 18432000],
+      ["break", 19968000]
+    ],
+    "labels": [
+      [3840000, "Drop"],
+      [4032000, "Bass"]
+    ],
+    "name": "an imported drop, 32 beats later",
+    "drop": 0,
+    "ask": {
+      "by": 32
+    },
+    "before": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "hype",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "bass_at": 4032000,
+        "kind": "drop",
+        "origin": "imported"
+      },
+      {
+        "at": 4608000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "after": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "phrase",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "bass_at": 4800000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "undone": [],
+    "saved": [
+      {
+        "original": {
+          "at": 3840000,
+          "kind": "drop"
+        },
+        "replacement": {
+          "at": 3840000,
+          "kind": "phrase",
+          "origin": "manual"
+        }
+      },
+      {
+        "original": {
+          "at": 4608000,
+          "kind": "phrase"
+        },
+        "replacement": {
+          "at": 4608000,
+          "kind": "drop",
+          "origin": "manual",
+          "bass_at": 4800000
+        }
+      }
+    ]
+  },
+  {
+    "bpm": 120,
+    "grid": 0,
+    "length": 23040000,
+    "detected": [
+      ["drop", 3840000],
+      ["change", 4608000],
+      ["change", 6144000],
+      ["change", 7680000],
+      ["change", 9216000],
+      ["change", 10752000],
+      ["change", 12288000],
+      ["change", 13824000],
+      ["change", 15360000],
+      ["change", 16896000],
+      ["change", 18432000],
+      ["break", 19968000]
+    ],
+    "labels": [],
+    "name": "the earlier of two drops still starts the section",
+    "drop": 0,
+    "ask": {
+      "at": 96
+    },
+    "edits": [
+      {
+        "original": {
+          "at": 3840000,
+          "kind": "drop"
+        },
+        "replacement": {
+          "at": 3840000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      },
+      {
+        "original": {
+          "at": 4608000,
+          "kind": "phrase"
+        },
+        "replacement": {
+          "at": 4608000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ],
+    "primary": 4608000,
+    "before": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "hype",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "after": [
+      {
+        "at": 0,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 1536000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3072000,
+        "kind": "phrase",
+        "origin": "estimated"
+      },
+      {
+        "at": 3840000,
+        "kind": "phrase",
+        "origin": "manual"
+      },
+      {
+        "at": 4608000,
+        "kind": "drop",
+        "origin": "manual"
+      },
+      {
+        "at": 6144000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 7680000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 9216000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 10752000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 12288000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 13824000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 15360000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 16896000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 18432000,
+        "kind": "phrase",
+        "origin": "detected"
+      },
+      {
+        "at": 19968000,
+        "kind": "break",
+        "origin": "detected"
+      },
+      {
+        "at": 21504000,
+        "kind": "phrase",
+        "origin": "estimated"
+      }
+    ],
+    "undone": [
+      {
+        "original": {
+          "at": 3840000,
+          "kind": "drop"
+        },
+        "replacement": {
+          "at": 3840000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      },
+      {
+        "original": {
+          "at": 4608000,
+          "kind": "phrase"
+        },
+        "replacement": {
+          "at": 4608000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ],
+    "saved": [
+      {
+        "original": {
+          "at": 3840000,
+          "kind": "drop"
+        },
+        "replacement": {
+          "at": 3840000,
+          "kind": "phrase",
+          "origin": "manual"
+        }
+      },
+      {
+        "original": {
+          "at": 4608000,
+          "kind": "phrase"
+        },
+        "replacement": {
+          "at": 4608000,
+          "kind": "drop",
+          "origin": "manual"
+        }
+      }
+    ]
+  }
+]

@@ -151,7 +151,6 @@ impl Desk {
         change.replace_before = (v["replace"] == true).then_some(r.before);
         change.off_master_only = v["offMasterOnly"] == true;
         change.mute_on_load = v["muteOnLoad"] == true;
-        change.solo_fader = v["soloFader"] == true;
         // The DJ agreed to this row before its exact file was known.
         let approval = ShareOnce::for_edit(v, id);
         self.smart_load(v, || self.submit_control(s, change, approval))?;

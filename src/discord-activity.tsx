@@ -3,9 +3,9 @@ import { complain, send } from "./api";
 import { Row, label } from "./settings-rows";
 
 const key = "discord.activity";
-const options = ["Off", "Room", "Room + track"];
+const options = ["Off", "On", "On + track"];
 const states = {
-  idle: "Waiting for a public set",
+  idle: "Connecting…",
   connecting: "Connecting…",
   offline: "Discord unavailable",
   live: "Connected to Discord",
@@ -65,7 +65,7 @@ export function DiscordActivity() {
           {label(key)}
           <small>
             {value.available
-              ? "Public rooms only · Includes a Join button"
+              ? "Selecta · Public room · Join button"
               : "Unavailable in this build"}
           </small>
         </span>

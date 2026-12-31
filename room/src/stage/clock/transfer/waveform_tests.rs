@@ -1,11 +1,10 @@
 use super::*;
 
-/// Two DJs with real queues, on the given network versions.
-fn linked(minors: [u16; 2]) -> Result<Clock> {
+/// Two DJs with real queues.
+fn linked() -> Result<Clock> {
     let mut c = room();
-    for (who, minor) in [OWNER, FRIEND].into_iter().zip(minors) {
-        let mut build = Build::default();
-        build.network.minor = minor;
+    for who in [OWNER, FRIEND] {
+        let build = Build::default();
         let peer = c.participants.get_mut(&who).unwrap();
         peer.ports.control = Some(Port::queued(false, build.clone(), 0)?.0);
         peer.ports.bulk = Some(Port::queued(true, build, 0)?.0);
@@ -27,7 +26,7 @@ fn answer(c: &mut Clock, key: Key, part: usize) -> Result<()> {
 
 #[test]
 fn the_waveform_follows_the_first_sound_and_starts_at_the_playhead() -> Result<()> {
-    let mut c = linked([ROOM.minor; 2])?;
+    let mut c = linked()?;
     let key = select(&mut c, OWNER, 0, 75)?;
     publish(&mut c, key, 0..0)?;
     c.distribute()?;
@@ -71,23 +70,8 @@ fn the_waveform_follows_the_first_sound_and_starts_at_the_playhead() -> Result<(
 }
 
 #[test]
-fn an_older_selecta_keeps_the_outline() -> Result<()> {
-    for minors in [[24, 25], [25, 24]] {
-        let mut c = linked(minors)?;
-        let key = select(&mut c, OWNER, 0, 76)?;
-        publish(&mut c, key, 0..5)?;
-        c.distribute()?;
-        assert!(c.cache[&key].ready_since.is_some());
-        for peer in c.participants.values() {
-            assert!(waves(&peer.issued).is_empty() && waves(&peer.receiving).is_empty());
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn a_supplier_without_a_waveform_is_asked_once() -> Result<()> {
-    let mut c = linked([ROOM.minor; 2])?;
+    let mut c = linked()?;
     let key = select(&mut c, OWNER, 0, 77)?;
     publish(&mut c, key, 0..5)?;
     c.distribute()?;

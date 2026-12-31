@@ -51,7 +51,7 @@ fn main() -> Result<()> {
                 "row": row,
                 "frames": clip.data.len(),
                 "samples": hex(&raw),
-                "wave": hex(&clip.wave()),
+                "wave": hex(&clip.measured_wave()),
             }),
         );
     }

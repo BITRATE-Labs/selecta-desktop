@@ -1,6 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { type Board, type Side, type Snapshot, external, issue } from "./api";
-import { softwareFader } from "./control-choices";
 import { useSetting } from "./settings-store";
 import type { useDropAlign } from "./use-drop-align";
 
@@ -86,7 +85,6 @@ function advance(s: Snapshot, p: Pending, waitingForPosition: boolean) {
       rev: d.rev,
       value: 0,
       play_if_idle: true,
-      ...(softwareFader() && { solo_fader: true }),
     },
   });
   return "done";
