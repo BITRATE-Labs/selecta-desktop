@@ -1,3 +1,5 @@
+import { creditOf } from "./display-credits";
+import { Empty } from "./empty";
 import { useVisibleSides } from "./deck-count";
 import {
   selectedPad,
@@ -122,11 +124,11 @@ function Search({
                 choose(t.id);
               }}
             >
-              <strong>{t.title}</strong>
-              <small>{t.artist}</small>
+              <strong>{creditOf(t).title}</strong>
+              <small>{creditOf(t).artist}</small>
             </button>
           ))}
-          {!songs.length && <p>No matching tracks</p>}
+          {!songs.length && <Empty small icon="search" name="No matches" />}
         </div>
       )}
     </div>
@@ -209,8 +211,8 @@ function CutPanel({
               Deck {letter(draft.fromDeck)}
             </span>
           )}
-          <strong data-id="cut-title">{draft.track.title}</strong>
-          <span>{draft.track.artist}</span>
+          <strong data-id="cut-title">{creditOf(draft.track).title}</strong>
+          <span>{creditOf(draft.track).artist}</span>
         </div>
         {draft.track.private && (
           <span className="privateSample">
@@ -482,8 +484,11 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
           />
         ) : (
           <div className="cutEmpty">
-            <Icon name={loading ? "waves" : "cut"} size={34} />
-            <h3>{loading ? "Reading the waveform…" : "Choose a sound"}</h3>
+            <Empty
+              icon="cut"
+              state={loading && "busy"}
+              name={loading ? "Reading the waveform…" : "Choose a sound"}
+            />
           </div>
         )}
         <SampleActions

@@ -9,6 +9,7 @@ import {
 import { DisplayPreset, type Layout, type Update, type View } from "./layout";
 import type { LibraryPlacement } from "./workspace-splits";
 
+import { rules } from "./settings-registry";
 import { layoutKey } from "./settings-values";
 import { reset } from "./reset-setting";
 
@@ -71,7 +72,7 @@ function dividerAxis(
     return {
       key: "waveHeight",
       min: 84,
-      max: 360,
+      max: rules["view.waveHeight"].max ?? 640,
       sign,
       label: upper ? "Resize waveforms" : "Resize library and waveforms",
     } as const;

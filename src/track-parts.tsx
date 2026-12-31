@@ -10,6 +10,7 @@ import {
   issue,
   letter,
   mayUse,
+  roleName,
   type Side,
   type Deck,
   type StemProgress,
@@ -28,13 +29,28 @@ function progress(s: Snapshot, i: Side) {
     p = s.stems?.decks[i];
   return p?.id === d.id && p.rev === d.rev ? p : null;
 }
+/** Studio is ready here, and others in the room keep the deck on Instant. */
+function studioWait(s: Snapshot, i: Side) {
+  const d = s.view.board.decks[i],
+    p = progress(s, i),
+    g = s.room?.group;
+  const page = Math.floor(d.pos / stemFrames);
+  if (!g || !p?.enabled || studioHere(d)) return;
+  if (!p.ready.some((r) => r.from <= page && page < r.until)) return;
+  // While sections still arrive, every one is ready here before the room
+  // agrees on it. That is no wait, and neither is the agreement itself.
+  const names = g.decks[i]?.studio_waiting?.map((who) => roleName(who, g));
+  if (p.preparing || !names?.length) return;
+  return "Waiting for " + names.join(", ");
+}
 /** Why Bass can't work at the playhead yet. */
 function bassState(s: Snapshot, i: Side) {
   if (!s.stems?.available) return "Studio unavailable";
   const p = progress(s, i);
   const page = Math.floor(s.view.board.decks[i].pos / stemFrames);
   const ready = p?.ready.some((r) => r.from <= page && page < r.until);
-  if (s.room?.group && ready) return "Waiting for the room";
+  const wait = studioWait(s, i);
+  if (wait) return wait;
   if (!ready && s.stems.paused && p?.preparing) return "Stem generation paused";
   return ready || p?.preparing ? "Preparing" : "Not prepared";
 }
@@ -136,7 +152,9 @@ export function StemCoverage({
         {spans.map(({ from, until }) => (
           <i key={from} style={geometry(from, until)} />
         ))}
-        {p?.active != null && <b style={geometry(p.active, p.active + 1)} />}
+        {p.active?.map((page) => (
+          <b key={page} style={geometry(page, page + 1)} />
+        ))}
         {!compact && (
           <em style={{ left: Math.min(100, (100 * d.pos) / d.length) + "%" }} />
         )}
@@ -149,17 +167,15 @@ function preparationStatus(
   p: StemProgress | null,
   paused: boolean,
   done: boolean,
-  range: (start: number, end: number) => string,
+  sections: string,
 ) {
   if (paused && p?.preparing)
-    return p.active != null ? "Finishing current section" : "Queued";
+    return p.active?.length ? "Finishing current section" : "Queued";
   if (p?.waiting_audio) return "Waiting for audio";
   if (p?.waiting) return "Waiting for free memory";
-  if (p?.preparing && p.active != null)
-    return "Preparing " + range(p.active, p.active + 1);
   if (done) return "Ready";
   if (!p?.preparing) return "";
-  return p.paused ? "Paused · sound load high" : "Queued";
+  return p.paused ? "Paused · sound load high" : sections;
 }
 
 function Quality({ s, i }: { s: Snapshot; i: Side }) {
@@ -188,16 +204,16 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
   const position = Math.floor(d.pos / stemFrames);
   const detail =
     d.detail && d.detail.from <= position && position < d.detail.until;
-  const waitingForRoom =
-    shared &&
-    p?.enabled &&
-    !detail &&
-    spans.some(({ from, until }) => from <= position && position < until);
+  const wait = studioWait(s, i);
   const send = (action: string) =>
     issue("stems", { action, side: i, id: d.id, rev: d.rev });
 
   const range = (a: number, b: number) =>
     clock(a * stemFrames) + " – " + clock(Math.min(b * stemFrames, d.length));
+  const sections =
+    spans.reduce((n, r) => n + r.until - r.from, 0) +
+    " / " +
+    Math.ceil(d.length / stemFrames);
   return (
     <section
       className="stemQuality"
@@ -233,14 +249,14 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
           <small>The bar above the waveform shows likely vocals.</small>
           <small className="stemReady">
             <strong>{detail ? "Studio" : "Instant"} here</strong>
-            {preparationStatus(p, paused, done, range)}
+            {preparationStatus(p, paused, done, sections)}
           </small>
           {!done && spans.length > 0 && (
             <small>
               Ready {spans.map((r) => range(r.from, r.until)).join(", ")}
             </small>
           )}
-          {waitingForRoom && <small>Waiting for the room</small>}
+          {wait && <small className="studioWait">{wait}</small>}
         </>
       )}
       {p?.error && <small className="bad">{p.error}</small>}
@@ -269,6 +285,7 @@ export function TrackParts({
   const bits = d.parts ?? 7;
   const studio = studioHere(d);
   const buttons = parts(studio || bits > 7);
+  const wait = studioWait(s, i);
   const solo = (bit: number) => act(i, d, "parts", bits === bit ? 7 : bit);
   const toggle = (bit: number, shift: boolean) =>
     shift ? solo(bit) : act(i, d, "toggle_part", bit);
@@ -356,7 +373,8 @@ export function TrackParts({
         <button
           className={
             "partKey gridEdit bare" +
-            (bits !== 7 || d.part_eq || dual ? " lit" : "")
+            (bits !== 7 || d.part_eq || dual ? " lit" : "") +
+            (wait ? " studioWaiting" : "")
           }
           data-id={"parts-" + i}
           aria-label={
@@ -364,8 +382,8 @@ export function TrackParts({
               ? "Track parts and dual control "
               : "Track parts ") + letter(i)
           }
-          data-hint="Track parts"
-          aria-description={title}
+          data-hint={wait ? "Instant stems · " + wait : "Track parts"}
+          aria-description={title + (wait ? " · Instant · " + wait : "")}
           popoverTarget={name}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();

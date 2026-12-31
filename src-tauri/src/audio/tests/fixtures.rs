@@ -40,6 +40,7 @@ pub(super) fn fake(
         access: Default::default(),
         tx,
         saved_mic: Default::default(),
+        wanted: Default::default(),
         presses: Default::default(),
     };
     (audio, log)

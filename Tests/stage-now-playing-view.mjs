@@ -84,10 +84,10 @@ await component(
       const rows = await paint({ width, decks: pair, bright: width === 1920 });
       assert.deepEqual(
         rows.map((r) => r.text),
-        ["1", "Midnight Circuit", "Second", "2", "Echo Chamber", "First"],
+        ["Midnight Circuit", "Second", "Echo Chamber", "First"],
       );
-      assert.equal(rows[1].color, "#39dce2");
-      assert.equal(rows[4].color, "#ff9853");
+      assert.equal(rows[0].color, "#39dce2");
+      assert.equal(rows[2].color, "#ff9853");
       assert.ok(
         rows.every((r) => r.left >= width * 0.035 && r.right <= width * 0.295),
       );
@@ -110,7 +110,7 @@ await component(
     });
     assert.deepEqual(
       stream.map((r) => r.text),
-      ["1", "Midnight Circuit", "Night Lines", "2", "Echo Chamber"],
+      ["Midnight Circuit", "Night Lines", "Echo Chamber"],
     );
     const crowded = Array.from({ length: 8 }, () => ({
       title: "Long track title ".repeat(8),
@@ -121,17 +121,17 @@ await component(
       colors: ["#000", "#ffffff"],
       bright: true,
     });
-    assert.equal(rows.length, 24);
+    assert.equal(rows.length, 16);
     assert.ok(
       rows.every((r) => r.left >= 1280 * 0.035 && r.right <= 1280 * 0.295),
     );
-    assert.ok(rows[1].text.endsWith("…") && rows[2].text.endsWith("…"));
-    for (let i = 0; i < rows.length; i += 3) {
-      const [badge, title, credit] = rows.slice(i, i + 3);
+    assert.ok(rows[0].text.endsWith("…") && rows[1].text.endsWith("…"));
+    for (let i = 0; i < rows.length; i += 2) {
+      const [title, credit] = rows.slice(i, i + 2);
       assert.ok(title.px >= 14 && credit.px >= 14);
-      assert.ok(badge.right < title.left && title.right < credit.left);
+      assert.ok(title.right < credit.left);
     }
-    assert.notEqual(rows[1].color, "#000000");
+    assert.notEqual(rows[0].color, "#000000");
     assert.deepEqual(await paint({ decks: pair, titles: "never" }), []);
     assert.deepEqual(await paint({ decks: pair, master: 0 }), []);
     assert.deepEqual(
@@ -157,7 +157,7 @@ await component(
     );
     assert.deepEqual(
       (await paint({ decks: [{ title: "Solo" }] })).map((r) => r.text),
-      ["1", "Solo"],
+      ["Solo"],
     );
     assert.deepEqual(logs, []);
     console.log(

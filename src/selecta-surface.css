@@ -57,7 +57,7 @@
 .cloudLibrary .selTracks li {
   padding-block: 0.32em;
 }
-.cloudLibrary .selecta > :not(.selPanes, .selToolbar) {
+.cloudLibrary .selecta > :not(.selPanes, .selToolbar, .signIn, .emptyState) {
   margin: 4px 8px;
 }
 .cloudLibrary .selSave label:not(.check) {

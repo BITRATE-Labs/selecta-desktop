@@ -174,31 +174,22 @@ export async function checkLayerMixer({ suite, desk, open, asked }) {
   await expect(`${layoutPicker}.value==="orbit"`);
   await key("ArrowUp");
   await expect(`${layoutPicker}.value==="simple"`);
-  const pick = async (id, active = id) => {
-    await expect(`!${layoutPicker}.disabled`);
-    await e(
-      `{const s=${layoutPicker};s.value="${id}";s.dispatchEvent(new Event("change",{bubbles:true}))}`,
-    );
-    await expect(`${layoutPicker}.value==="${active}"`);
-  };
-  same(
-    await e(
-      `[...${layoutPicker}.options].slice(2).map(o=>[o.parentElement.label,o.text])`,
-    ),
-    [
-      ["Full frame · Preview", "Quiet set"],
-      ["Orbit · Preview", "Wide set"],
-    ],
-  );
-  await pick("layout-1");
+  // The formats, and never a scene among them.
+  same(await e(`[...${layoutPicker}.options].map(o=>o.text)`), [
+    "Full frame",
+    "Orbit",
+  ]);
+  // The line about a missing graphics card can still move the list.
+  const quiet = `document.querySelector('[aria-label="Preview Quiet set"]')`;
+  await expect(`${quiet}?.disabled===false`);
+  await e(`${quiet}.click()`);
   await expect('!document.querySelector(".vjMix")');
   await expect(ready);
-  await pick("layout-2");
-  await expect(
-    '!!document.querySelector(".vjLaptop") || [...document.querySelectorAll(".vjTabs button")].some(b=>b.textContent==="Laptop")',
+  same(
+    await e(
+      '[...document.querySelectorAll("[data-scene]")].map(b=>b.innerText)',
+    ),
+    ["Quiet set"],
   );
-  await pick("simple", "layout-1");
-  await pick("simple");
-  await expect(ready);
   same(takes(), before + 1, "recalling a saved layout never changes Program");
 }

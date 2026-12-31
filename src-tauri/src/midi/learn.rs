@@ -20,6 +20,10 @@ fn deck_selector(model: Model, key: &Key) -> bool {
     let address = (key.status, key.number);
     if let Model::Denon(kind) = model {
         kind.selector(key.status, key.number)
+    } else if let Model::Kontrol(kind) = model {
+        kind.selector(key.status, key.number)
+    } else if let Model::Numark(kind) = model {
+        kind.selector(key.status, key.number)
     } else if model == Model::XdjAz {
         matches!(address, (0x90..=0x93, 21) | (0xb0..=0xb3, 100))
     } else {
@@ -39,20 +43,25 @@ pub struct Binding {
     pub(super) profile: Option<Model>,
 }
 
-pub(crate) fn shape(target: &str) -> Option<&'static str> {
+/// Every action of `deck`, `mix` or `visuals`, and how it is played.
+pub(crate) fn actions(group: &str) -> Option<&'static serde_json::Map<String, Value>> {
     static ACTIONS: OnceLock<Value> = OnceLock::new();
+    let list = ACTIONS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../src/midi-actions.json")).expect("MIDI actions")
+    });
+    list.get(group)?.as_object()
+}
+pub(crate) fn shape(target: &str) -> Option<&'static str> {
     let (base, _) = pads::split(target)?;
     let (side, action) = base.split_once('.')?;
     let group = match side {
         "mix" => "mix",
+        "visuals" => "visuals",
         "left" | "right" => "deck",
         _ if super::deck_side(side).is_some_and(|i| i < 4 || action != "dual") => "deck",
         _ => return None,
     };
-    let list = ACTIONS.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../src/midi-actions.json")).expect("MIDI actions")
-    });
-    list.get(group)?.get(action)?.as_str()
+    actions(group)?.get(action)?.as_str()
 }
 pub(super) fn alias(target: &str) -> Option<String> {
     let (deck, action) = target.split_once('.')?;
@@ -160,6 +169,8 @@ pub(super) fn defaults(model: Model) -> &'static BTreeMap<String, (u8, u8)> {
     static DDJ1000: Controls = OnceLock::new();
     static XDJAZ: Controls = OnceLock::new();
     static DENON: [Controls; 7] = [const { OnceLock::new() }; 7];
+    static KONTROL: [Controls; 2] = [const { OnceLock::new() }; 2];
+    static NUMARK: [Controls; 8] = [const { OnceLock::new() }; 8];
     let cache = match model {
         Model::Flx4 => &FOUR,
         Model::Flx6 => &SIX,
@@ -170,6 +181,8 @@ pub(super) fn defaults(model: Model) -> &'static BTreeMap<String, (u8, u8)> {
         Model::Ddj1000 => &DDJ1000,
         Model::XdjAz => &XDJAZ,
         Model::Denon(kind) => &DENON[kind as usize],
+        Model::Kontrol(kind) => &KONTROL[kind as usize],
+        Model::Numark(kind) => &NUMARK[kind as usize],
     };
     cache.get_or_init(|| {
         let mut map = BTreeMap::new();
