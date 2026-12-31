@@ -4,6 +4,8 @@ import { DialogClose } from "./modal";
 import {
   denonSetup,
   isDenon,
+  isKontrol,
+  isNumark,
   midiModelLabel,
   preliminary,
 } from "./midi-models";
@@ -256,7 +258,11 @@ export function ControllerProfile({
   const { settings, profile } = m;
   const online = profile.device,
     turn = profile.turn;
-  const faderStart = profile.model !== "XDJ-AZ" && !isDenon(profile.model);
+  const faderStart =
+    profile.model !== "XDJ-AZ" &&
+    !isDenon(profile.model) &&
+    !isKontrol(profile.model) &&
+    !isNumark(profile.model);
   return (
     <section className="flx" data-id="flx-profile">
       <header>
@@ -290,6 +296,7 @@ export function ControllerProfile({
       {isDenon(profile.model) && (
         <p>{denonSetup(profile.model)} Choose your outputs in Audio.</p>
       )}
+      {isNumark(profile.model) && <p>Choose your outputs in Audio.</p>}
       <fieldset disabled={!!turn} className="flxOptions">
         <label className="check">
           <input

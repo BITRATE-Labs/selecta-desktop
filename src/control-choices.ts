@@ -43,20 +43,13 @@ export function targets(s: Snapshot | undefined) {
   if (s?.controller_aside) return [];
   return s?.midi_targets ?? Object.keys(s?.midi_positions ?? {});
 }
-export function snapStart(s: Snapshot | undefined, i: Side, autoMix: boolean) {
-  const mode =
-    !s || s.review || autoMix || s.view.board.decks[i].playing
-      ? "paused"
-      : liveLoadMode(getChoices(), targets(s), i);
-  return { live: mode !== "paused", muted: mode === "muted" };
+/** A click on a guide starts a paused deck. Smart mute is for loads only. */
+export function snapStarts(s: Snapshot, i: Side) {
+  const loud = { ...getChoices(), mute: false };
+  return liveLoadMode(loud, targets(s), i) !== "paused";
 }
-let solo = false;
 export function setMapped(s: Snapshot | undefined) {
   mapped = targets(s);
-  solo = !!s?.deck_settings?.solo_fader && !s.review && s.room?.role === "solo";
-}
-export function softwareFader() {
-  return solo && !mapped.some((key) => /^[a-h]\.fader$/.test(key));
 }
 export function isLocked(key: string) {
   return lockedTarget(policyFor(choices, key), mapped, key);

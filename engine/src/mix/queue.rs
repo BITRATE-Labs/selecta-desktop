@@ -2,19 +2,50 @@
 use super::*;
 
 impl Mixer {
-    /// Apply a prevalidated solo mixer level on this exact sample. The caller
-    /// has drained pending moves and records this change like a manual one.
-    pub(crate) fn apply_level(&mut self, m: Change) -> Result<()> {
+    /// Apply a prevalidated solo change on this exact sample. The caller has
+    /// applied the moves due by now, records this one like a manual one and
+    /// calls `follow_planned` after the last of them.
+    pub(crate) fn apply_planned(&mut self, m: Change) -> Result<()> {
         ensure!(
             !self.lockstep
-                && self.pending.is_empty()
-                && matches!(m.op, Op::Fader | Op::Low | Op::Mid | Op::High | Op::Trim),
+                && matches!(
+                    m.op,
+                    Op::Fader
+                        | Op::Low
+                        | Op::Mid
+                        | Op::High
+                        | Op::Trim
+                        | Op::Play
+                        | Op::Pause
+                        | Op::AlignPoint
+                ),
             "Mixer is busy"
         );
         self.board.apply(Actor::Solo, m)?;
         self.processors.forget_plan();
         self.seq += 1;
         Ok(())
+    }
+    /// Presses may be waiting for their beat. They now come after these
+    /// planned moves, on a desk that includes them. Once for all the moves of
+    /// one sample, however long the line is.
+    pub(crate) fn follow_planned(&mut self, moves: u64) {
+        if moves == 0 {
+            return;
+        }
+        let mut board = self.board;
+        let mut at = self.frame;
+        for Prepared { event, .. } in &mut self.pending {
+            event.seq += moves;
+            board.advance(event.at.saturating_sub(at));
+            // One that no longer applies changes nothing.
+            let mut next = board;
+            if next.apply(event.who, event.change).is_ok() {
+                board = next;
+            }
+            event.board = board;
+            at = event.at;
+        }
     }
     /// Last accepted action, including actions waiting in the audio queue.
     pub fn accepted_sequence(&self) -> u64 {
@@ -58,5 +89,38 @@ impl Mixer {
         );
         self.pending.push_back(p);
         Ok(())
+    }
+    pub fn due(&mut self) -> Option<Event> {
+        if self.pending.front()?.event.at > self.frame {
+            return None;
+        }
+        let mut p = self.pending.pop_front()?;
+        let e = p.event;
+        // Apply ordered moves to the running local transport, even after a
+        // network stall. Advancing a stale board snapshot would seek the other
+        // deck and skip the attack of a late Play. Only recovery uses a snapshot.
+        if !self.lockstep && e.change.op != Op::Resume && e.seq == self.seq + 1 {
+            let mut local = self.board;
+            if local.apply(e.who, e.change).is_ok() {
+                if e.at < self.frame {
+                    self.late += 1;
+                    p.event.at = self.frame;
+                }
+                p.event.board = local;
+            } else if e.who == Actor::Solo {
+                // A planned move came first and left this press nothing to do.
+                self.seq = e.seq;
+                return Some(e);
+            }
+            // A load that did not land left its clip in the moves after it.
+            for (i, d) in p.event.board.decks.iter().enumerate() {
+                let fits = |c: &Option<Arc<Clip>>| c.as_ref().is_some_and(|c| c.id == d.id);
+                if !fits(&p.clips[i]) && fits(&self.clips[i]) {
+                    p.clips[i] = self.clips[i].clone();
+                }
+            }
+        }
+        self.install(p);
+        Some(e)
     }
 }

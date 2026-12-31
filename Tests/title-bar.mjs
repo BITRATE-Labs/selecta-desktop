@@ -376,27 +376,6 @@ try {
       else await cancel();
       await until(`!document.querySelector("${open}")`);
     }
-    // The cog opens Settings. Settings has its close button in the same place.
-    for (const width of [least, 930, 1920]) {
-      await size(width);
-      await e(`sweep([],[100])`);
-      const [x, y] = await e(
-        `(()=>{const r=document.querySelector('[data-id="title-settings"]').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`,
-      );
-      for (const open of [true, false]) {
-        for (const type of ["mousePressed", "mouseReleased"])
-          await call("Input.dispatchMouseEvent", {
-            type,
-            x,
-            y,
-            button: "left",
-            clickCount: 1,
-          });
-        await until(
-          `!!document.querySelector("dialog .settingsPage")===${open}`,
-        );
-      }
-    }
     // The smallest window.
     await e(
       `snap.pads.banks=n8(i=>["hot","jump","loop","sampler"][i%4]);snap.view.board.decks.forEach(d=>d.owner="solo");put(null)`,

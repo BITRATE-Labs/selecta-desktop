@@ -168,3 +168,33 @@ test("a later cue becomes reachable and then expires even if there was no initia
     compare({ decks, tempo_master: 0 }, [cues(12), cues(5)], 1300) < 10,
   );
 });
+
+test("the only deck on Master is never offered a deck that nobody hears", () => {
+  const { guide } = results();
+  const open = { trim: 1, assign: 0 };
+  const decks = [
+    { ...deck(0, true, 10.25), ...open },
+    { ...deck(1, true, 30.25), ...open, fader: 0 },
+  ];
+  const board = { decks, tempo_master: 0, cross: 0, master: 1 };
+  const tracks = [cues(45, 77), cues(54, 86)];
+  const offers = (i) => {
+    guide.update(globalThis.structuredClone(board), tracks, tags);
+    guide.advance(undefined, 0);
+    const previews = [];
+    const pick = guide.near(i, 80 * hz, 960, undefined, previews);
+    return [previews.length > 0 || !!pick, guide.destination(i) != null];
+  };
+  assert.deepEqual(offers(0), [false, false]);
+  // The unheard deck still lines up with the music.
+  assert.deepEqual(offers(1), [true, true]);
+  decks[1].fader = 1;
+  assert.deepEqual(offers(0), [true, true]);
+  // The crossfader can silence it too.
+  Object.assign(decks[1], { assign: 1 });
+  board.cross = -1;
+  assert.deepEqual(offers(0), [false, false]);
+  // In a rehearsal with Master down, every playing deck counts.
+  board.master = 0;
+  assert.deepEqual(offers(0), [true, true]);
+});

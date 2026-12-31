@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { ListEdge } from "./list-edge";
 import { columnWidth, type ColumnSizes } from "./column-fit";
 export type { ColumnSizes } from "./column-fit";
@@ -284,7 +285,7 @@ export const CrateRows = memo(function CrateRows({
     playlist?: Playlist;
     remote?: RoomSource;
     sorting: boolean;
-    /** The rows before missing tracks were left out. */
+    /** The rows before any left the list. */
     all: Song[];
     missing: number;
     show: Column[];
@@ -365,14 +366,16 @@ export const CrateRows = memo(function CrateRows({
     if (next !== n.scrollTop) n.scrollTop = next;
     scroll(n.scrollTop);
   }, [index, row, head, height, selected]);
-  // Missing rows went or came back, by a click or with their drive. The rest
-  // of the list stays in place under the mouse.
+  // Rows went or came back, as with their drive or to a playlist. The rest of
+  // the list stays in place under the mouse.
   const listed = useRef({ rows, all });
   useLayoutEffect(() => {
     const old = listed.current;
     listed.current = { rows, all };
     if (
-      old.rows.length === rows.length ||
+      !old.rows.length ||
+      (old.rows.length === rows.length &&
+        rows.every((t, i) => t.id === old.rows[i].id)) ||
       old.all.length !== all.length ||
       !all.every((t, i) => t.id === old.all[i].id)
     )
@@ -448,6 +451,7 @@ export const CrateRows = memo(function CrateRows({
     position,
     menu,
   };
+  const repeats = new Map<string, number>();
   const id = "tracks-" + pane;
   function edge(end: boolean) {
     if (limit <= 1 || height - head < Math.max(52, row * 2)) return null;
@@ -558,11 +562,18 @@ export const CrateRows = memo(function CrateRows({
       />
       <div role="list" aria-label="Track list">
         <div style={{ height: start * row }} />
-        {rows.slice(start, end).map((t, j) => trackRow(t, start + j, view))}
+        {rows.slice(start, end).map((t, j) => {
+          // By track, so that the others stay when one leaves or moves.
+          const n = (repeats.get(t.id) ?? 0) + 1;
+          repeats.set(t.id, n);
+          return trackRow(t, start + j, view, t.id + "-" + n);
+        })}
         <div style={{ height: (rows.length - end) * row }} />
       </div>
       <div className="trackFooter">
-        {!rows.length && !missing && (emptyMessage ?? <p>No tracks</p>)}
+        {!rows.length &&
+          !missing &&
+          (emptyMessage ?? <Empty icon="song" name="No tracks" />)}
         <MissingTracks id={String(pane)} count={missing} />
         {afterRows}
       </div>

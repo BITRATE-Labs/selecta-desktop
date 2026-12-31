@@ -51,6 +51,8 @@ export type Setting = {
   desktop?: boolean;
   /** Shown only while this desktop feature is on. */
   flag?: string;
+  /** Shown only to a member with the assistant. */
+  invited?: boolean;
 };
 export type SettingKey = keyof typeof registry;
 export type Descriptor = {

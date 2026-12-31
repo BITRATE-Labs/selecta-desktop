@@ -11,6 +11,7 @@ impl LibraryRequest {
             m.mute_on_load = replace.mute;
             m.off_master_only = replace.off_master_only;
         }
+        m.load.match_loudness = self.match_loudness;
         m
     }
 }
@@ -19,29 +20,21 @@ impl Clock {
     pub(super) fn ask_for_track(
         &mut self,
         who: Actor,
-        owner: Actor,
         side: usize,
-        id: Id,
-        rev: u64,
-        replace: Option<LibraryReplacement>,
+        request: LibraryRequest,
     ) -> Result<()> {
+        let LibraryRequest { owner, id, rev, .. } = request;
         self.check_library_pair(who, owner)?;
         ensure!(
             side < DECKS && self.board.decks[side].rev == rev,
             "Deck changed"
         );
         ensure!(rev < u64::MAX, "Selection counter exhausted");
-        let request = LibraryRequest {
-            owner,
-            id,
-            rev,
-            replace,
-            until: self.now + 30 * RATE as u64,
-        };
         self.prepare_load(who, &mut request.select(side, Marks::default()))?;
         self.participants.get_mut(&who).unwrap().library_requests[side] = Some(request);
         // The supplier can approve the file, never the requester's mixer moves.
-        self.participants[&owner].send(&Msg::LibraryRequest(who, side, id, rev));
+        let matched = request.match_loudness;
+        self.participants[&owner].send(&Msg::LibraryRequest(who, side, id, rev, matched));
         Ok(())
     }
 

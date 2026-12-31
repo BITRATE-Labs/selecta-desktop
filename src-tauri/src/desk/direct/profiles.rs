@@ -1,13 +1,18 @@
 //! Keep the whole profile book private to this Windows sign-in. Only the
 //! public fields of a profile go back to the settings window.
 use super::*;
-use crate::protected::dpapi;
+use crate::{
+    broadcast::{Service, Target, valid_key},
+    protected::dpapi,
+};
 use std::{io::Write, path::Path};
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(test)]
 mod tests;
 
+// The names date from when VRCDN was the only service. A new one would lose
+// the keys people have saved.
 const FILE: &str = "vrcdn.dat";
 const CONTEXT: &str = "Selecta VRCDN profiles v1";
 const MISSING: &str = "This profile is no longer saved. Choose another one.";
@@ -43,12 +48,42 @@ enum Mode {
 #[derive(Deserialize, Serialize)]
 struct Saved {
     profile: Profile,
-    key: String,
+    /// One for each of the profile's outputs, in the same order.
+    #[serde(alias = "key", deserialize_with = "one_or_more")]
+    keys: Vec<String>,
 }
 impl Drop for Saved {
     fn drop(&mut self) {
-        self.key.zeroize();
+        self.keys.zeroize();
     }
+}
+
+// Profiles from 0.8.7 and earlier hold a single VRCDN key.
+fn one_or_more<'de, D: serde::Deserializer<'de>>(data: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Keys {
+        One(String),
+        More(Vec<String>),
+    }
+    Ok(match Keys::deserialize(data)? {
+        Keys::One(key) => vec![key],
+        Keys::More(keys) => keys,
+    })
+}
+fn only_vrcdn() -> Vec<Output> {
+    vec![Output {
+        service: Service::Vrcdn,
+        server: None,
+    }]
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+struct Output {
+    service: Service,
+    /// Only for a service without a public address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    server: Option<String>,
 }
 
 fn default_fps() -> u32 {
@@ -63,6 +98,28 @@ pub(super) struct Profile {
     pub kbps: u32,
     #[serde(default = "default_fps")]
     pub fps: u32,
+    #[serde(default = "only_vrcdn")]
+    outputs: Vec<Output>,
+}
+impl Profile {
+    /// All destinations share one encoder, so the strictest one decides.
+    pub fn keyframe_ms(&self) -> u32 {
+        let each = self.outputs.iter().map(|o| o.service.keyframe_ms());
+        each.min().unwrap_or(1000)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditOutput {
+    service: Service,
+    server: Option<String>,
+    key: Option<String>,
+}
+impl Drop for EditOutput {
+    fn drop(&mut self) {
+        self.key.zeroize();
+    }
 }
 
 #[derive(Deserialize)]
@@ -74,7 +131,7 @@ struct Edit {
     kbps: u32,
     #[serde(default = "default_fps")]
     fps: u32,
-    key: Option<String>,
+    outputs: Vec<EditOutput>,
 }
 impl Book {
     pub(super) fn open(root: &Path) -> Result<Self> {
@@ -155,13 +212,27 @@ impl Book {
             .find(|p| p.profile.id == id)
             .context(MISSING)
     }
-    pub(super) fn take(mut self, id: u32) -> Result<(Profile, String)> {
+    pub(super) fn take(mut self, id: u32) -> Result<(Profile, Vec<Target>)> {
         let entry = self
             .profiles
             .iter_mut()
             .find(|p| p.profile.id == id)
             .context(MISSING)?;
-        Ok((entry.profile.clone(), std::mem::take(&mut entry.key)))
+        let profile = entry.profile.clone();
+        ensure!(profile.outputs.len() == entry.keys.len(), UNAVAILABLE);
+        let targets = std::iter::zip(&profile.outputs, &mut entry.keys)
+            .map(|(output, key)| {
+                Ok(Target {
+                    service: output.service,
+                    address: output
+                        .service
+                        .address(output.server.as_deref())
+                        .context(UNAVAILABLE)?,
+                    key: std::mem::take(key).into(),
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok((profile, targets))
     }
     fn validate(&self, edit: &Edit, name: &str) -> Result<()> {
         ensure!(
@@ -186,18 +257,53 @@ impl Book {
         Ok(())
     }
 
+    /// A saved key stays with the address it was saved for. Anything else
+    /// needs the key again, so an edit can't send it somewhere new.
+    fn destination(&self, id: Option<u32>, edit: &EditOutput) -> Result<(Output, String)> {
+        let name = edit.service.name();
+        let address = edit
+            .service
+            .address(edit.server.as_deref())
+            .context("Enter an address like rtmps://server/app.")?;
+        let output = Output {
+            service: edit.service,
+            server: edit.server.as_ref().map(|_| address.url),
+        };
+        let key = match (edit.key.as_deref(), id) {
+            (Some(key), _) => Some(key).filter(|k| valid_key(k)),
+            (None, Some(id)) => {
+                let saved = self.profile(id)?;
+                std::iter::zip(&saved.profile.outputs, &saved.keys)
+                    .find(|(o, _)| **o == output)
+                    .map(|(_, key)| key.as_str())
+            }
+            _ => None,
+        };
+        let key = key.with_context(|| format!("Enter just the {name} stream key."))?;
+        Ok((output, key.to_owned()))
+    }
+
     pub(super) fn save(&mut self, root: &Path, value: Value) -> Result<u32> {
-        let mut edit: Edit =
+        let edit: Edit =
             serde_json::from_value(value).map_err(|_| anyhow!("Check the streaming profile."))?;
-        let key = Zeroizing::new(edit.key.take());
         let name = edit.name.trim();
         self.validate(&edit, name)?;
-        let secret = match (key.as_deref(), edit.id) {
-            (Some(k), _) if crate::broadcast::valid_key(k) => k,
-            (None, Some(id)) => &self.profile(id)?.key,
-            _ => bail!("Enter just the VRCDN stream key."),
-        };
-        ensure!(secret != name, "Give the profile a separate name.");
+        let mut outputs = Vec::new();
+        let mut keys = Zeroizing::new(Vec::new());
+        for output in &edit.outputs {
+            let (output, key) = self.destination(edit.id, output)?;
+            ensure!(
+                !outputs.contains(&output),
+                "This profile already has that destination."
+            );
+            outputs.push(output);
+            keys.push(key);
+        }
+        ensure!(!outputs.is_empty(), "Choose a service.");
+        ensure!(
+            keys.iter().all(|key| key != name),
+            "Give the profile a separate name."
+        );
         let id = match edit.id {
             Some(id) => id,
             None => self
@@ -212,8 +318,9 @@ impl Book {
                 venue: edit.venue,
                 kbps: edit.kbps,
                 fps: edit.fps,
+                outputs,
             },
-            key: secret.to_owned(),
+            keys: std::mem::take(&mut *keys),
         };
         if let Some(id) = edit.id {
             *self
