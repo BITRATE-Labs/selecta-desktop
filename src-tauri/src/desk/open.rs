@@ -164,6 +164,7 @@ impl Desk {
             visuals_output: Mutex::default(),
             stage: Mutex::default(),
             agent: Default::default(),
+            on_transport: Default::default(),
             closing: Mutex::default(),
             start_with_windows: std::sync::atomic::AtomicBool::new(
                 qa.is_empty()
@@ -184,11 +185,10 @@ impl Desk {
             beatport: Default::default(),
             vault: Default::default(),
             account_work: Default::default(),
-            generation: AtomicU64::new(0),
+            generation: Default::default(),
             profile_revision: AtomicU64::new(0),
             phrase_lines: Default::default(),
             opened: AtomicU64::new(0),
-            last_placement: Mutex::new(None),
             startup_claimed: AtomicBool::new(skip_startup_room(&app_dir, &qa)),
             app_dir,
             qa,

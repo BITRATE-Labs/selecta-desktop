@@ -486,11 +486,55 @@ export function decorate(lib: Library): Library {
 // Only a change to play counts can reuse row positions and recording matches.
 // Share an opaque key, so a long session never retains earlier song arrays.
 const editions = new WeakMap<Song[], object>();
-export function songLayout(songs: Song[]) {
+export function songLayout(songs: Song[], like?: Song[]): object {
   let key = editions.get(songs);
-  if (!key) editions.set(songs, (key = {}));
+  if (!key) editions.set(songs, (key = like ? songLayout(like) : {}));
   return key;
 }
+
+// The folder tree, the matches between files and what friends may have need no
+// other look when only these change.
+const lightFields = new Set<PropertyKey>([
+  "marks",
+  "tagged",
+  "has_grid",
+  "key",
+  "energy",
+  "mine",
+  "notes",
+  "localPlays",
+  "tags",
+  "tagGroups",
+]);
+const lightMeta = new Set<PropertyKey>([
+  "GridAnalysis",
+  "KeyAnalysis",
+  "Loudness",
+]);
+const lightCatalog = new Set<PropertyKey>(["local", "notes", "track_tags"]);
+function sameBut<T extends object>(
+  a: T,
+  b: T,
+  light: ReadonlySet<PropertyKey>,
+): boolean {
+  const same = (key: PropertyKey) =>
+    light.has(key) ||
+    a[key as keyof T] === b[key as keyof T] ||
+    (key === "meta" &&
+      sameBut(a[key as keyof T] ?? {}, b[key as keyof T] ?? {}, lightMeta));
+  return Reflect.ownKeys({ ...a, ...b }).every(same);
+}
+/** Rows that another step put together again can still be the same files. */
+export function keepLayout(old: Song[], next: Song[]) {
+  if (
+    old !== next &&
+    old.length === next.length &&
+    next.every((s, i) => s === old[i] || sameBut(old[i], s, lightFields))
+  )
+    editions.set(next, songLayout(old));
+}
+export const sameLists = (a: Catalog, b: Catalog) =>
+  a === b || sameBut(a, b, lightCatalog);
 
 export function reconcilePlays(lib: Library, recent: [string, number][]) {
   // The recent window overlaps older snapshots. A newer play on one
@@ -504,7 +548,7 @@ export function reconcilePlays(lib: Library, recent: [string, number][]) {
   const songs = lib.songs.map((s) =>
     map.has(s.id) ? { ...s, localPlays: map.get(s.id) } : s,
   );
-  editions.set(songs, songLayout(lib.songs));
+  songLayout(songs, lib.songs);
   return {
     ...lib,
     totals: { ...lib.totals, ...Object.fromEntries(map) },

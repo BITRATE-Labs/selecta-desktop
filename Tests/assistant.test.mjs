@@ -6,7 +6,7 @@ import {
   validFindings,
 } from "../src/assistant/findings.ts";
 import { Directory, visible } from "../src/assistant/library.ts";
-import { buildSet, recommendTracks } from "../src/assistant/sets.ts";
+import { buildSet, listMixes, recommendTracks } from "../src/assistant/sets.ts";
 import { connections } from "../src/assistant/rehearsals.ts";
 import {
   exchange,
@@ -16,7 +16,8 @@ import {
   stepIssue,
 } from "../src/assistant/turn.ts";
 import { readable } from "../src/assistant/permissions.ts";
-import { compareDrops, dropPositions } from "../src/assistant/timing.ts";
+import { Guidance } from "../src/assistant/input.ts";
+import { compareDrops, groupStart } from "../src/assistant/timing.ts";
 import {
   beforeDrop,
   markerChange,
@@ -277,6 +278,51 @@ test("a saved mix reports both source points separately from Smart Snap suggesti
   assert.deepEqual(pair.dropSuggestion, { source: 60, target: 61 });
   assert.ok(!rows.find((r) => r.title === c.title).mixMarks);
   assert.ok(!rows.some((r) => r.id === t.id));
+});
+test("Ask lists saved mixes with their tracks, points, time and star", () => {
+  const rows = [song(0), song(1), song(2), song(3, { privateTrack: true })];
+  const dir = library(rows);
+  const when = Date.UTC(2026, 11, 30);
+  const star = [0, 1].map((n) => ({
+    id: rows[n].id,
+    at: (30 + n) * hz,
+    when,
+    favorite: true,
+  }));
+  const old = [
+    { id: rows[0].id, at: 0 },
+    { id: rows[2].id, at: 9 * hz, offMaster: true },
+    { id: rows[3].id, at: 9 * hz },
+  ];
+  const groups = [old, star, [{ id: rows[3].id, at: 0, favorite: true }]];
+  const list = (args) => listMixes(dir, { action: "list", ...args }, groups);
+  const all = list({});
+  assert.deepEqual(
+    all.rows.map((r) => [r.favorite, r.when, r.tracks.map((t) => t.at)]),
+    [
+      [false, undefined, [0, 9]],
+      [true, "2026-12-30T00:00:00.000Z", [30, 31]],
+    ],
+  );
+  assert.equal(all.rows[0].tracks[1].offMaster, true);
+  assert.deepEqual(list({ favorite: true }).rows, [all.rows[1]]);
+  const third = all.rows[0].tracks[1].id;
+  assert.deepEqual(list({ track: third }).rows, [all.rows[0]]);
+  // The same mix keeps its name after the star changes.
+  const plain = star.map((p) => ({ ...p, favorite: undefined }));
+  assert.equal(
+    listMixes(dir, { action: "list" }, [plain]).rows[0].mix,
+    all.rows[1].mix,
+  );
+  const { rows: picks } = recommendTracks(
+    dir,
+    { track: all.rows[1].tracks[0].id },
+    { groups },
+  );
+  assert.equal(picks[0].title, rows[1].title);
+  assert.equal(picks[0].mixMarks[0].favorite, true);
+  assert.equal(readable("mixes", { action: "list" }), true);
+  assert.equal(readable("mixes", { action: "favorite" }), false);
 });
 test("a set draft uses distinct playable recordings and honors exclusions", () => {
   const rows = Array.from({ length: 45 }, (_, i) =>
@@ -601,23 +647,22 @@ test("promote an existing phrase at the exact frame and keep the original drop w
   const existing = { at: earlier, kind: "phrase", origin: "detected" };
   f.song.phrases.splice(1, 0, existing);
   f.song.primary_drop = original.at;
-  const change = placeDrop(f, { offsetPhrases: -1 });
-  assert.equal(change.from, original.at);
+  const change = placeDrop(f, { action: "add", by: -1, unit: "phrase" });
   assert.equal(change.row, existing);
-  assert.equal(change.prior, original);
-  assert.equal(change.keep, true);
+  assert.equal(change.kept, original);
   assert.equal(change.reviewed, false);
   assert.deepEqual(change.next, {
     at: earlier,
     kind: "drop",
     origin: "manual",
   });
-  assert.equal(placeDrop(f, { at: earlier / hz + 0.005 }).next.at, earlier);
-  assert.throws(() => placeDrop(f, { at: 37 }), /named section/);
-  assert.throws(() => placeDrop(f, { at: 61 }), /overlaps/);
-  assert.throws(() => placeDrop(f, { at: 98, offsetPhrases: 1 }), /either/);
-  assert.throws(() => placeDrop(f, { offsetPhrases: -3 }), /outside/);
-  assert.throws(() => placeDrop(f, { offsetPhrases: 0 }), /nonzero/);
+  const add = (a) => placeDrop(f, { action: "add", ...a });
+  assert.equal(add({ at: earlier / hz + 0.005 }).next.at, earlier);
+  assert.throws(() => add({ at: 37 }), /named section/);
+  assert.throws(() => add({ at: 61 }), /overlaps/);
+  assert.throws(() => add({ at: 98, by: 1 }), /either/);
+  assert.throws(() => add({ by: -3, unit: "phrase" }), /outside/);
+  assert.throws(() => add({ by: 0 }), /zero/);
   const manual = markerChange(
     f,
     { action: "move", at: 60, to: 70, basis: "manual" },
@@ -629,6 +674,47 @@ test("promote an existing phrase at the exact frame and keep the original drop w
     () => markerChange(f, { action: "verify", at: 60, basis: "manual" }, []),
     /evidence/,
   );
+});
+
+test("a short intro joins later and every drop still lands together", () => {
+  // At 120 BPM a beat is half a second and a phrase 32 seconds.
+  const deck = (n, beats, bpm = 120) => ({
+    deck: n,
+    drop: beats * 0.5 * hz * (120 / bpm),
+    sourceBpm: bpm,
+    tempo: 120,
+  });
+  const quad = [deck(1, 128), deck(2, 32), deck(3, 64), deck(4, 80, 60)];
+  const plan = groupStart(quad, 1);
+  assert.equal(plan.leadBeats, 64);
+  assert.equal(plan.shortened, false);
+  assert.deepEqual(
+    plan.rows.map((r) => r.lateBeats),
+    [0, 32, 0, 0],
+  );
+  // From its own start each track needs lead minus late to reach its drop.
+  for (const [n, r] of plan.rows.entries()) {
+    const speed = quad[n].tempo / quad[n].sourceBpm;
+    const beats = (r.drop - r.position) / speed / hz / 0.5;
+    assert.ok(Math.abs(beats + r.lateBeats - 64) < 0.001, "deck " + r.deck);
+    assert.ok(r.position >= 0);
+  }
+  // Nobody has two phrases: start as early as the longest allows.
+  const near = groupStart([deck(1, 90), deck(2, 32)], 2);
+  assert.equal(near.leadBeats, 90);
+  assert.equal(near.shortened, true);
+  assert.deepEqual(
+    near.rows.map((r) => [r.position, r.lateBeats]),
+    [
+      [0, 0],
+      [0, 58],
+    ],
+  );
+  // Cueing by hand has a single start, so nobody can join later.
+  const cue = groupStart(quad, 1, true);
+  assert.equal(cue.leadBeats, 32);
+  assert.ok(cue.rows.every((r) => r.lateBeats === 0));
+  assert.throws(() => groupStart([deck(1, 64), deck(2, 0)], 1), /Deck 2/);
 });
 
 test("compare signed offsets and cue simultaneous drops at different speeds", () => {
@@ -651,7 +737,7 @@ test("compare signed offsets and cue simultaneous drops at different speeds", ()
   const diff = compareDrops([a, b]);
   assert.equal(diff[1].laterThanFirstBeats, 1);
   assert.equal(diff[1].laterThanFirstSeconds, 0.5);
-  const positions = dropPositions([a, b], 1);
+  const positions = groupStart([a, b], 1).rows.map((r) => r.position);
   assert.deepEqual(positions, [48 * hz, 36 * hz]);
   assert.equal(
     compareDrops([a, { ...b, position: positions[1] }])[1].laterThanFirstBeats,
@@ -661,7 +747,6 @@ test("compare signed offsets and cue simultaneous drops at different speeds", ()
     compareDrops([{ ...a, position: 81 * hz }])[0].secondsToDrop,
     -1,
   );
-  assert.throws(() => dropPositions([a, b], 2), /deck 3/i);
   assert.throws(() => compareDrops([{ ...a, sourceBpm: 0 }]), /tempo/);
 });
 
@@ -765,6 +850,7 @@ test("Off limits advertised tools and stops model-supplied writes before dispatc
     ["transfer", "upload", "status"],
     ["share_track", "share", "list"],
     ["cloud_playlists", "sync", "contents"],
+    ["transition", "start", "plan"],
   ]) {
     assert.equal(readable(tool, { action: permitted }), true);
     assert.equal(readable(tool, { action }), false);
@@ -772,12 +858,13 @@ test("Off limits advertised tools and stops model-supplied writes before dispatc
   }
   const attempts = [
     { tool: "load", args: { tracks: ["t1"] } },
-    { tool: "setting", args: { key: "assistant-control", value: "auto" } },
+    { tool: "setting", args: { key: "assistant", value: "auto" } },
     { tool: "control", args: { action: "play", deck: 1, approved: true } },
     { tool: "transfer", args: { action: "upload" } },
     { tool: "listen", args: { track: "t1", starts: [0] } },
     { tool: "share_track", args: { action: "revoke" } },
     { tool: "cloud_playlists", args: { action: "share" } },
+    { tool: "transition", args: { action: "start" } },
   ];
   const { host, requests } = session([
     ...attempts,
@@ -787,6 +874,7 @@ test("Off limits advertised tools and stops model-supplied writes before dispatc
   await runTurn(host, exchange("Look around"), [], []);
   const { tools, results } = requests.at(-1).body;
   assert.deepEqual(Object.keys(tools).sort(), [
+    "batch",
     "build_set",
     "cloud_playlists",
     "contents",
@@ -795,6 +883,7 @@ test("Off limits advertised tools and stops model-supplied writes before dispatc
     "friend_access",
     "inspect",
     "live",
+    "mixes",
     "people",
     "playlists",
     "recommend",
@@ -804,11 +893,23 @@ test("Off limits advertised tools and stops model-supplied writes before dispatc
     "share_track",
     "show_tracks",
     "transfer",
+    "transition",
     "vault",
   ]);
   assert.equal(results.length, attempts.length);
   for (const { result } of results)
     assert.match(result.error, /control is off/i);
+  // Neither does a batch get a change past Off.
+  const grouped = session([
+    { tool: "batch", args: { calls: [attempts[0], attempts[2]] } },
+    { reply: "Read only.", tracks: [] },
+  ]);
+  grouped.host.permission = "off";
+  await runTurn(grouped.host, exchange("Look around"), [], []);
+  const [first, second] =
+    grouped.requests.at(-1).body.results[0].result.results;
+  assert.match(first.result.error, /control is off/i);
+  assert.match(second.result.skipped, /Not attempted/);
 });
 
 test("automatic permission still uses the signed-in authorization path", async () => {
@@ -883,6 +984,90 @@ test("only set building reads load history and returns aggregate evidence to the
     /1734567800000|private-gap|hidden-location/,
   );
   assert.equal(row.cards.length, 2);
+});
+
+test("one step can carry several calls, reads share the wait and changes stop at a failure", async () => {
+  const calls = (...list) => ({
+    tool: "batch",
+    args: { calls: list.map(([tool, args]) => ({ tool, args })) },
+  });
+  const control = (deck) => ["control", { deck, action: "pause" }];
+  const run = session([
+    calls(
+      ["search", { query: "Exercise 0" }],
+      ["inspect", { track: "t1" }],
+      ["inspect", { track: "t2" }],
+      control(1),
+      control(2),
+      control(3),
+      ["inspect", { track: "t1", limit: 1 }],
+    ),
+    calls(["batch", { calls: [] }], control(1)),
+    { reply: "Done.", tracks: [] },
+  ]);
+  const log = [];
+  let open = 0,
+    most = 0;
+  run.host.perform = async (tool, a) => {
+    most = Math.max(most, ++open);
+    log.push(tool + (a.deck ?? ""));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    open--;
+    if (a.deck === 2) throw new Guidance("Deck 2 is held.");
+    return a.deck
+      ? { result: "paused", receipt: "Deck " + a.deck }
+      : { result: "read" };
+  };
+  const row = exchange("Do several things");
+  await runTurn(run.host, row, [], []);
+  assert.equal(most, 2);
+  assert.deepEqual(log, ["inspect", "inspect", "control1", "control2"]);
+  assert.deepEqual(row.actions, ["Deck 1"]);
+  const { results } = run.requests[1].body.results[0].result;
+  assert.deepEqual(
+    results.map((r) => r.tool),
+    [
+      "search",
+      "inspect",
+      "inspect",
+      "control",
+      "control",
+      "control",
+      "inspect",
+    ],
+  );
+  assert.equal(results[0].result.rows[0].title, "Exercise 0");
+  assert.match(results[4].result.error, /held/);
+  assert.match(results[5].result.skipped, /earlier change failed/);
+  assert.match(
+    run.requests[2].body.results[1].result.error,
+    /ordinary tools only/,
+  );
+  // One round trip for seven calls.
+  assert.equal(run.requests.length, 3);
+});
+
+test("a request without an answer is handed to the next one, however often it failed", async () => {
+  const run = session([{ reply: "On it.", tracks: [] }]);
+  const row = (question, extra) => ({ ...exchange(question), ...extra });
+  const prior = [
+    row("Find one", { answer: "Here." }),
+    row("Quad drop these", { failed: true, actions: ["Loaded deck 1"] }),
+    row("what just try", { failed: true, answer: "No reply" }),
+  ];
+  await runTurn(run.host, exchange("again"), prior, []);
+  assert.deepEqual(run.requests[0].body.unfinished, {
+    requests: ["Quad drop these", "what just try"],
+    done: ["Loaded deck 1"],
+  });
+  const later = session([{ reply: "Hi.", tracks: [] }]);
+  await runTurn(
+    later.host,
+    exchange("hello"),
+    [...prior, row("thanks", { answer: "Sure." })],
+    [],
+  );
+  assert.equal(later.requests[0].body.unfinished, undefined);
 });
 
 test("approval refusal stops the turn, and stopping during a model request cannot run a late action", async () => {

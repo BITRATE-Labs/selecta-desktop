@@ -339,6 +339,23 @@ dialog .selecta .selConnect .selContinue {
   padding: 0.52em 0.12em;
   border-bottom: 1px solid #283342;
 }
+.allowMore,
+.allowMore > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65em;
+}
+.allowMore > div {
+  gap: 0;
+}
+.allowMore span:not(:empty) {
+  margin-right: 0.65em;
+}
+.allowMore p {
+  flex: 1 1 20em;
+}
 .selError,
 .selConfirm {
   color: #f3c589;
@@ -428,7 +445,7 @@ dialog .selecta .selConnect .selContinue {
   border: 1px solid var(--line);
   border-radius: 5px;
 }
-dialog .selecta .vaultChoices label:not(.check) {
+:is(dialog, .cloudLibrary) .selecta .vaultChoices label:not(.check) {
   display: flex;
   flex: none;
   flex-direction: row;
@@ -542,6 +559,16 @@ dialog .selecta .vaultChoices label:not(.check) {
 }
 .selSync small {
   display: block;
+}
+.selActivity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.6em;
+}
+.selActivity > div {
+  display: grid;
+  gap: 0.6em;
 }
 .selecta .selBad {
   color: #ffbc89;

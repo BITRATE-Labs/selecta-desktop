@@ -1,11 +1,10 @@
 //! The renderer and the transport share only this bounded, one-way media
 //! path. A page receives its format, acknowledgements and keyframe requests.
 use super::*;
-use crate::broadcast::{Block, Broadcast, SERVER, Status};
+use crate::broadcast::{Block, Broadcast, Status, Target, overall};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use profiles::Profile;
 use std::time::{Duration, Instant};
-use zeroize::Zeroizing;
 
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 const NO_ENCODER: &str =
@@ -14,25 +13,18 @@ const LOST: &str = "The picture stopped. Check Visuals and start the stream agai
 const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 
 struct Waiting {
-    key: Zeroizing<String>,
+    targets: Vec<Target>,
     audio: crossbeam_channel::Receiver<Block>,
-    #[cfg(test)]
-    local: Option<u16>,
 }
 impl Waiting {
-    fn publish(mut self, format: &Profile) -> Result<Broadcast> {
+    fn publish(self, format: &Profile) -> Result<Broadcast> {
         let (w, h) = crate::broadcast::video_size(format.kbps)
             .context("Choose a supported stream format.")?;
         // Never send audio that accumulated while the page was loading.
         for _ in 0..self.audio.len() {
             let _ = self.audio.try_recv();
         }
-        let key = std::mem::take(&mut *self.key);
-        #[cfg(test)]
-        if let Some(port) = self.local {
-            return Broadcast::local(port, key, self.audio, w, h, format.fps, format.kbps);
-        }
-        Broadcast::start(SERVER, key, self.audio, w, h, format.fps, format.kbps)
+        Broadcast::start(self.targets, self.audio, w, h, format.fps, format.kbps)
     }
 }
 struct Pipeline {
@@ -40,7 +32,7 @@ struct Pipeline {
     sender: Option<Broadcast>,
     last: Instant,
     skipped: u64,
-    fault: Option<&'static str>,
+    fault: Option<String>,
 }
 impl Pipeline {
     // Startup may have to load a cold driver. Once connected, allow the
@@ -52,13 +44,13 @@ impl Pipeline {
             && now.saturating_duration_since(self.last) > Duration::from_secs(grace)
         {
             let reason = self.sender.as_ref().and_then(|s| {
-                let status = s.status();
+                let status = overall(&s.status());
                 status.error.filter(|_| status.state == "failed")
             });
-            self.stop(Some(reason.unwrap_or(LOST)));
+            self.stop(Some(reason.unwrap_or_else(|| LOST.into())));
         }
     }
-    fn stop(&mut self, fault: Option<&'static str>) {
+    fn stop(&mut self, fault: Option<String>) {
         self.waiting.take();
         if let Some(sender) = self.sender.take() {
             sender.stop();
@@ -76,7 +68,7 @@ impl Pipeline {
             .is_some_and(|s| s.video_config(description))
         {
             self.stop(Some(
-                "Can't start the video stream. Check your encoding settings.",
+                "Can't start the video stream. Check your encoding settings.".into(),
             ));
         }
     }
@@ -124,7 +116,7 @@ pub(in crate::desk) struct Picture {
     pipeline: Mutex<Pipeline>,
 }
 impl Picture {
-    pub(super) fn new(format: Profile, key: String) -> (Arc<Self>, Box<MasterSend>) {
+    pub(super) fn new(format: Profile, targets: Vec<Target>) -> (Arc<Self>, Box<MasterSend>) {
         let (tx, audio) = crossbeam_channel::bounded(crate::broadcast::TAP_BLOCKS);
         let missed = Arc::new(AtomicU64::default());
         let tap = Box::new(MasterSend::new(tx, missed.clone()));
@@ -134,12 +126,7 @@ impl Picture {
             format,
             missed,
             pipeline: Mutex::new(Pipeline {
-                waiting: Some(Waiting {
-                    key: Zeroizing::new(key),
-                    audio,
-                    #[cfg(test)]
-                    local: None,
-                }),
+                waiting: Some(Waiting { targets, audio }),
                 sender: None,
                 last: Instant::now(),
                 skipped: 0,
@@ -154,12 +141,17 @@ impl Picture {
         kbps: u32,
         port: u16,
     ) -> (Arc<Self>, Box<MasterSend>) {
-        let format =
-            serde_json::from_value(json!({"id":1,"name":"Rehearsal","venue":venue,"kbps":kbps}))
-                .unwrap();
-        let (picture, tap) = Self::new(format, "probe".into());
-        picture.pipeline.lock().waiting.as_mut().unwrap().local = Some(port);
-        (picture, tap)
+        use crate::broadcast::Service;
+        let server = format!("rtmp://127.0.0.1:{port}/live");
+        let format = serde_json::from_value(json!({"id":1,"name":"Rehearsal","venue":venue,
+            "kbps":kbps,"outputs":[{"service":"custom","server":server}]}))
+        .unwrap();
+        let target = Target {
+            service: Service::Custom,
+            address: Service::Custom.address(Some(&server)).unwrap(),
+            key: String::from("probe").into(),
+        };
+        Self::new(format, vec![target])
     }
     pub(super) fn stop(&self) {
         self.pipeline.lock().stop(None);
@@ -173,7 +165,13 @@ impl Picture {
         self.format.fps
     }
     pub fn command(&self) -> String {
-        format!("cast {} {} {}", self.id, self.format.kbps, self.fps())
+        format!(
+            "cast {} {} {} {}",
+            self.id,
+            self.format.kbps,
+            self.fps(),
+            self.format.keyframe_ms()
+        )
     }
     /// Only accept messages from the current encoder. Never echo codec errors
     /// or any user data. AVC and its configuration are validated by the sender.
@@ -190,7 +188,7 @@ impl Picture {
             return None;
         }
         if kind == "error" {
-            pipe.stop(Some(NO_ENCODER));
+            pipe.stop(Some(NO_ENCODER.into()));
             return None;
         }
         pipe.skipped = pipe.skipped.saturating_add(skipped.into());
@@ -218,19 +216,17 @@ impl Picture {
     pub(in crate::desk) fn report(&self) -> Value {
         let mut pipe = self.pipeline.lock();
         pipe.expire(Instant::now());
-        let mut status = pipe
-            .sender
-            .as_ref()
-            .map(Broadcast::status)
-            .unwrap_or(Status {
-                state: "starting",
-                ..Status::default()
-            });
-        if let Some(reason) = pipe.fault {
+        // Every destination waits for the same first picture.
+        let outputs = pipe.sender.as_ref().map(Broadcast::status);
+        let mut status = overall(outputs.as_deref().unwrap_or(&[Status {
+            state: "starting",
+            ..Status::default()
+        }]));
+        if let Some(reason) = &pipe.fault {
             status.state = "failed";
-            status.error = Some(reason);
+            status.error = Some(reason.clone());
         }
-        json!({"profile": self.format,"transport":status,"missed":self.missed.load(Ordering::Relaxed),
+        json!({"profile": self.format,"transport":status,"outputs":outputs.unwrap_or_default(),"missed":self.missed.load(Ordering::Relaxed),
             "skipped":pipe.skipped,"age":pipe.last.elapsed().as_millis() as u64})
     }
 }
@@ -249,7 +245,7 @@ mod tests {
         picture.pipeline.lock().last -= Duration::from_secs(10);
         picture.check();
         assert!(picture.pipeline.lock().waiting.is_none());
-        assert_eq!(picture.pipeline.lock().fault, Some(LOST));
+        assert_eq!(picture.pipeline.lock().fault.as_deref(), Some(LOST));
     }
 
     #[test]
@@ -258,7 +254,7 @@ mod tests {
         picture.pipeline.lock().last -= Duration::from_secs(32);
         let _ = picture.receive(&format!("video {} config 0 0 ZmFrZQ==", picture.id));
         let pipe = picture.pipeline.lock();
-        assert_eq!(pipe.fault, Some(LOST));
+        assert_eq!(pipe.fault.as_deref(), Some(LOST));
         assert!(pipe.waiting.is_none() && pipe.sender.is_none());
     }
 

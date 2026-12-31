@@ -15,6 +15,7 @@ import { tempo } from "./music";
 import type { Layout } from "./layout";
 import { jogLayer } from "./deck-order";
 import { roomInterruption } from "./room-control";
+import { pressPlay, willPlay } from "./play-press";
 
 export type StripProps = {
   s: Snapshot;
@@ -26,7 +27,7 @@ export type StripProps = {
   layout: Layout;
   stacked: boolean;
   load: (i: Side, id?: string, align?: boolean, drag?: DataTransfer) => void;
-  trackActions: (song: Song, at: { x: number; y: number }) => void;
+  openMenu: (at: { x: number; y: number }) => void;
   dropFiles: (
     i: Side,
     data: Pick<DataTransfer, "files">,
@@ -93,8 +94,8 @@ function controls(s: Snapshot, i: Side, d: Deck, ready: boolean) {
 
 // The fader can be parked while following, or stay behind when a synced
 // deck takes over as master. Keep the displayed rate tied to the mix.
-function tempoReading({ s, i }: StripProps, d: Deck) {
-  const playing = d.length ? knownBpm(s.view.board, i) : undefined;
+function tempoReading({ s, i }: StripProps, d: Deck, known: boolean) {
+  const playing = known ? knownBpm(s.view.board, i) : undefined;
   const pitch =
     playing != null && d.marks.bpm > 0
       ? (playing / d.marks.bpm - 1) * 100
@@ -132,13 +133,17 @@ export function deckState(props: StripProps) {
   const forecast = s.plan?.decks[i],
     pending =
       forecast && forecast.id === d.id && forecast.playing !== d.playing;
-  const go = (op: string, v = 0) =>
-    act(i, d, op, v, quant && ["play", "pause"].includes(op));
+  const go = (op: string, v = 0) => act(i, d, op, v);
+  const plays = willPlay(s, i);
+  const progress = deckLoad(s, i);
+  // The library knows a track before its sound is here.
+  const known = ready || (d.id !== blank && !!props.song && !progress.error);
   return {
     props,
     d,
     name: letter(i),
-    tempoReading: tempoReading(props, d),
+    tempoReading: tempoReading(props, d, known),
+    known,
     jog: jogLayer(i, s.pads.layer, !!s.review, s.midi_sides),
     ready,
     empty: d.id === blank,
@@ -148,8 +153,12 @@ export function deckState(props: StripProps) {
     noStart,
     interruption,
     running: d.playing && !interruption,
+    // The button follows the press, the rest of the deck the sound.
+    lit: plays && !interruption,
+    awaited: plays !== d.playing,
+    pressPlay: () => pressPlay(s, i, quant),
     pending,
-    ...deckLoad(s, i),
+    ...progress,
     noWave: stacked || !layout.detail,
     jumpsByTime: layout.markPosition === "time",
     go,

@@ -30,6 +30,7 @@ import {
 import { drawDeck, drawWaveform, mirrorTracks } from "./stage-decks";
 import { performanceView } from "./stage-show";
 import { drawRoomCode } from "./stream-layout";
+import { drawDjs } from "./dj-board";
 
 /** One deck as the page sees it this frame. */
 export type DeckView = {
@@ -259,6 +260,7 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
                 w,
                 h,
                 layout,
+                scale,
               ),
         scale,
       );
@@ -290,8 +292,11 @@ function content(
   w: number,
   h: number,
   layout: Layout,
+  scale: number,
 ) {
   switch (zone.content) {
+    case "djs":
+      return drawDjs(ctx, zone, w, h, scale);
     case "starting-soon":
       return startingSoon(ctx, w, h);
     case "last-track":

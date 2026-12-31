@@ -1,4 +1,5 @@
 use super::*;
+use crate::desk::discord::Room;
 
 #[derive(Default)]
 struct Mock {
@@ -27,8 +28,10 @@ impl Write for Mock {
 }
 fn example() -> Activity {
     Activity {
-        room: "Test room".into(),
-        public_id: "a".repeat(64),
+        room: Some(Room {
+            name: "Test room".into(),
+            public_id: "a".repeat(64),
+        }),
         track: Some("Duo · Tune".into()),
     }
 }
@@ -76,6 +79,12 @@ fn handshake_heartbeat_visibility_and_clear() -> Result<()> {
         decode(&mut s.pipe.output, FRAME)?["args"]["activity"]
             .get("state")
             .is_none()
+    );
+    // Out of the room, only that Selecta is open. That never waits.
+    s.update(Activity::default(), now + INTERVAL)?;
+    assert_eq!(
+        decode(&mut s.pipe.output, FRAME)?["args"]["activity"],
+        json!({"type":0})
     );
     s.clear();
     assert_eq!(

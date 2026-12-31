@@ -3,11 +3,12 @@ import { validFindings } from "./findings";
 import type { Status } from "../selecta-account";
 import { send } from "../api";
 import { localStorage } from "../window-storage";
-import { permission, type Permission } from "./permissions";
 import { check, type Exchange, type Request, type Response } from "./turn";
 
 type Session = { member: string; scopes: string[] };
 let session: Session | undefined;
+/** Invited, but this sign-in doesn't allow Ask yet. */
+let offer: string | undefined;
 const listeners = new Set<() => void>();
 function subscribe(fn: () => void) {
   listeners.add(fn);
@@ -15,29 +16,36 @@ function subscribe(fn: () => void) {
     listeners.delete(fn);
   };
 }
-function chatMember(info?: Status) {
+function chatMember(info?: Status, scopes = info?.scopes) {
   return (
     (info?.configured &&
       !info.lab &&
       !info.revoked &&
-      info.scopes?.includes("agent:chat") &&
+      scopes?.includes("agent:chat") &&
       info.member) ||
     undefined
   );
 }
 export function assistantSession(info?: Status) {
   const member = chatMember(info);
+  const offered = member ? undefined : chatMember(info, info?.more ?? []);
   const scopes = info?.scopes ?? [];
   if (
+    offer === offered &&
     session?.member === member &&
     (!member || session?.scopes.join() === scopes.join())
   )
     return;
+  offer = offered;
   session = member ? { member, scopes: [...scopes] } : undefined;
   for (const fn of listeners) fn();
 }
+/** Settings lists Ask only for a member who has it. */
+export const hasAssistant = () => !!session;
 export const useAssistantSession = () =>
   useSyncExternalStore(subscribe, () => session);
+export const useAssistantOffer = () =>
+  useSyncExternalStore(subscribe, () => offer);
 export function account(owner: Session, signal: AbortSignal) {
   const valid = () => {
     check(signal);
@@ -78,51 +86,6 @@ export function account(owner: Session, signal: AbortSignal) {
   };
 }
 export type Account = ReturnType<typeof account>;
-
-const controlKey = (member: string) => "selecta-assistant-control-v1:" + member;
-export function controlMode(member: string): Permission {
-  try {
-    return permission(localStorage.getItem(controlKey(member)));
-  } catch {
-    return "ask";
-  }
-}
-export function saveControl(owner: Session, mode: Permission) {
-  if (owner !== session) return false;
-  const name = controlKey(owner.member);
-  try {
-    if (mode === "ask") localStorage.removeItem(name);
-    else localStorage.setItem(name, mode);
-    return true;
-  } catch {
-    // Avoid restoring a previous Auto-allow choice when storage is full.
-    try {
-      localStorage.removeItem(name);
-    } catch {
-      /* Storage unavailable. */
-    }
-    return false;
-  }
-}
-
-const audioKey = (member: string) => "selecta-assistant-audio-v1:" + member;
-export function allowsAudio(member: string) {
-  try {
-    return localStorage.getItem(audioKey(member)) === "allow";
-  } catch {
-    return false;
-  }
-}
-export function saveAudio(owner: Session, allowed: boolean) {
-  if (owner !== session) return false;
-  try {
-    if (allowed) localStorage.setItem(audioKey(owner.member), "allow");
-    else localStorage.removeItem(audioKey(owner.member));
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const key = (member: string) => "selecta-assistant-v1:" + member;
 export const retain = (rows: Exchange[]) => rows.slice(-80);

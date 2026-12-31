@@ -89,11 +89,12 @@ impl Desk {
         Ok(())
     }
 
-    pub(in crate::desk::catalog) fn scanning_music(&self) -> bool {
-        matches!(
-            self.beatport.music.progress.lock().phase,
-            "finding" | "indexing" | "comparing"
-        )
+    pub(in crate::desk::catalog) fn scanning_music(&self) -> Option<&'static str> {
+        match self.beatport.music.progress.lock().phase {
+            "finding" | "indexing" => Some("folders"),
+            "comparing" => Some("matches"),
+            _ => None,
+        }
     }
 
     pub(in crate::desk::catalog) fn music_idle(&self) -> bool {

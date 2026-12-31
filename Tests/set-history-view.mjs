@@ -116,10 +116,10 @@ try {
   await until(
     "!!q('.recordingList')&&q('.recordingList').innerText.includes('Summer set')",
   );
+  await press("takes-Sets");
+  await until("!!q('.recordingRow')");
+  await press("takes-All");
   await press("mark-take-1770000000000-1234");
-  await e(
-    "Array.from(document.querySelectorAll('.recordingList .joined button')).find(b=>b.textContent.includes('Practice')).click()",
-  );
   await until(
     "!!item('mark-take-1770000000000-1234')&&item('mark-take-1770000000000-1234').getAttribute('aria-pressed')==='false'",
   );

@@ -331,6 +331,7 @@ fn secrets_and_raising_access_are_refused_at_every_level() {
             ("selecta", json!({"op": "connect"})),
             ("selecta", json!({"op": "sign_in"})),
             ("selecta", json!({"op": "open_page"})),
+            ("selecta", json!({"op": "allow", "scopes": ["agent:chat"]})),
             ("selecta", json!({"op": "session"})),
             ("selecta", json!({"op": "account"})),
             ("selecta", json!({"op": "poll"})),

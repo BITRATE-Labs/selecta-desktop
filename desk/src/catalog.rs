@@ -882,7 +882,7 @@ mod phrase_tests {
         let anchor = 70 * step + 500;
         let id = Id::default();
         let bins = length.div_ceil(Clip::peak_stride(length));
-        let clip = Clip::with_wave(id, vec![[0.; 2]; length], &vec![0; 6 * bins]).unwrap();
+        let clip = Clip::with_wave(id, vec![[0.; 2]; length], &vec![0; 6 * bins + 4]).unwrap();
         let request = json!({"cmd":"edit","marks":marks,"phrase_anchor":anchor,"primary_drop":anchor,
           "phrases":[{"replacement":{"at":anchor,"kind":"drop","origin":"manual","bass_at":anchor+step*8}}]});
         let preview = preview_phrases(&clip, &request, PhraseInputs::default()).unwrap();
