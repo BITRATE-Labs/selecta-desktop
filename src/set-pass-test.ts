@@ -33,7 +33,7 @@ export async function setPass(
   };
   const close = async () => {
     const close = document.querySelector<HTMLButtonElement>(
-      'dialog[open] .popHead button[aria-label="Close"]',
+      'dialog[open] :is([data-id="editor-back"], .popHead button[aria-label="Close"])',
     );
     check(close, "dialog close");
     close.click();
@@ -131,7 +131,8 @@ export async function setPass(
     // ahead of the rest of the track.
     check((await snap()).stems?.decks[0]?.preparing, "Studio by default");
     await wait(
-      async () => (await snap()).stems?.decks[0]?.active === page,
+      async () =>
+        (await snap()).stems?.decks[0]?.active.includes(page) === true,
       "current section first",
       60000,
     );
@@ -433,17 +434,26 @@ export async function setPass(
   );
   await click("edit0");
   await click("points0");
+  await click("new-marker");
   const field = await wait(
-    () => document.querySelector<HTMLInputElement>(".editorAdd input"),
+    () => document.querySelector<HTMLInputElement>('[data-id="marker-name"]'),
     "point name",
   );
   h.input(field, "Bass returns");
   await click("store-cue");
+  (await wait(
+    () =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>('[data-cue^="mine-"]'),
+      ).find((n) => n.textContent?.includes("Bass returns")),
+    "point in the list",
+  ))!.click();
   const chosen = (id: string) =>
     document.querySelector('[data-id="' + id + '"][aria-pressed="true"]');
   await wait(() => chosen("ink-red"), "saved point");
   await click("ink-violet");
   await wait(() => chosen("ink-violet"), "new color");
+  await click("marker-more");
   await click("icon-drop");
   notes.styledCue = await wait(savedLook, "cue appearance");
   await wait(

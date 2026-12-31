@@ -143,6 +143,22 @@ for (const fps of [15, 20, 24, 25, 30]) {
   });
 }
 
+test("services other than VRCDN get a keyframe every two seconds", (t) => {
+  const s = capture(t);
+  s.tell("cast 3 3500 30 2000");
+  for (let i = 0; i < 180; i++) {
+    s.paint((i * 1000) / 30);
+    s.encoders[0].finish();
+    s.tell("ack 3 " + s.frames.at(-1).timestamp + " 0");
+  }
+  const keys = s.encoders[0].calls.flatMap((c, i) =>
+    c.options.keyFrame ? [i] : [],
+  );
+  assert.equal(keys.length, 4);
+  for (let i = 1; i < keys.length; i++)
+    assert.ok([58, 59, 60].includes(keys[i] - keys[i - 1]));
+});
+
 test("unknown stream frame rates cannot start an encoder", (t) => {
   const s = capture(t);
   for (const rate of [0, 1, 31, 60, "no"]) {
@@ -253,7 +269,7 @@ test("a cold driver gets time to start without queuing the wait as video", (t) =
   assert.equal(s.messages[0], "video 9 config 0 0 AQID");
 });
 
-test("a stalled encoder is replaced with a fresh keyframe and a bad encoder ends cleanly", (t) => {
+test("a stalled encoder is replaced at once with a fresh keyframe", (t) => {
   const s = capture(t);
   s.tell("cast 2 3500");
   s.paint(10);
@@ -264,8 +280,86 @@ test("a stalled encoder is replaced with a fresh keyframe and a bad encoder ends
   assert.equal(s.encoders.length, 2);
   assert.equal(s.encoders[0].state, "closed");
   assert.equal(s.encoders[1].calls[0].options.keyFrame, true);
-  s.encoders[1].error(new Error("internal input ignored"));
-  s.paint(2400);
-  assert.ok(s.messages.includes("video 2 error 0 0 -"));
-  assert.equal(s.frames.length, 3);
+});
+
+// Paint at 30 fps and note when each new encoder opens, and which kind.
+function attempts(s, from, to, broken) {
+  const opened = [];
+  for (let t = from; t < to; t += 1000 / 30) {
+    const before = s.encoders.length;
+    const frames = s.frames.length;
+    s.paint(t);
+    const encoder = s.encoders.at(-1);
+    if (s.encoders.length > before) {
+      opened.push([Math.round(t), encoder.config.hardwareAcceleration]);
+      assert.equal(encoder.calls[0].options.keyFrame, true);
+      if (broken(encoder)) encoder.error(new Error("internal input ignored"));
+    }
+    if (encoder.state === "configured" && s.frames.length > frames) {
+      encoder.finish();
+      s.tell("ack 2 " + s.frames.at(-1).timestamp + " 0");
+    }
+  }
+  return opened;
+}
+
+test("a failed encoder opens again by itself on the same stream", (t) => {
+  const s = capture(t);
+  s.tell("cast 2 3500");
+  assert.equal(attempts(s, 0, 5000, () => false).length, 1);
+  s.encoders[0].error(new Error("driver reset"));
+  const [again, ...more] = attempts(s, 5000, 200000, () => false);
+  assert.ok(again[0] >= 5400 && again[0] < 5600, again);
+  assert.equal(again[1], "prefer-hardware");
+  assert.deepEqual(more, []);
+  assert.equal(s.messages.filter((m) => m.includes(" error ")).length, 1);
+  assert.ok(s.messages.at(-1).startsWith("video 2 "));
+  assert.ok(s.frames.every((f) => f.closed));
+});
+
+test("hardware that keeps failing gives way to the processor", (t) => {
+  const s = capture(t);
+  s.tell("cast 2 3500");
+  const kinds = attempts(
+    s,
+    0,
+    20000,
+    (e) => e.config.hardwareAcceleration === "prefer-hardware",
+  );
+  assert.deepEqual(
+    kinds.map(([, kind]) => kind),
+    [
+      "prefer-hardware",
+      "prefer-hardware",
+      "prefer-hardware",
+      "prefer-software",
+    ],
+  );
+  assert.ok(kinds.at(-1)[0] < 3500, kinds);
+  // An explicit start tries the graphics card first again.
+  s.tell("cast 3 3500");
+  s.paint(20100);
+  assert.equal(
+    s.encoders.at(-1).config.hardwareAcceleration,
+    "prefer-hardware",
+  );
+});
+
+test("without any working encoder it tries every few seconds for ever", (t) => {
+  const s = capture(t);
+  s.tell("cast 2 3500");
+  const kinds = attempts(s, 0, 60000, () => true);
+  assert.ok(kinds.length > 18 && kinds.length < 26, kinds.length);
+  assert.ok(kinds.slice(4).some(([, kind]) => kind === "prefer-hardware"));
+  assert.ok(kinds.slice(4).some(([, kind]) => kind === "prefer-software"));
+});
+
+test("hardware that never answers is not waited for twice", (t) => {
+  const s = capture(t);
+  s.tell("cast 2 3500");
+  for (let i = 0; i < 390; i++) s.paint((i * 1000) / 30);
+  assert.deepEqual(
+    s.encoders.map((e) => e.config.hardwareAcceleration),
+    ["prefer-hardware", "prefer-software"],
+  );
 });

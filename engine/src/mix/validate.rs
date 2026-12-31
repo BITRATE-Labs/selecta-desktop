@@ -46,9 +46,19 @@ impl Prepared {
                 "Invalid pad state"
             );
             ensure!(
+                d.match_gain.is_none_or(|g| (0.0..=2.).contains(&g)),
+                "Invalid loudness"
+            );
+            // In a room, a listener can lack a section the DJs prepared. The
+            // mixer plays Instant there, so only the span itself has to fit.
+            ensure!(
                 d.detail
                     .is_none_or(|s| c.as_ref().is_some_and(|clip| clip.id == d.id
-                        && s.available_for(clip, d.parts, self.event.board.beat_fx.parts))),
+                        && if clip.remote() {
+                            s.valid(clip.frames())
+                        } else {
+                            s.available_for(clip, d.parts, self.event.board.beat_fx.parts)
+                        })),
                 "This stem region is not ready for the selected recording"
             );
             ensure!(d.jog.validate(d.length), "Invalid wheel state");

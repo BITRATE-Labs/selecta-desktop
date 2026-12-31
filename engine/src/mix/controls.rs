@@ -28,6 +28,7 @@ impl Board {
         let pad_clock = self.pad_clock(&m);
         let live = self.live_mask();
         let moving = self.jog_mask();
+        let playing = self.mask(|_, d| d.playing);
         let beat = self.tempo_master.and_then(|i| self.beat(i));
         let prior_tempo = (m.op == Op::Grid).then(|| std::array::from_fn(|i| self.bpm(i)));
         let phases = std::array::from_fn::<_, DECKS, _>(|i| self.decks[i].phase_state(i));
@@ -47,7 +48,7 @@ impl Board {
         if let Some(clock) = pad_clock {
             self.recall_on_beat(&m, &clock);
         }
-        self.fader_on_start(who, &m);
+        self.fader_on_start(&m, playing);
         if m.op == Op::Play {
             self.master_on_play(&m);
         }
@@ -314,7 +315,7 @@ impl Board {
         );
         let marks = m.marks.context("Missing beatgrid")?;
         marks.validate(MAX_FRAMES)?;
-        let (fader, solo_fader) = self.fader_at_load(who, m);
+        let (fader, solo_fader) = self.fader_at_load(m);
         self.replacing(i);
         let d = &mut self.decks[i];
         *d = Deck {
@@ -328,6 +329,7 @@ impl Board {
             leader: if m.load.sync { i } else { i ^ 1 },
             fader,
             solo_fader,
+            match_gain: m.load.match_loudness.then_some(1.),
             start_at_zero: who == Actor::Solo && m.start_at_zero,
             ..d.vacated(m.rev)
         };
@@ -380,6 +382,9 @@ impl Board {
         let grid = m.marks.unwrap_or(d.marks);
         grid.validate(x as usize)?;
         d.marks = grid;
+        if let (Some(gain), Some(found)) = (&mut d.match_gain, m.match_gain) {
+            *gain = found;
+        }
         if m.marks.is_some() && d.has_grid.is_some() {
             d.has_grid = Some(true);
             d.no_tempo = false;
@@ -825,6 +830,7 @@ impl Deck {
                     self.starts += 1;
                     if m.mute_on_load {
                         self.fader = 0.;
+                        self.solo_fader = Some(SoloFader::Waiting);
                     }
                 }
                 self.playing = landing.playing;

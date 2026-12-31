@@ -283,6 +283,7 @@ impl Clock {
         );
         let state = State {
             visits: self.visits.entries.clone(),
+            chat: self.chat.clone(),
             split_decks: self.settings.split_decks.clone(),
             deck_limits: self.settings.deck_limits,
             open_control: self.settings.open_control,
@@ -373,6 +374,7 @@ impl Clock {
         self.order = state.order;
         self.members.next_poll = state.next_poll;
         self.visits.entries = state.visits;
+        self.chat = state.chat;
         self.settings.split_decks = state.split_decks;
         self.settings.deck_limits = state.deck_limits;
         self.settings.open_control = state.open_control;

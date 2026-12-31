@@ -43,6 +43,12 @@ impl Clock {
                 }
                 return;
             }
+            Annotation::DeleteChat { id } => {
+                if allow(&mut p.mark_edits, second, 12) {
+                    self.delete_chat(who, moderator, id);
+                }
+                return;
+            }
             Annotation::ClearDrawings {
                 all,
                 include_pinned,
@@ -53,6 +59,12 @@ impl Clock {
                             && (all || m.role == who)
                             && (!m.message.pinned() || (moderator && all && include_pinned))
                     });
+                }
+                return;
+            }
+            Annotation::Ping { .. } => {
+                if allow(&mut p.pinged, second, 4) && allow(&mut self.pings, second, 12) {
+                    self.ping(who, message);
                 }
                 return;
             }
@@ -82,8 +94,18 @@ impl Clock {
                 *last = Some(self.now);
             }
         }
-        if let Annotation::Chat { .. } = message {
-            self.send_feedback(Msg::Annotated(who, message));
+        if let Annotation::Chat { text } = message {
+            // Numbers keep rising after the list is cleared.
+            let id = self.chat.back().map_or(0, |c| c.id).max(self.now) + 1;
+            if self.chat.len() >= annotations::MAX_CHAT {
+                self.chat.pop_front();
+            }
+            self.chat.push_back(annotations::Said {
+                id,
+                who,
+                deleted: None,
+            });
+            self.send_chat(&Msg::Said(who, id, text));
             return;
         }
         // Older desks understand temporary marks only and time them locally.
@@ -102,6 +124,34 @@ impl Clock {
         }
         .append(&mut self.marks);
         self.sync_marks();
+    }
+
+    fn delete_chat(&mut self, who: Actor, moderator: bool, id: u64) {
+        let Some(line) = self.chat.iter_mut().find(|c| c.id == id) else {
+            self.notice(who, "This message can’t be deleted any more.");
+            return;
+        };
+        if line.deleted.is_none() && (moderator || line.who == who) {
+            line.deleted = Some(who);
+            self.send_chat(&Msg::Annotated(who, Annotation::DeleteChat { id }));
+        }
+    }
+
+    /// The sender's desk already shows its own.
+    fn ping(&self, who: Actor, message: Annotation) {
+        let Ok(packet) = socket::pack(&Msg::Annotated(who, message)) else {
+            return;
+        };
+        for (&actor, p) in &self.participants {
+            if actor != who
+                && p.person.live
+                && p.person.connected
+                && p.person.access != Access::Listener
+                && let Some(port) = &p.ports.control
+            {
+                port.pointer(&packet);
+            }
+        }
     }
 
     fn mark_time(&self) -> f64 {
@@ -159,7 +209,15 @@ impl Clock {
             return;
         }
         let now = self.mark_time();
-        self.remove_marks(|m| !m.visible(now));
+        let ends = annotations::gone_at(&self.marks);
+        let gone: Vec<u64> = self
+            .marks
+            .iter()
+            .zip(ends)
+            .filter(|(_, end)| end.is_some_and(|end| now >= end))
+            .map(|(m, _)| m.id)
+            .collect();
+        self.remove_marks(|m| gone.contains(&m.id));
     }
 
     pub(super) fn remove_marks(&mut self, remove: impl Fn(&RoomMessage) -> bool) {
@@ -198,21 +256,32 @@ impl Clock {
     pub(super) fn send_feedback(&self, msg: Msg) {
         let djs_only = matches!(msg, Msg::Annotated(..));
         let legacy = matches!(msg, Msg::Reacted(..));
-        let chat = matches!(&msg, Msg::Annotated(_, Annotation::Chat { .. }));
         let mut bytes = None;
         for peer in self.participants.values() {
             if peer.person.connected
                 && (!djs_only || (peer.person.live && peer.person.access != Access::Listener))
                 && let Some(port) = &peer.ports.control
                 && (legacy || port.callouts)
-                && (!djs_only || port.chat_and_pins == chat)
+                && (!djs_only || !port.chat_and_pins)
                 && let Some(packet) = bytes.get_or_insert_with(|| socket::pack(&msg).ok())
             {
-                if chat {
-                    let _ = port.bytes(packet.clone());
-                } else {
-                    port.pointer(packet);
-                }
+                port.pointer(packet);
+            }
+        }
+    }
+
+    fn send_chat(&self, msg: &Msg) {
+        let Ok(packet) = socket::pack(msg) else {
+            return;
+        };
+        for peer in self.participants.values() {
+            if peer.person.connected
+                && peer.person.live
+                && peer.person.access != Access::Listener
+                && let Some(port) = &peer.ports.control
+                && port.chat_and_pins
+            {
+                let _ = port.bytes(packet.clone());
             }
         }
     }

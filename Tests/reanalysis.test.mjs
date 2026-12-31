@@ -68,11 +68,11 @@ test("a tempo tag cannot mask a missing beatgrid or an uncertain result", () => 
   const status = (row) => reanalysisStatus(row, false, false, false);
   for (const GridAnalysis of ["uncertain", "uncertain-v2", "uncertain-v3"]) {
     const tagged = { ...song, meta: { GridAnalysis } };
-    assert.match(status(tagged), /Tempo only.*uncertain.*Grid & cues/);
+    assert.match(status(tagged), /Tempo only.*uncertain.*in Grid/);
     assert.equal(status(tagged), gridHint(tagged, false));
     assert.match(
       status({ ...tagged, tagged: false }),
-      /uncertain.*Grid & cues/,
+      /uncertain.*in Grid/,
     );
   }
   assert.match(status({ ...song, meta: {} }), /phrase markers need a beatgrid/);

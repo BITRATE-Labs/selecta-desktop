@@ -111,7 +111,7 @@ export function SharingScope({
             scopeKey={scope}
             label="Playlists"
             placeholder="Find a playlist or folder"
-            empty="No playlists found"
+            empty="No matches"
             choose={(key) => {
               choose(key);
               close();
