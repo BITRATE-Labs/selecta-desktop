@@ -497,7 +497,7 @@ fn app_actions_require_play_are_claimed_once_and_expire_on_stop() {
             .unwrap();
         // The desk adds what the title bar shows. Nothing was asked yet here.
         let expected = if path == "visuals" {
-            json!({"done":true,"status":null,"output":null})
+            json!({"done":true,"status":null,"output":null,"actions":visuals::actions::listed()})
         } else {
             json!({"done":true})
         };
@@ -609,5 +609,86 @@ fn assistant_moves_a_playing_deck_without_pausing_or_touching_the_others() -> Re
         true
     );
     assert!(decks()[1].playing);
+    Ok(())
+}
+
+#[test]
+fn a_batch_ejects_a_deck_whose_pause_is_still_on_its_way() -> Result<()> {
+    let (_root, desk) = desk("assistant-eject");
+    let id = *desk.lib.entries.read().keys().next().unwrap();
+    let rev = load_for_assistant(&desk, id, 0)?;
+    let act = |op: &str, playing: bool| json!({"side":0,"id":id,"rev":rev,"op":op,"value":0,"expected_playing":playing});
+    let moves = |actions: Value| desk.assistant_moves(&json!({"actions":actions}));
+    assert_eq!(moves(json!([act("play", false)]))?["ok"], true);
+    // Moves that are accepted and still queue in front of the pause.
+    {
+        let mode = desk.mode.lock();
+        let s = mode.session()?;
+        let first = s.change(1, Op::Fader, 0.);
+        for n in 0..1000 {
+            s.request(Change {
+                value: f64::from(n) / 1000.,
+                ..first
+            })?;
+        }
+    }
+    let answer = moves(json!([act("pause", true), act("unload", false)]))?;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(desk.mode.lock().session()?.planned().decks[0].length, 0);
+    Ok(())
+}
+
+#[test]
+fn assistant_clears_decks_in_one_batch_and_joins_a_synced_track_late() -> Result<()> {
+    let (_root, desk) = desk("assistant-group");
+    for e in desk.lib.entries.write().values_mut() {
+        e.has_grid = true;
+        e.marks.bpm = 174.;
+    }
+    let ids: Vec<_> = desk.lib.entries.read().keys().copied().collect();
+    let tracks = [ids[0], ids[1], ids[0]];
+    let mut revs = vec![];
+    for (side, id) in tracks.into_iter().enumerate() {
+        revs.push(load_for_assistant(&desk, id, side)?);
+    }
+    let decks = || desk.mode.lock().session().unwrap().planned().decks;
+    let act = |side: usize, op: &str, playing: bool| json!({"side":side,"id":tracks[side],"rev":revs[side],"op":op,"value":0,"expected_playing":playing});
+    let moves = |actions: Value| desk.assistant_moves(&json!({"actions":actions}));
+    // Follow deck 1 from the very start of the file, as a short intro does.
+    let mut sync = act(1, "sync", false);
+    sync["value"] = json!(2);
+    assert_eq!(moves(json!([sync]))?["ok"], true);
+    assert_eq!(moves(json!([act(0, "play", false)]))?["ok"], true);
+    let now = decks();
+    assert!(now[1].sync && now[1].leader == 0 && !now[1].playing);
+    let beat = 60. * 48000. / now[1].marks.bpm;
+    let drop = 60000.;
+    let at = now[0].pos + drop - 0.55 * beat;
+    let mut join = act(1, "align_point", false);
+    join["value"] = json!(drop);
+    join["align"] = json!({"leader":0,"id":tracks[0],"rev":revs[0],"at":at});
+    join["expected_mix"] = json!([now[0].fader, now[0].low, now[1].fader, now[1].low]);
+    let answer = moves(json!([join]))?;
+    assert_eq!(answer["ok"], true, "{answer}");
+    let now = decks();
+    assert!(now[1].playing);
+    // The two drops are less than the snap apart, and it lost under two beats.
+    assert!(((at - now[0].pos) - (drop - now[1].pos)).abs() <= 0.51 * beat);
+    assert!((0. ..2. * beat).contains(&now[1].pos), "{}", now[1].pos);
+    // A stale row stops the whole batch before any deck is touched.
+    let clear = |playing: bool| {
+        json!([
+            act(0, "pause", playing),
+            act(1, "pause", true),
+            act(0, "unload", false),
+            act(1, "unload", false),
+            act(2, "unload", false)
+        ])
+    };
+    assert!(moves(clear(false)).is_err());
+    assert!(decks()[0].playing && decks().iter().take(3).all(|d| d.length > 0));
+    let answer = moves(clear(true))?;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(decks().iter().take(3).all(|d| d.length == 0 && !d.playing));
     Ok(())
 }

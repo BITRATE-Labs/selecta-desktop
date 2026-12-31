@@ -2,7 +2,7 @@
 //! it cannot prove how two local files sound. Resolve that separately.
 use super::*;
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Hash)]
 pub struct References {
     rows: BTreeMap<String, Vec<Fields>>,
 }
@@ -54,7 +54,7 @@ impl References {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Pick {
     pub edit: Id,
     pub anchor: Id,

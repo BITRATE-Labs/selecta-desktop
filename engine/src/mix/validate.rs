@@ -13,6 +13,7 @@ impl Board {
                 // A promoted follower keeps the master's effective tempo.
                 // At Wide a validated 30..360 BPM edit can run at 0..720.
                 d.held_bpm.is_none_or(|bpm| (0.0..=720.).contains(&bpm))
+                    && d.returning <= tempo::RETURN
                     && (-2..=2).contains(&d.doubling)
                     && (1.0..=100.).contains(&d.range)
                     && (-100.0..=100.).contains(&d.pitch),
@@ -46,9 +47,19 @@ impl Prepared {
                 "Invalid pad state"
             );
             ensure!(
+                d.match_gain.is_none_or(|g| (0.0..=2.).contains(&g)),
+                "Invalid loudness"
+            );
+            // In a room, a listener can lack a section the DJs prepared. The
+            // mixer plays Instant there, so only the span itself has to fit.
+            ensure!(
                 d.detail
                     .is_none_or(|s| c.as_ref().is_some_and(|clip| clip.id == d.id
-                        && s.available_for(clip, d.parts, self.event.board.beat_fx.parts))),
+                        && if clip.remote() {
+                            s.valid(clip.frames())
+                        } else {
+                            s.available_for(clip, d.parts, self.event.board.beat_fx.parts)
+                        })),
                 "This stem region is not ready for the selected recording"
             );
             ensure!(d.jog.validate(d.length), "Invalid wheel state");

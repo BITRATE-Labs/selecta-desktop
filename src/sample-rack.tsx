@@ -11,11 +11,9 @@ import {
 } from "./api";
 import { Icon } from "./icons";
 
-function canPreview(s: Snapshot, room: boolean, shared: boolean) {
+function canPreview(s: Snapshot) {
   const idle =
     !hasInputs(s.audio) &&
-    !room &&
-    !shared &&
     !s.view.board.sampler?.mask &&
     !s.view.board.decks.some((d) => d.playing);
   return s.audio.running && (s.audio.separate || idle);
@@ -36,13 +34,13 @@ export function selectedPad(s: Snapshot, index: number) {
     room,
     shared,
     slots,
-    nameLimit: group && (group.network?.minor ?? 24) < 24 ? 32 : 120,
+    nameLimit: 120,
     index,
     page,
     assigned,
     preview,
     playing,
-    listen: canPreview(s, room, shared),
+    listen: canPreview(s),
     separate: s.audio.separate,
     hasPermission: !shared && mayEditMixer(s),
   };

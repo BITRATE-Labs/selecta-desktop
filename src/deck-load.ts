@@ -112,7 +112,6 @@ type LoadRequest = {
   smart: boolean;
   replace?: LoadReplacement;
   startAtZero: boolean;
-  soloFader: boolean;
 };
 
 function loadLocal({
@@ -123,7 +122,6 @@ function loadLocal({
   smart,
   replace,
   startAtZero,
-  soloFader,
 }: LoadRequest) {
   if (rowSource(song.id))
     return send<string | null>("pick_native", {
@@ -137,13 +135,11 @@ function loadLocal({
       startAtZero,
       emptyOnly,
       smart,
-      soloFader,
     });
   return issue("control", {
     change: {
       side: i,
       op: "select",
-      ...(soloFader && { solo_fader: true }),
       id: song.id || blank,
       empty_only: emptyOnly,
       smart_before: smart ? d.rev : undefined,
@@ -174,7 +170,6 @@ export function load(
   replace?: LoadReplacement,
   startAtZero = false,
   confirmed?: (id?: string | null) => void,
-  soloFader = false,
 ): Promise<string | null | undefined> {
   const refused = song.unavailable || offline(song.id);
   if (refused) return Promise.reject(new Error(refused));
@@ -190,7 +185,6 @@ export function load(
     smart,
     replace,
     startAtZero,
-    soloFader,
   };
   return requestTrack(request, s, confirmed);
 }
@@ -233,7 +227,6 @@ function requestTrack(
       replace: !!replace,
       offMasterOnly: replace?.offMasterOnly,
       muteOnLoad: !!replace?.mute,
-      soloFader: request.soloFader,
     });
 
   return loadLocal(request);

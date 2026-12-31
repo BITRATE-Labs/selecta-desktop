@@ -14,6 +14,7 @@ import { waveScales } from "./visible-audio";
 import {
   createContext,
   useContext,
+  useRef,
   useEffect,
   useSyncExternalStore,
   useState,
@@ -242,7 +243,8 @@ export function useLayout(reviewing = false, scale = 1) {
   const view = modes[preset];
   const read = () => page(preset, view);
   const saved = useSyncExternalStore(subscribeSettings, read, read);
-  const layout = useDeskFit(saved, preset, view, scale);
+  const [expanded, expandLibrary] = useState(false);
+  const layout = useDeskFit(saved, preset, view, scale, expanded);
   useEffect(() => {
     try {
       localStorage.setItem(layoutPreset, selected);
@@ -273,7 +275,16 @@ export function useLayout(reviewing = false, scale = 1) {
       app,
     );
   };
-  const patch: Update = (values, app) => patchAt(preset, view, values, app);
+  const patch: Update = (values, app) => {
+    // A size set by hand, or hiding the library, ends the wide library.
+    if (
+      "height" in values ||
+      "waveHeight" in values ||
+      values.library === false
+    )
+      expandLibrary(false);
+    patchAt(preset, view, values, app);
+  };
   const setPrefs = (values: Record<string, unknown>) => {
     const next = checkPrefs(values);
     const at = next.preset ?? preset;
@@ -302,6 +313,7 @@ export function useLayout(reviewing = false, scale = 1) {
     preset,
     selectPreset,
     setPrefs,
+    expandLibrary,
   };
 }
 
@@ -370,6 +382,7 @@ export function LayoutPanel({
 }) {
   const preset = useContext(DisplayPreset);
   const [left, dock] = useState(false);
+  const panel = useRef<HTMLElement>(null);
   const shown = useVisibleSides();
   useEffect(() => seen("layout." + tab), [tab]);
   useEffect(() => {
@@ -377,8 +390,22 @@ export function LayoutPanel({
       if (e.key === "Escape" && !document.querySelector("dialog[open]"))
         close();
     };
+    // A press anywhere else closes the panel and still does its own job.
+    const outside = (e: PointerEvent) => {
+      const at = e.target as Element;
+      if (
+        e.button === 0 &&
+        !panel.current!.contains(at) &&
+        !at.closest(".layoutButton, dialog, [popover]")
+      )
+        close();
+    };
     window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
+    window.addEventListener("pointerdown", outside, true);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("pointerdown", outside, true);
+    };
   }, [close]);
   const swatches = (
     key:
@@ -418,6 +445,7 @@ export function LayoutPanel({
   };
   return (
     <aside
+      ref={panel}
       className={"preferences " + (left ? "left" : "")}
       aria-label="Customize layout"
     >
@@ -615,7 +643,7 @@ export function LayoutPanel({
                   aria-label="Waveform height"
                   type="range"
                   min={84}
-                  max={360}
+                  max={rules["view.waveHeight"].max}
                   disabled={layout.locked}
                   value={layout.waveHeight}
                   onChange={(e) => patch({ waveHeight: +e.target.value })}

@@ -699,4 +699,81 @@ mod tests {
         assert!(!rows.iter().any(|p| p.at == anchor.at));
         assert_eq!(primary_drop(&rows, None), None);
     }
+
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        bpm: f64,
+        grid: f64,
+        length: u64,
+        drop: f64,
+        detected: Vec<(String, u64)>,
+        labels: Vec<(u64, String)>,
+        #[serde(default)]
+        edits: Option<Vec<PhraseOverride>>,
+        #[serde(default)]
+        before: Vec<PhraseMarker>,
+        #[serde(default)]
+        saved: Vec<PhraseOverride>,
+        #[serde(default)]
+        after: Vec<PhraseMarker>,
+        #[serde(default)]
+        undone: Vec<PhraseOverride>,
+    }
+
+    // The window writes the edits and this file decides what they mean. Both
+    // read the same cases: Tests/marker-moves.test.mjs is the other half.
+    #[test]
+    fn a_moved_drop_leaves_no_start_behind_and_undo_restores_every_marker() {
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../../Tests/marker-move-cases.json")).unwrap();
+        for case in cases {
+            let suggestions: Vec<_> = case
+                .detected
+                .iter()
+                .map(|(kind, at)| rhythm::Suggestion {
+                    at: *at,
+                    kind: match kind.as_str() {
+                        "drop" => rhythm::Kind::Drop,
+                        "break" => rhythm::Kind::Break,
+                        _ => rhythm::Kind::Change,
+                    },
+                    bass_at: None,
+                })
+                .collect();
+            let labels: Vec<_> = case
+                .labels
+                .iter()
+                .map(|(at, n)| (*at, n.as_str()))
+                .collect();
+            let rows = |edits: Option<&[PhraseOverride]>| {
+                let marks = Marks {
+                    bpm: case.bpm,
+                    grid: case.grid,
+                    // As in desk/src/catalog.rs: a chosen drop only counts
+                    // until the first edit.
+                    drop: if edits.is_some() { 0. } else { case.drop },
+                    ..Marks::default()
+                };
+                resolve(
+                    &marks,
+                    case.length,
+                    &suggestions,
+                    &labels,
+                    edits.unwrap_or_default(),
+                )
+            };
+            let before = rows(case.edits.as_deref());
+            if std::env::var_os("SELECTA_PRINT").is_some() {
+                println!(
+                    "ROWS {}",
+                    serde_json::json!({"name":case.name,"before":before,"after":rows(Some(&case.saved))})
+                );
+                continue;
+            }
+            assert_eq!(before, case.before, "before: {}", case.name);
+            assert_eq!(rows(Some(&case.saved)), case.after, "after: {}", case.name);
+            assert_eq!(rows(Some(&case.undone)), case.before, "undo: {}", case.name);
+        }
+    }
 }

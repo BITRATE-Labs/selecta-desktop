@@ -105,6 +105,10 @@ impl Listener {
                 self.notices += 1;
             }
             Msg::Update(_) => {}
+            Msg::AskAs(scope) => {
+                let id = roles::handle(scope);
+                self.send(&Msg::Manage(Manage::Handle { id }), now)?;
+            }
             // The code changed (a DJ was removed). A listener who joined
             // with the code follows the room to the new one.
             Msg::Admission(ticket) if self.coded => {

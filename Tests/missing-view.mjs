@@ -108,7 +108,10 @@ try {
   // Remembered, and cleared with the other filters.
   await open();
   assert.equal((await look()).count, "17020");
+  await e(`document.querySelector('${pane}.songs').scrollTop=100000`);
+  await delay(200);
   await click("[data-id=clear-filters-0]");
+  assert.equal(await e(`document.querySelector('${pane}.songs').scrollTop`), 0);
   assert.deepEqual(await look(), { ...hidden, line: line + "Show" });
   assert.equal((await look(1)).count, "16000");
   await click("[data-id=filters-0]");
@@ -158,7 +161,7 @@ try {
   await type(pane + ".search input", "nothing like it");
   assert.deepEqual(await look(), { ...hidden, count: "0", line: null });
   assert.equal(
-    await e(`document.querySelector('${pane}.songs p').innerText`),
+    await e(`document.querySelector('${pane}.songs .emptyState b').innerText`),
     "No matches",
   );
   assert.equal(

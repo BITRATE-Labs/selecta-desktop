@@ -14,7 +14,7 @@ catalog.jumps=[-1,1,-4,4,-16,16,-64,64];
 snap.pads.banks.fill("jump");
 snap.record=[1,false,true,false,0];
 snap.room.online=true;
-snap.stems={available:true,decks:n8(i=>i>1?null:{id:id(i),rev:1,ready:[{from:0,until:46}],preparing:true,active:46,vocals:[[30,110]]})};
+snap.stems={available:true,decks:n8(i=>i>1?null:{id:id(i),rev:1,ready:[{from:0,until:46}],preparing:true,active:[46],vocals:[[30,110]]})};
 snap.room.arriving=n8(i=>i!==1?null:{id:id(i),rev:1,length:48000*300,available:[0,48000*300],pages:12});
 window.qid=id=>document.querySelector('[data-id="'+id+'"]');
 window.over=()=>document.querySelector('[data-point=overview0]');

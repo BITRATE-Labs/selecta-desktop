@@ -237,6 +237,9 @@ export function playerUrl(e: VrdexEvent, target: PlayerLink, now: number) {
     )?.url ?? null
   );
 }
+export const isVrdexProfile = (v: unknown): v is VrdexProfile =>
+  object(v) && isVrdexSlug(v.slug) && validId(v.id);
+
 const profileKey = "selecta.vrdex.profile.v1";
 // A track edit in another tab never changes a DJ's name or portrait.
 export function watchDjProfile(update: () => void) {
@@ -255,20 +258,32 @@ export function watchDjProfile(update: () => void) {
     stop();
   };
 }
-export function getVrdexProfile(): VrdexProfile | null {
+function savedProfile() {
   try {
     const value: unknown = JSON.parse(
       localStorage.getItem(profileKey) ?? "null",
     );
-    if (object(value) && isVrdexSlug(value.slug) && validId(value.id))
-      return { slug: value.slug, id: value.id };
+    if (isVrdexProfile(value))
+      return {
+        profile: { slug: value.slug, id: value.id },
+        account: (value as { account?: unknown }).account === true,
+      };
   } catch {
     /* A missing or damaged preference never enables sharing. */
   }
-  return null;
+}
+export const getVrdexProfile = (): VrdexProfile | null =>
+  savedProfile()?.profile ?? null;
+/** The same, only when the connected VRDex account proved it. */
+export function accountProfile(): VrdexProfile | null {
+  const saved = savedProfile();
+  return saved?.account ? saved.profile : null;
 }
 export const showVrdexPictures = () => getSetting("vrdex.pictures");
-export function storeVrdexProfile(profile: VrdexProfile | null) {
+export function storeVrdexProfile(
+  profile: VrdexProfile | null,
+  account = false,
+) {
   if (!profile) {
     localStorage.removeItem(profileKey);
     if (typeof window !== "undefined")
@@ -279,7 +294,11 @@ export function storeVrdexProfile(profile: VrdexProfile | null) {
     throw Error("Invalid profile");
   localStorage.setItem(
     profileKey,
-    JSON.stringify({ slug: profile.slug, id: profile.id }),
+    JSON.stringify({
+      slug: profile.slug,
+      id: profile.id,
+      ...(account && { account }),
+    }),
   );
   if (typeof window !== "undefined")
     window.dispatchEvent(new Event("selecta-profile"));

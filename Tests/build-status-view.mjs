@@ -27,7 +27,7 @@ const fixture =
    return {
      padded:!btn||getComputedStyle(statusButton()).paddingLeft===getComputedStyle(statusButton()).paddingRight,
      inWindow:box.bottom<=innerHeight+.5 && !controls.some(r=>r.right>innerWidth+.5),
-     last:!btn || (btn.width>30&&innerWidth-btn.right<14&&statusButton().innerText.length>5),
+     last:!btn || (btn.width>20&&innerWidth-btn.right<14&&statusButton().ariaLabel.length>5),
      stacked:!b || (Math.abs(b.top-h.getBoundingClientRect().bottom)<1&&b.width===innerWidth&&b.height>14&&wave.top>=b.bottom),
      overlap:controls.some((r,i)=>i>0&&controls[i-1].bottom>r.top+1&&controls[i-1].right>r.left+1)
    };
@@ -90,7 +90,7 @@ try {
     await e("document.querySelector('.titleVersion').textContent"),
     /Candidate/,
   );
-  assert.equal(await e("statusButton().innerText"), "QA profile");
+  assert.match(await e("statusButton().ariaLabel"), /^QA profile/);
   for (const [w, h] of [
     [1920, 1080],
     [1100, 720],
@@ -103,7 +103,7 @@ try {
   await open("trial");
   await until("!!bar()&&!!statusButton()");
   assert.match(await e("bar().innerText"), /Development build/);
-  assert.equal(await e("statusButton().innerText"), "Portable");
+  assert.match(await e("statusButton().ariaLabel"), /^Portable/);
   for (const [w, h] of [
     [1440, 900],
     [1100, 720],
@@ -125,7 +125,7 @@ try {
   await shot("data");
   await open("installed");
   await until("!!statusButton()");
-  assert.equal(await e("statusButton().innerText"), "Installed");
+  assert.match(await e("statusButton().ariaLabel"), /^Installed/);
   assert.equal(await e("!!document.querySelector('footer .state')"), false);
   assert.equal(await e("!!bar()"), false);
   await check();
@@ -168,7 +168,7 @@ try {
   await open("");
   await until("!!statusButton()");
   assert.equal(await e("!!bar()"), false);
-  assert.equal(await e("statusButton().innerText"), "Portable");
+  assert.match(await e("statusButton().ariaLabel"), /^Portable/);
   await open("browser");
   assert.equal(await e("!!bar() || !!statusButton()"), false);
   console.log(
