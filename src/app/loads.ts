@@ -1,3 +1,4 @@
+import { creditOf } from "../display-credits";
 import { useAutoplay } from "../autoplay";
 import { playFromFriend } from "../friend-client";
 import { isLocked, softwareFader } from "../control-choices";
@@ -211,7 +212,7 @@ function recover(
   if (issue) {
     // The list of another computer says why in the row.
     if (!isComputer(row.id) || row.away !== undefined)
-      complain(t.title + " · " + issue);
+      complain(creditOf(t).title + " · " + issue);
     return true;
   }
   return false;
@@ -248,16 +249,11 @@ function liveReplacement(
   t: Song,
   intent: Intent,
   askReplace: AskReplace,
-  oldClock: boolean,
 ) {
   const d = (now.plan ?? now.view.board).decks[requested];
   // Recheck a Vault selection once the file is actually available.
   if (!d.playing || t.vaultEntry || t.friendPlay) return;
-  if (
-    getSetting("load.offMaster") &&
-    (!oldClock || d.fader === 0) &&
-    !inMix(now, requested)
-  ) {
+  if (getSetting("load.offMaster") && !inMix(now, requested)) {
     intent.replacement = { before: d.rev, mute: false, offMasterOnly: true };
     return;
   }
@@ -287,13 +283,8 @@ function requestDeck(
     return "blocked";
   }
   const d = (now.plan ?? now.view.board).decks[requested];
-  const oldClock = (now.room?.group?.network?.minor ?? Infinity) < 24;
-  if (d.playing && sharedOrigin(t) && oldClock) {
-    complain("Pause this deck to load a shared track in an older room");
-    return "blocked";
-  }
   if (!mayUse(d, now) && ask()) return "handled";
-  return liveReplacement(now, requested, t, intent, askReplace, oldClock);
+  return liveReplacement(now, requested, t, intent, askReplace);
 }
 
 function smartDeck(
@@ -666,7 +657,7 @@ export function useLoads(
       autoplay();
       const intent = loadIntent(t, requested, gesture, prepareLoad);
       const ask = () =>
-        asDj(t.title, "load", () => put(requested, row, gesture));
+        asDj(creditOf(t).title, "load", () => put(requested, row, gesture));
       const chooseTarget = () => {
         if (requested !== undefined) {
           const result = requestDeck(
@@ -751,7 +742,7 @@ export function useLoads(
   const replacement = (i: Side) =>
     replace?.side === i && s && choice
       ? {
-          title: replace.song.title,
+          title: creditOf(replace.song).title,
           inMix: inMix(s, i),
           choice,
           cancel: () => answer(latest.current, replace, "cancel", accept),

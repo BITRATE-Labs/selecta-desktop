@@ -7,7 +7,6 @@ import {
   complain,
   HZ,
   incoming,
-  roomTrack,
   send,
   type Room,
   type Analysis,
@@ -20,6 +19,7 @@ import {
   type PhraseMarker,
 } from "./api";
 import { sections } from "./anatomy";
+import { cardTrack } from "./enrichment";
 import { cues } from "./markers";
 import { withMemoryBeats } from "./memory-beats";
 import { rememberDrops } from "./drop-timing";
@@ -257,7 +257,7 @@ function useCardValues(
   return useMemo(() => {
     const base =
       fallbackDeck && fallbackCard
-        ? roomTrack(fallbackCard, fallbackDeck)
+        ? cardTrack(fallbackCard, fallbackDeck)
         : song;
     const current = base && estimate ? { ...base, ...estimate } : base;
     return current && grid != null && bpm && length

@@ -35,6 +35,9 @@ import { RadioAnalytics, AnalyticsPreferences } from "../../src/analytics-ui";
 
 import { ListenerPanel } from "../../src/listener-panel";
 import { labelled } from "../../src/heard";
+import { DjTiles } from "../../src/dj-tiles";
+import { setLogoSource } from "../../src/dj-logo";
+import { roomDjs } from "../../src/stage-djs";
 import { ListenWaves } from "../../src/listen-waves";
 import { radioPicture } from "../../src/listen-picture";
 import { now as clock } from "../../src/transport-view";
@@ -47,6 +50,7 @@ import {
   type RadioFrame,
 } from "./radio";
 import { PeakHistory, RadioIcon, RadioVolume } from "./radio-player";
+setLogoSource((ref) => "/dj/" + ref);
 // Why this page can't join a listed room, from the room crate's own check.
 let checker: Promise<Ear> | undefined;
 const problems = (rooms: PublicRoom[]) =>
@@ -143,8 +147,10 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
     <main className="home directory">
       <header>
         <strong>
-          <img src="/selecta.svg" width="33" height="24" alt="" />
-          Selecta
+          <a href="/">
+            <img src="/selecta.svg" width="33" height="24" alt="" />
+            Selecta
+          </a>
           {import.meta.env.MODE === "candidate" && (
             <small className="candidateLabel">Candidate</small>
           )}
@@ -510,6 +516,7 @@ function Room({
   }, [title]);
   const view = status?.kind === "listening" ? status.view : shown.current;
   const stopped = status?.kind === "stopped" ? status : null;
+  const djs = roomDjs(view?.group?.people ?? [], true);
   const listener = feed.access === "listener";
   const others = feed.count - feed.names.length;
   const ask = asking && feed.ask !== "declined" ? "pending" : feed.ask;
@@ -582,6 +589,7 @@ function Room({
         </div>
         {status && !stopped && (
           <>
+            <DjTiles djs={djs} />
             <ListenWaves
               read={(t) => audible(mix.current, t)}
               song={(id) => songOf(shown.current?.decks ?? [], id)}
@@ -654,11 +662,7 @@ function Room({
             )}
           </div>
           <div className="people">
-            <p>
-              {view.people.length
-                ? "DJs: " + view.people.map((p) => p.name || "DJ").join(", ")
-                : "No DJs connected."}
-            </p>
+            {!view.people.length && <p>No DJs connected.</p>}
             {!!feed.names.length && (
               <p data-id="audience-names">
                 Listening: {feed.names.join(", ")}

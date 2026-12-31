@@ -117,7 +117,9 @@ function Choice({
                 ? "Last track ticker"
                 : option === "starting-soon"
                   ? "Starting soon"
-                  : option}
+                  : option === "djs"
+                    ? "DJs"
+                    : option}
           </option>
         ))}
       </select>

@@ -28,6 +28,7 @@ import { OpenBeatport, useFollowPlaylist, useReadFirst } from "./beatport";
 import { useMusicPriority } from "./music-folders";
 import type { Folds, WalkSources } from "./source-window";
 import { historyKey, useHistorySource } from "./history-library";
+import { useMixSource } from "./mix-list";
 import { exactId, selectedEpoch } from "./rekordbox";
 import { doubles } from "./demo-library";
 import type { Sort, Point } from "./crate";
@@ -38,15 +39,15 @@ import { type EditList, libraryIndex } from "./library-parts";
 import {
   MasterFilterContext,
   MixContext,
-  PlayedContext,
   PlaylistPlayback,
 } from "./mix-context";
 import type { RecommendationPin } from "./recommendation-target";
-import { discoverySources, scopedSongs, historyFilter } from "./discovery";
+import { discoverySources, historyFilter } from "./discovery";
 import { recordingHistory, subscribeSets } from "./set-history";
-import { recommend, matchesGenre } from "./mix-marks";
+import { matchesGenre } from "./mix-marks";
 import { usePlaylistRanking } from "./use-playlist-ranking";
-import { displayKey } from "./music";
+import { follow, isEmpty, staying, useHeld } from "./held-ranking";
+import { useDeckMatches } from "./deck-matches";
 import { followMasterKey } from "./master-filters";
 import { fileOf, roomBrowser, type ElsewhereList } from "./shared-browser";
 import { useVaultSource } from "./vault-browser";
@@ -196,7 +197,7 @@ function usePaneSettings({
   const pick = useCallback(
     (source: string) =>
       update({
-        ...((source === "hidden" || source === "favorites") && {
+        ...(["hidden", "favorites", "mixes"].includes(source) && {
           ...clearBrowseFilters,
           search: "",
         }),
@@ -206,6 +207,7 @@ function usePaneSettings({
         sort: {
           by:
             source === "recommended" ||
+            source === "mixes" ||
             source.startsWith("mine-") ||
             historyKey(source) ||
             catalog.byList.has(source) ||
@@ -249,7 +251,9 @@ function hasSource({ lib, catalog }: PanelProps, p: Shelf, computer: boolean) {
     p.source.startsWith("room:") ||
     historyKey(p.source) ||
     catalog.byList.has(p.source) ||
-    ["all", "local", "recommended", "favorites", "hidden"].includes(p.source) ||
+    ["all", "local", "recommended", "favorites", "mixes", "hidden"].includes(
+      p.source,
+    ) ||
     (p.source === "beatport" && !!lib.beatport?.tracks.length) ||
     (p.source === "demo" && lib.demos.length > 0) ||
     catalog.hasSource(p.source) ||
@@ -322,7 +326,8 @@ function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
     p.source,
   );
   const history = useHistorySource(p.source, catalog.items);
-  const listed = remote ?? machine ?? vault ?? personal ?? history;
+  const mixes = useMixSource(p.source, catalog.items);
+  const listed = remote ?? machine ?? vault ?? personal ?? history ?? mixes;
   const keys = useMemo(
     () => (listed ? keysIn(listed.tracks, camelot) : localKeys),
     [listed, camelot, localKeys],
@@ -379,7 +384,7 @@ function useRecommendationScope(
 // A playlist supplies the reference tracks. The optional Discover source
 // filter still applies only to recommendations for a deck or the master.
 function useRecommendationTarget(
-  { lib, catalog }: PanelProps,
+  { lib, catalog, checking }: PanelProps,
   { p, update }: PaneSettings,
   { source, hidden }: PaneSource,
   filter: ReturnType<typeof historyFilter>,
@@ -408,13 +413,17 @@ function useRecommendationTarget(
   const bindings = lib.catalog?.native_ids;
   const beatport = lib.beatport?.byId;
   const keyMode = p.rankingMode;
+  const playlist = useMemo(
+    () => (seed ? catalog.pick(seed.key) : []),
+    [seed, catalog],
+  );
   // Playhead movement and master changes do not invalidate a playlist ranking.
-  const request = useMemo(() => {
+  const asked = useMemo(() => {
     if (key === undefined) return;
     return {
-      ticket: Symbol(),
+      question: [key, filter, keyMode, checking],
       rows: catalog.pick("all"),
-      playlist: seed ? catalog.pick(seed.key) : [],
+      playlist,
       options: {
         hidden,
         bindings,
@@ -427,7 +436,7 @@ function useRecommendationTarget(
     };
   }, [
     key,
-    seed,
+    playlist,
     catalog,
     hidden,
     bindings,
@@ -436,8 +445,26 @@ function useRecommendationTarget(
     recorded,
     filter,
     keyMode,
+    checking,
   ]);
-  const suggestions = usePlaylistRanking(request);
+  const [request, askAgain] = useHeld(asked);
+  const ranking = usePlaylistRanking(request);
+  const suggestions = useMemo(() => {
+    if (!ranking) return;
+    const members = new Set(
+      hidden.visible(playlist).map((s) => s.recordingId ?? s.id),
+    );
+    return {
+      ...follow(
+        ranking,
+        hidden.visible(catalog.pick("all")),
+        (id) => catalog.recordingId(bindings?.[id]?.id ?? id),
+        (s) => members.has(s.recordingId ?? s.id),
+      ),
+      seedCount: members.size,
+    };
+  }, [ranking, playlist, hidden, catalog, bindings]);
+  if (suggestions && !suggestions.pending && isEmpty(suggestions)) askAgain();
   const recommendFor = useCallback(
     (playlist?: string) => {
       pin(playlist);
@@ -486,7 +513,7 @@ function usePaneTracks(
   settings: PaneSettings,
   origin: PaneSource,
 ) {
-  const { lib, catalog, camelot } = props;
+  const { lib, catalog, camelot, checking } = props;
   const { p } = settings;
   const { source, listed, playlist, remote, hidden, recovery } = origin;
   const setFilter =
@@ -518,7 +545,6 @@ function usePaneTracks(
       ),
     [playing, catalog, lib.catalog?.native_ids, hidden, playlist, remote],
   );
-  const played = useContext(PlayedContext);
   const showModes = source === "recommended" && !suggestions;
   const discover = showModes && !!p.discover;
   const { scopes, scopeKey, scope, missingScope } = useRecommendationScope(
@@ -526,81 +552,44 @@ function usePaneTracks(
     catalog,
     p.recommendationScope,
   );
-  // Discover interleaves new and familiar tracks, so it must exclude loaded
-  // decks before ordering. Plain recommendations can keep their order.
-  const earlyExclusions = discover ? ids : undefined;
+  const matches = useDeckMatches({
+    showing: showModes,
+    checking,
+    catalog,
+    hidden,
+    groups,
+    recorded,
+    ids,
+    target,
+    discover,
+    filter: setFilter,
+    keyMode: p.rankingMode,
+    scope: missingScope ? null : scope,
+  });
   const {
     rows: ranked,
+    left,
     reasons,
     badges,
     dropMatches,
-  } = useMemo(() => {
-    if (suggestions) return suggestions;
-    return source === "recommended"
-      ? recommend(
-          missingScope ? [] : hidden.visible(scopedSongs(catalog, scope)),
-          target.anchors.map(catalog.recordingId),
-          target.key,
-          target.tempo,
-          target.artist,
-          groups,
-          (t) => displayKey(t.key),
-          target.delays,
-          undefined,
-          played,
-          target.genre,
-          recorded.pairs,
-          {
-            discover,
-            referenceSong: catalog.items.get(target.anchors[0]),
-            styles: target.styles,
-            keyMode: p.rankingMode,
-            history: recorded,
-            filter: setFilter,
-            drops: target.drops?.map((d) => ({
-              ...d,
-              id: catalog.recordingId(d.id),
-            })),
-            exclude: earlyExclusions?.map(catalog.recordingId),
-            energy: target.energy,
-            hidden: hidden.hasId,
-          },
-        )
-      : {
-          rows:
-            recovery?.tracks ??
-            hidden.visible(listed?.tracks ?? catalog.pick(source)),
-          reasons: undefined,
-          badges: undefined,
-          dropMatches: undefined,
-        };
-  }, [
-    suggestions,
-    catalog,
-    source,
-    target,
-    earlyExclusions,
-    groups,
-    played,
-    recorded,
-    listed,
-    hidden,
-    recovery,
-    scope,
-    missingScope,
-    setFilter,
-    p.rankingMode,
-    discover,
-  ]);
-  const sourceRows = useMemo(() => {
-    if (source !== "recommended" || suggestions || discover || !ids.length)
-      return ranked;
-    const loaded = new Set(ids.map(catalog.recordingId));
-    return ranked.filter((s) => !loaded.has(s.recordingId ?? s.id));
-  }, [catalog, discover, ids, ranked, source, suggestions]);
+  } = useMemo(
+    () =>
+      suggestions ??
+      matches ?? {
+        rows:
+          recovery?.tracks ??
+          hidden.visible(listed?.tracks ?? catalog.pick(source)),
+        left: undefined,
+        reasons: undefined,
+        badges: undefined,
+        dropMatches: undefined,
+      },
+    [suggestions, matches, catalog, source, listed, hidden, recovery],
+  );
+  const sourceRows = useMemo(() => staying(ranked, left), [ranked, left]);
   const recommending = source === "recommended";
   const { ordered: sorted, sorting } = useSongOrder(
-    sourceRows,
+    ranked,
     source,
     recommending ? { by: "order", desc: false } : p.sort,
     camelot,
@@ -662,8 +651,8 @@ function usePaneTracks(
     () =>
       alwaysShowMissing
         ? { rows: matching, missing: [] }
-        : withoutMissing(matching, missingShown),
-    [matching, missingShown, alwaysShowMissing],
+        : withoutMissing(staying(matching, left), missingShown),
+    [matching, left, missingShown, alwaysShowMissing],
   );
   // Search the entire pool, then sort only the best matches. Clicking a
   // column should not replace the recommendations with different songs.
@@ -674,16 +663,21 @@ function usePaneTracks(
         : eligible,
     [recommending, eligible, p.sort, camelot],
   );
+  // The same list before anything left it, to keep the place of the others.
+  const before = useMemo(() => {
+    if (!recommending || p.sort.by === "order") return matching;
+    const last = matching.indexOf(eligible[Math.min(eligible.length, 50) - 1]);
+    return orderSubset(matching.slice(0, last + 1), p.sort, camelot);
+  }, [recommending, matching, eligible, p.sort, camelot]);
   // Compare the rows actually being filtered, including during a sort.
   // Missing files have their own Show button. Count them only when shown.
   const narrowed = matching.length < ordered.length;
-  const total = useMemo(
-    () =>
-      narrowed && !alwaysShowMissing && !missingShown
-        ? listedCount(ordered)
-        : ordered.length,
-    [ordered, narrowed, alwaysShowMissing, missingShown],
-  );
+  const total = useMemo(() => {
+    const rows = staying(ordered, left);
+    return narrowed && !alwaysShowMissing && !missingShown
+      ? listedCount(rows)
+      : rows.length;
+  }, [ordered, left, narrowed, alwaysShowMissing, missingShown]);
 
   return {
     target,
@@ -707,7 +701,8 @@ function usePaneTracks(
     badges,
     dropMatches,
     sorting,
-    matching,
+    all: before,
+    left,
     filteredOut: narrowed ? total - eligible.length : 0,
     missingShown,
     rows,
@@ -758,7 +753,7 @@ function useSelection(
   { lib, catalog, preview, active, local, loaded, hovered }: PanelProps,
   { p }: PaneSettings,
   { source, listed, remote, recovery }: PaneSource,
-  { rows, missing, matching, sorting }: PaneTracks,
+  { rows, all, left, missing, sorting }: PaneTracks,
 ) {
   const selected =
     lib.catalog?.native_ids?.[p.selected]?.id ?? fileOf(p.selected);
@@ -767,12 +762,16 @@ function useSelection(
     if (p.occurrence != null && rows[p.occurrence]?.id === selected)
       return p.occurrence;
     const at = rows.findIndex((r) => r.id === selected);
-    if (at >= 0 || !missing.length) return Math.max(0, at);
-    // Its file went missing. The row that took its place is next.
-    const gone = matching.findIndex((r) => r.id === selected);
-    const place = gone - missing.indexOf(matching[gone]);
-    return gone < 0 ? 0 : Math.max(0, Math.min(place, rows.length - 1));
-  }, [selected, rows, matching, missing, p.occurrence]);
+    if (at >= 0) return at;
+    // Its file went missing, or a playlist or deck has it now. The row that
+    // took its place is next.
+    const gone = all.findIndex((r) => r.id === selected);
+    if (gone < 0 || !(left?.has(selected) || missing.includes(all[gone])))
+      return 0;
+    const shown = new Map(rows.map((r, i) => [r, i]));
+    const next = all.slice(gone).find((r) => shown.has(r));
+    return next ? shown.get(next)! : Math.max(0, rows.length - 1);
+  }, [selected, rows, all, left, missing, p.occurrence]);
   const next =
     preview &&
     active &&
@@ -904,7 +903,12 @@ export function usePane(props: PanelProps) {
     tracks.rows,
     index,
   );
-  const columns = useColumns(settings.p, tree, source.playlistNotes);
+  const columns = useColumns(
+    settings.p,
+    tree,
+    source.playlistNotes,
+    source.source === "mixes",
+  );
   return { props, settings, source, tracks, menu, index, tree, walk, columns };
 }
 export type PaneView = ReturnType<typeof usePane>;

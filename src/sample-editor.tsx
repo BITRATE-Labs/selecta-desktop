@@ -1,3 +1,4 @@
+import { creditOf } from "./display-credits";
 import { useVisibleSides } from "./deck-count";
 import {
   selectedPad,
@@ -122,8 +123,8 @@ function Search({
                 choose(t.id);
               }}
             >
-              <strong>{t.title}</strong>
-              <small>{t.artist}</small>
+              <strong>{creditOf(t).title}</strong>
+              <small>{creditOf(t).artist}</small>
             </button>
           ))}
           {!songs.length && <p>No matching tracks</p>}
@@ -209,8 +210,8 @@ function CutPanel({
               Deck {letter(draft.fromDeck)}
             </span>
           )}
-          <strong data-id="cut-title">{draft.track.title}</strong>
-          <span>{draft.track.artist}</span>
+          <strong data-id="cut-title">{creditOf(draft.track).title}</strong>
+          <span>{creditOf(draft.track).artist}</span>
         </div>
         {draft.track.private && (
           <span className="privateSample">

@@ -55,9 +55,13 @@ try {
     );
     assert.deepEqual(
       await e(
-        `[reset(0)?.innerText,reset(0)?.disabled,find(0,".resetResults > span")?.textContent]`,
+        `[reset(0)?.innerText,reset(0)?.disabled,find(0,".resetResults > span")?.textContent ?? null]`,
       ),
-      [action, disabled, await e(`(${hidden}).toLocaleString()+" hidden"`)],
+      [
+        action,
+        disabled,
+        await e(`${hidden} ? (${hidden}).toLocaleString()+" hidden" : null`),
+      ],
     );
   };
   await navigate("library=12000&playing");
@@ -110,9 +114,9 @@ try {
   assert.ok(await e("nodes.every(node=>node.isConnected)"));
   await results(1, 12004, "Clear filters");
   assert.deepEqual(
-    await e(`[reset(1).disabled,find(1,".resetResults > span").innerText,
+    await e(`[reset(1).disabled,find(1,".resetResults > span"),
     getComputedStyle(reset(1)).color===getComputedStyle(reset(0)).color]`),
-    [false, "0 hidden", false],
+    [false, null, false],
   );
   await e('find(1,".songs").scrollTop=find(1,".songs").scrollHeight');
   await shot("library-refresh");
@@ -146,6 +150,25 @@ try {
     ["", "", "174"],
   );
   assert.equal(await e('find(0,".trackCell").innerText'), "A new Orchard Wire");
+
+  // Both buttons start again at the top, wherever the list was and
+  // whichever track was selected.
+  for (const button of ["reset(0)", 'find(0,"[data-id=clear-filters-0]")']) {
+    await type(0, "Search", "Night Drive");
+    await until(
+      '+find(0,".rowCount").textContent<12005 && pane(0).ariaBusy==="false"',
+    );
+    await e(
+      'find(0,".songs").scrollTop=find(0,"[data-track]").offsetHeight*245',
+    );
+    await until(`!!find(0,"[data-position='250']")`);
+    await e(`find(0,"[data-position='250']").click()`);
+    await e(button + ".click()");
+    await results(12005, 0, "Clear filters", true);
+    await until(
+      `find(0,".songs").scrollTop===0 && !!find(0,"[data-position='1']")`,
+    );
+  }
 
   // Count playlist occurrences, including repeats. Missing files have a
   // separate control and stay out of the count unless explicitly shown.

@@ -1,3 +1,4 @@
+import { displayed } from "./display-credits";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { type Library, complain } from "./api";
@@ -138,7 +139,7 @@ export function PlaylistMatch({ view }: { view: PaneView }) {
     );
   const song = rows[view.index];
   const reason = song && reasons?.get(song.id);
-  const add = song && "Add " + shownTitle(song) + " to " + seed.name;
+  const add = song && "Add " + shownTitle(displayed(song)) + " to " + seed.name;
   return (
     <div className="playlistMatch" data-agent-secret>
       <button

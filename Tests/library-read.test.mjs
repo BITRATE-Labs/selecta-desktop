@@ -29,6 +29,8 @@ function reader() {
     },
     browse: async (x) => x,
     reconcilePlays: (x) => x,
+    keepLibrary: (_, x) => x,
+    openKnownTracks: async () => {},
     updatedPlaylists: () => undefined,
     complain: (error) => errors.push(error),
   };
@@ -40,7 +42,7 @@ function reader() {
   const { reload } = fixture.exports.useLibraryRead(
     {
       rawLibrary: { generation: 1, catalog: {} },
-      library: (x) => writes.push(x),
+      library: (update) => writes.push(update({})),
     },
     { current: null },
   );
@@ -105,4 +107,48 @@ test("a failed read releases the next refresh and later retries", async () => {
   reads[2].resolve({ generation: 4 });
   await retry;
   assert.deepEqual(writes, [{ generation: 4 }]);
+});
+
+test("library changes nobody asked for wait together while a deck plays", async () => {
+  const { outputFiles } = await build({
+    entryPoints: ["src/app/snapshot.ts"],
+    bundle: true,
+    write: false,
+    format: "cjs",
+    external: ["*"],
+  });
+  const fixture = { exports: {} };
+  const anything = new Proxy({}, { get: () => () => {} });
+  new Function("module", "require", outputFiles[0].text)(
+    fixture,
+    () => anything,
+  );
+  const due = fixture.exports.libraryReads();
+  let now = 0;
+  const see = (generation, asked, { playing = true, active = false } = {}) =>
+    due(
+      {
+        generation,
+        asked,
+        importing: { active },
+        view: { board: { decks: [{ playing }] } },
+      },
+      (now += 1000),
+    );
+  assert.equal(see(1, 0), false);
+  assert.equal(see(2, 0), false);
+  // A command's own change brings the waiting one along.
+  assert.equal(see(3, 1), true);
+  assert.equal(see(3, 1), false);
+  // Without one the first change waits no longer than the rest.
+  const waited = Array.from({ length: 21 }, (_, i) => see(4 + i, 1));
+  assert.equal(waited.indexOf(true), 20);
+  // An import that ends, and a deck that stops.
+  assert.equal(see(30, 1, { active: true }), false);
+  assert.equal(see(30, 1), true);
+  assert.equal(see(31, 1), false);
+  assert.equal(see(31, 1, { playing: false }), true);
+  assert.equal(see(32, 1, { playing: false }), true);
+  // A desk that cannot tell them apart shows all of them at once.
+  assert.equal(see(33, undefined), true);
 });

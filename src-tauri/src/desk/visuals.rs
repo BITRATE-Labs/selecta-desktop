@@ -19,8 +19,36 @@ pub(super) struct Store {
     lighting: lighting::Link,
     // Present only while the desk requests DJ credits. Never save this in a layout.
     solo_dj: Mutex<String>,
+    /// Who is on stage, as the desk last said. Never saved.
+    djs: Mutex<Vec<StageDj>>,
     // A single confirmed public listing. Never store the grant in Program.
     listener: Mutex<links::Links>,
+}
+
+/// One tile. `logo` is a public VRDex profile, as `handle/id`.
+#[derive(Clone, Serialize, Deserialize)]
+struct StageDj {
+    name: String,
+    color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    logo: Option<String>,
+}
+impl StageDj {
+    fn valid(&self) -> bool {
+        self.name.chars().count() <= 28
+            && !self.name.chars().any(char::is_control)
+            && self.color.len() == 7
+            && self.logo.as_deref().is_none_or(|s| profile_of(s).is_some())
+    }
+}
+/// `handle/id` as the public profile it names.
+pub(super) fn profile_of(logo: &str) -> Option<selecta_room::stage::Profile> {
+    let (slug, id) = logo.split_once('/')?;
+    let who = selecta_room::stage::Profile {
+        slug: slug.into(),
+        id: id.into(),
+    };
+    who.valid().then_some(who)
 }
 
 pub(super) fn read(root: &Path, name: &str) -> Result<Value> {
@@ -153,6 +181,7 @@ impl Store {
             director: Mutex::new(Arc::new(director_of(root))),
             lighting: lighting::Link::default(),
             solo_dj: Mutex::default(),
+            djs: Mutex::default(),
             listener: Mutex::default(),
             published: read(root, PROGRAM)
                 .map(|mut shows| {
@@ -205,6 +234,14 @@ impl Store {
             .map(|name| name.clone())
             .unwrap_or_default()
     }
+    /// A replay shows nobody. A busy lock keeps the last frame's tiles.
+    pub(super) fn write_djs(&self, state: &mut Value) {
+        if !state["review"].is_null() {
+            state["djs"] = json!([]);
+        } else if let Some(djs) = self.djs.try_lock() {
+            state["djs"] = json!(*djs);
+        }
+    }
     /// One output setting. The others stay as they are.
     fn keep(&self, root: &Path, key: &str, value: Value) -> Result<()> {
         let _writer = self.writer.lock();
@@ -234,6 +271,15 @@ impl Store {
                 "Invalid DJ name"
             );
             *self.solo_dj.lock() = name.to_owned();
+            return Ok(Value::Null);
+        }
+        if v["action"] == "djs" {
+            let djs: Vec<StageDj> = serde_json::from_value(v["djs"].clone())?;
+            ensure!(
+                djs.len() <= 8 && djs.iter().all(StageDj::valid),
+                "Invalid DJs"
+            );
+            *self.djs.lock() = djs;
             return Ok(Value::Null);
         }
         let stage = root.join("Stage");

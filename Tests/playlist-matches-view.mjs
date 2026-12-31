@@ -19,6 +19,10 @@ const fixture =
    s.marks={...s.marks,bpm:i===7 ? 87:174};
    s.key=i===7?"5A":"4A";
  }
+ // A loaded track gets its energy from the waveform, some time later. The
+ // small library checks that this moves nothing. The large one is ranked
+ // twice on purpose and needs the same tracks both times.
+ if(songs.length>12000)for(const s of songs)s.energy=3;
  const ids=songs.map(s=>s.id);
  first.ids=[ids[0], ids[1], ids[0], ids[2]];
  second.ids=[ids[3]];

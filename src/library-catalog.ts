@@ -486,9 +486,9 @@ export function decorate(lib: Library): Library {
 // Only a change to play counts can reuse row positions and recording matches.
 // Share an opaque key, so a long session never retains earlier song arrays.
 const editions = new WeakMap<Song[], object>();
-export function songLayout(songs: Song[]) {
+export function songLayout(songs: Song[], like?: Song[]): object {
   let key = editions.get(songs);
-  if (!key) editions.set(songs, (key = {}));
+  if (!key) editions.set(songs, (key = like ? songLayout(like) : {}));
   return key;
 }
 
@@ -504,7 +504,7 @@ export function reconcilePlays(lib: Library, recent: [string, number][]) {
   const songs = lib.songs.map((s) =>
     map.has(s.id) ? { ...s, localPlays: map.get(s.id) } : s,
   );
-  editions.set(songs, songLayout(lib.songs));
+  songLayout(songs, lib.songs);
   return {
     ...lib,
     totals: { ...lib.totals, ...Object.fromEntries(map) },

@@ -95,7 +95,7 @@ export function CueMenu({
       <section key={m.key}>
         <div className="cueHeadline">
           <span>{name}</span>
-          <time>{clock(m.at, true)}</time>
+          <time>{clock(m.at)}</time>
         </div>
         <button
           type="button"
@@ -141,7 +141,7 @@ export function CueMenu({
       <section>
         <div className="cueHeadline">
           <span>{name}</span>
-          <time>{clock(at, true)}</time>
+          <time>{clock(at)}</time>
         </div>
         <button
           type="button"

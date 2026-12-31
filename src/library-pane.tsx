@@ -284,6 +284,8 @@ function emptyMessage(view: PaneView, syncButton: ReactNode) {
           : "No favorites yet"}
       </div>
     );
+  if (source === "mixes" && !sourceRows.length)
+    return <div className="emptyLibrary">No favorite mixes yet</div>;
   if (view.tracks.suggestions) return emptyRecommendations(view);
   const history = emptyHistory(view.tracks);
   if (history) return history;
@@ -303,7 +305,7 @@ function trackRows(view: PaneView, syncButton: ReactNode, reset: ReactNode) {
     dropMatches,
     sorting,
     rows,
-    matching,
+    all,
     missing,
   } = view.tracks;
   const { index } = view;
@@ -327,7 +329,7 @@ function trackRows(view: PaneView, syncButton: ReactNode, reset: ReactNode) {
       }
       afterRows={reset}
       rows={rows}
-      all={matching}
+      all={all}
       missing={missing.length}
       index={index}
       select={select}

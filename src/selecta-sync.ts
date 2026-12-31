@@ -24,10 +24,23 @@ import {
   survivors,
 } from "./selecta-data";
 import { candidates } from "./vault-work";
-import { checkpoint, syncTransfer, type FileBatch } from "./sync-pause";
+import {
+  checkpoint,
+  syncTransfer,
+  type FileBatch,
+  type Skip,
+} from "./sync-pause";
 import type { Moves } from "./selecta-vault";
 
-type State = { running: boolean; text: string; problems: string[] };
+type State = {
+  running: boolean;
+  text: string;
+  problems: string[];
+  /** Closed while this was running, or not. */
+  hidden?: boolean;
+  /** The last transfer on screen when it was closed. */
+  seen?: number;
+};
 let state: State = { running: false, text: "", problems: [] };
 let stopping = new AbortController();
 let current: string | undefined;
@@ -37,6 +50,9 @@ function tell(next: Partial<State>) {
   state = { ...state, ...next };
   for (const hear of heard) hear();
 }
+/** Close the progress under the playlists until this work starts or ends. */
+export const hideProgress = (hidden?: boolean, seen?: number) =>
+  tell({ hidden, seen });
 export const useSync = () =>
   useSyncExternalStore(
     (hear) => {
@@ -56,7 +72,7 @@ export function resetSync() {
   stopSync();
   current = undefined;
   requests.clear();
-  tell({ running: false, text: "", problems: [] });
+  tell({ running: false, text: "", problems: [], hidden: undefined });
 }
 
 type List = {
@@ -67,7 +83,23 @@ type List = {
   /** Made here. A linked one, as from Rekordbox, is only ever read. */
   own: boolean;
 };
-export const readLibrary = async () => browse(await send<Library>("library"));
+let kept: Library | undefined;
+/** The library as the window shows it. It costs a second to read again. */
+export const keepLibrary = (lib: Library) => void (kept = lib);
+type Known = { account: Partial<NonNullable<Library["catalog"]>> };
+/** The current library, from memory unless the desk has a newer one. */
+export async function readLibrary() {
+  const held = kept?.catalog && kept;
+  const answer = await send<Library | Known>(
+    "library",
+    held ? { known: held.generation } : {},
+  );
+  if (!("account" in answer)) return browse(answer);
+  // The kept one can be from before this account signed in.
+  const { selecta_links, selecta_files, selecta_vault } = answer.account;
+  const account = { selecta_links, selecta_files, selecta_vault };
+  return { ...held!, catalog: { ...held!.catalog!, ...account } };
+}
 /** Every playlist that may leave this computer. */
 export function shareable(lib: Library): List[] {
   const locked = new Set(lib.catalog?.private_lists);
@@ -173,16 +205,23 @@ function requireSyncSession(
   ];
   if (!needed.every((scope) => scopes?.includes(scope)))
     throw new Error(
-      "To sync, sign in again and allow library, Vault and playlist access.",
+      "To sync, open Selecta and allow library, Vault and playlist access.",
     );
 }
 
+type Follow = {
+  member: string;
+  signal: AbortSignal;
+  createEmpty?: boolean;
+  /** What the Vault holds, when somebody has just looked. */
+  folders?: Folder[];
+};
 /** With an explicit selection send only those playlists. Otherwise bring
  * existing links and the signed-in member’s website playlists up to date. */
 export async function sync(
   changed: () => void,
   first?: string[],
-  follow?: { member: string; signal: AbortSignal; createEmpty?: boolean },
+  follow?: Follow,
 ) {
   const started = session;
   try {
@@ -206,23 +245,29 @@ export async function sync(
     const pause = () => controller.abort();
     follow?.signal.addEventListener("abort", pause);
     try {
-      await exchange(
+      const files = await exchange(
         changed,
         member,
         controller,
         !!first,
         follow ? first : undefined,
-        follow?.createEmpty === true,
+        follow,
       );
       if (follow && state.problems.length)
         throw new Error(state.problems.join(" · "));
+      return files;
     } finally {
       follow?.signal.removeEventListener("abort", pause);
     }
   } catch (error) {
     if (follow) throw error;
     if (started === session)
-      tell({ running: false, text: "Not finished", problems: [reason(error)] });
+      tell({
+        running: false,
+        text: "Not finished",
+        problems: [reason(error)],
+        hidden: undefined,
+      });
   }
 }
 
@@ -232,7 +277,7 @@ async function exchange(
   controller: AbortController,
   selectedOnly: boolean,
   followed?: string[],
-  createEmpty = false,
+  { createEmpty = false, folders: known }: Partial<Follow> = {},
 ) {
   const { signal } = controller;
   const { waiting, wait } = queue(member);
@@ -240,7 +285,8 @@ async function exchange(
   let here = 0,
     there = 0,
     missing = 0;
-  let folders: Folder[] = [];
+  let folders = known ?? [];
+  const files = { skipped: [] as Skip[], uploaded: false };
   let lib!: Library;
   let eligible = new Set<string>();
   const free = (id: string) => eligible.has(id);
@@ -277,14 +323,18 @@ async function exchange(
     if (state.text !== checking) tell({ text: checking });
     if (moves.transfers.some((t) => t.step === "stopped")) controller.abort();
     signal.throwIfAborted();
+    files.skipped.push(...(moves.skipped ?? []));
+    if (request.op === "keep")
+      files.uploaded ||= moves.transfers.some((t) => t.step === "done");
     // The next playlist's queue replaces this one.
     const failed = moves.transfers.filter((t) => t.step === "failed");
-    for (const note of new Set(failed.map((t) => t.note)))
+    for (const note of new Set(failed.map((t) => t.note))) {
+      const names = failed.flatMap((t) => (t.note === note ? t.name : []));
       problems.push(
-        note +
-          ": " +
-          failed.flatMap((t) => (t.note === note ? t.name : [])).join(", "),
+        (names.length > 1 ? names.length + " files" : names[0]) + ": " + note,
       );
+    }
+    return moves.transfers.length > 0;
   }
   const get = (source: string) =>
     ask<unknown>("selecta", { op: "get", crateId: source });
@@ -339,7 +389,7 @@ async function exchange(
     changed();
   }
   /** What Selecta calls them. */
-  const known = () =>
+  const kept = () =>
     Object.fromEntries(
       Object.entries(lib.catalog?.selecta_files ?? {}).filter(([id]) =>
         free(id),
@@ -351,11 +401,8 @@ async function exchange(
       ...(lib.catalog?.selecta_vault ?? []),
     ]);
     const away = [...new Set(ids)].filter((id) => free(id) && !old.has(id));
-    if (away.length) {
-      await transfer({ op: "keep", ids: away });
-      await look();
+    if (away.length && (await transfer({ op: "keep", ids: away })))
       await reread();
-    }
   }
   async function commitPlan(
     list: List,
@@ -395,7 +442,7 @@ async function exchange(
         rows: link.rows.filter(([, id]) => ids.includes(id)),
       };
     await keepMissing(ids, link);
-    const plan = planSend(ids, known(), playlist, link, rows);
+    const plan = planSend(ids, kept(), playlist, link, rows);
     // Sending one that is the same already only links the two.
     // A DJ can explicitly start sharing a new, empty playlist. A list with
     // only unavailable or private entries must never become an empty copy.
@@ -412,7 +459,7 @@ async function exchange(
     const raw = await get(id);
     if (raw === null || !mayEdit(raw)) return false;
     const playlist = readPlaylist(raw, id);
-    const plan = planSend(await exact(list, signal), known(), playlist);
+    const plan = planSend(await exact(list, signal), kept(), playlist);
     if (!plan.same || plan.kept || plan.unknown.some(free)) return false;
     await push(list, playlist);
     return true;
@@ -440,7 +487,7 @@ async function exchange(
     return true;
   }
   async function jobsForSelection() {
-    await look();
+    if (!known) await look();
     await reread();
     const lists = new Map(shareable(lib).map((l) => [l.key, l]));
     const linked = Object.entries(lib.catalog?.selecta_links ?? {});
@@ -527,7 +574,12 @@ async function exchange(
     }
     return { jobs, choose };
   }
-  tell({ running: true, text: "Checking playlists…", problems });
+  tell({
+    running: true,
+    text: "Checking playlists…",
+    problems,
+    hidden: undefined,
+  });
   try {
     const { jobs, choose } = await jobsForSelection();
     for (const [i, [name, run]] of jobs.entries()) {
@@ -541,7 +593,7 @@ async function exchange(
       } catch (error) {
         signal.throwIfAborted();
         // Out of reach or signed out, the others would only fail as well.
-        await look();
+        await ask("selecta", { op: "list", kind: "owned", cursor: null });
         problems.push(quoted(name) + ": " + reason(error));
       }
       await choose();
@@ -555,7 +607,8 @@ async function exchange(
   } finally {
     if (current === member && controller === stopping) {
       current = undefined;
-      tell({ running: false, problems: [...problems] });
+      tell({ running: false, problems: [...problems], hidden: undefined });
     }
   }
+  return files;
 }

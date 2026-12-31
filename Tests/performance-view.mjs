@@ -22,7 +22,7 @@ const fixture =
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(i,val);
     i.dispatchEvent(new Event("change",{bubbles:true}));
   };
-  const saved = (name) => window.__TAURI_INTERNALS__.invoke("request",{req:{cmd:"broadcast",action:"save",profile:{key:"example-input",venue:"orbit",name,kbps:3000}}});
+  const saved = (name) => window.__TAURI_INTERNALS__.invoke("request",{req:{cmd:"broadcast",action:"save",profile:{outputs:[{service:"vrcdn",key:"example-input"}],venue:"orbit",name,kbps:3000}}});
   if(!ask.has("empty")) {
     saved("Opening");saved("Second stage");
     if(ask.has("auto")||ask.has("autoagain")) streamPolicy.mode="always";
@@ -98,6 +98,17 @@ try {
   await boot("empty", practice);
   await press(perf);
   await noStream(0);
+  // Red while the set is captured or waits for music, and only then.
+  for (const [state, desk] of [
+    ["armed", "snap.record=null;snap.recordings.armed=[true,true]"],
+    ["on", "snap.record=[48000,true,true,false,0]"],
+    ["", "snap.record=[48000,true,true,true,0]"],
+    ["", "snap.record=null;snap.recordings.armed=null"],
+  ]) {
+    await e(desk);
+    await until(`(select("set-take").dataset.state??"")==="${state}"`);
+  }
+  assert.equal(await e('select("set-take").textContent'), "00:00");
   await boot("last", perf);
   await press(practice);
   await e('select("toolbar-performance").click()');

@@ -6,7 +6,7 @@ import { scene, chatControls } from "./assistant-fixture.mjs";
 
 const desk = await openDesk("assistant-social");
 const { install, e, until, size, shot, dispose, edge } = desk;
-const { q, click, send, done, toggle, confirm, boot, open } =
+const { q, click, send, done, toggle, confirm, boot, open, choose } =
   chatControls(desk);
 const social =
   scene +
@@ -261,8 +261,7 @@ try {
   await boot("cloud");
   await open();
   // Routine management runs immediately. Granting access and removals still ask.
-  await click("[data-id=assistant-mode-auto]");
-  await until(q("[data-id=assistant-mode-auto]") + '.ariaPressed==="true"');
+  await choose("auto");
   await run(
     "Accept the incoming request",
     'tool("people",{kind:"incoming"}),tool("friend",{action:"accept",person:"u1"})',

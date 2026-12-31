@@ -328,6 +328,7 @@ impl Board {
             leader: if m.load.sync { i } else { i ^ 1 },
             fader,
             solo_fader,
+            match_gain: m.load.match_loudness.then_some(1.),
             start_at_zero: who == Actor::Solo && m.start_at_zero,
             ..d.vacated(m.rev)
         };
@@ -380,6 +381,9 @@ impl Board {
         let grid = m.marks.unwrap_or(d.marks);
         grid.validate(x as usize)?;
         d.marks = grid;
+        if let (Some(gain), Some(found)) = (&mut d.match_gain, m.match_gain) {
+            *gain = found;
+        }
         if m.marks.is_some() && d.has_grid.is_some() {
             d.has_grid = Some(true);
             d.no_tempo = false;

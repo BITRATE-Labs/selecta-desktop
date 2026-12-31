@@ -116,6 +116,13 @@ impl Clock {
                 p.joining = false;
                 p.person.live = true;
                 p.send(&Msg::Live(self.now));
+                self.studio_joined = true;
+                if p.person.access != Access::Listener {
+                    // Deleted while this desk was out of reach.
+                    for (id, by) in self.chat.iter().filter_map(|c| Some((c.id, c.deleted?))) {
+                        p.send(&Msg::Annotated(by, Annotation::DeleteChat { id }));
+                    }
+                }
                 self.roster_changed = true;
                 self.dirty = true;
                 return Ok(());
@@ -365,11 +372,27 @@ impl Clock {
                 self.check_library_pair(who, to)?;
                 self.participants[&to].send(&Msg::Library(who, body));
             }
-            Msg::LibraryRequest(owner, side, id, rev) => {
-                self.ask_for_track(who, owner, side, id, rev, None)?;
+            Msg::LibraryRequest(owner, side, id, rev, match_loudness) => {
+                let request = LibraryRequest {
+                    replace: None,
+                    match_loudness,
+                    owner,
+                    id,
+                    rev,
+                    until: self.now + 30 * RATE as u64,
+                };
+                self.ask_for_track(who, side, request)?;
             }
-            Msg::LibraryReplace(owner, side, id, replace) => {
-                self.ask_for_track(who, owner, side, id, replace.before, Some(replace))?;
+            Msg::LibraryReplace(owner, side, id, replace, match_loudness) => {
+                let request = LibraryRequest {
+                    replace: Some(replace),
+                    match_loudness,
+                    owner,
+                    id,
+                    rev: replace.before,
+                    until: self.now + 30 * RATE as u64,
+                };
+                self.ask_for_track(who, side, request)?;
             }
             Msg::LibraryApproval {
                 ticket,
