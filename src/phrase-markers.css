@@ -9,16 +9,6 @@
 .phraseFinding small {
   color: var(--muted);
 }
-.phraseDiamond {
-  display: inline-block;
-  box-sizing: border-box;
-  width: 8px;
-  height: 8px;
-  flex: none;
-  transform: rotate(45deg);
-  background: #0a2130;
-  border: 1.6px solid #64ffcd;
-}
 .editorControls,
 .gridDraft {
   display: flex;
@@ -289,9 +279,6 @@ dialog:has(.editorHeading) .markerBar select {
   position: absolute;
   left: 9px;
   pointer-events: none;
-}
-.markerTitle .phraseDiamond {
-  left: 12px;
 }
 .markerTitle label {
   gap: 12px;

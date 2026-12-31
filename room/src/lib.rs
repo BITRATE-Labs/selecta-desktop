@@ -130,6 +130,14 @@ impl Status {
                 .any(|p| p.role != self.role && p.access != stage::Access::Listener)
         })
     }
+    /// Anybody else is here, DJ or listener, also one whose connection just
+    /// dropped. Before the first roster arrives, assume so.
+    pub fn with_people(&self) -> bool {
+        self.group.as_ref().map_or(self.role != Actor::Solo, |g| {
+            !g.people.iter().any(|p| p.role == self.role)
+                || g.people.iter().any(|p| p.role != self.role)
+        })
+    }
     /// See `stage::View::stalled_ms`.
     pub fn stalled(&self) -> Duration {
         let ms = self.group.as_ref().map_or(0, |g| g.stalled_ms);

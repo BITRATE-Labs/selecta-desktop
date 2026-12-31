@@ -30,7 +30,7 @@ row to the agent's command check at Full and fails when the answer differs.
 | `snapshot` | route | `GET /state` reads the same desk without draining the screen's levels. `POST /do` is refused. |
 | `library` | route | `GET /library` searches it, without file paths. |
 | `analysis` | route | `GET /track/{id}?analysis=1` measures a loaded track and never saves. |
-| `visuals` | route | `GET /visuals` and `POST /scene`, through the window. `status` in `GET /visuals`, and `visuals` in `GET /state`, say whether they are on screen in OBS. `output` there, and `visuals_output`, say who draws them. |
+| `visuals` | route | `GET /visuals` and `POST /scene`, through the window. `POST /visuals` changes the look without it. `status` in `GET /visuals`, and `visuals` in `GET /state`, say whether they are on screen in OBS. `output` there, and `visuals_output`, say who draws them. |
 | `profiles` | refused | Only the DJ chooses a profile or creates a copy of their setup. |
 | `broadcast` | refused | Only the DJ manages broadcast profiles and starts or stops a live stream. |
 | `camera` | refused | Only the DJ turns the webcam on, with a click in **Visuals**. A webcam layer also needs the DJ's own Take. |

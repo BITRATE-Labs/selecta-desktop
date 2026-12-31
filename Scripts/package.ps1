@@ -16,6 +16,8 @@ New-Item -ItemType Directory -Path 'work' -Force | Out-Null
 if (!$Prepared) {
     # Vite and Cargo both read these two from the environment.
     if ($env:SELECTA_BUILD -eq 'release') { & "$PSScriptRoot/usage-values.ps1" -Optional:$WithoutUsageReporting }
+    # 0.8.7 went out with Discord activity switched off because this was empty.
+    if ($env:SELECTA_BUILD -eq 'release' -and $env:SELECTA_DISCORD_APPLICATION_ID -notmatch '^[1-9]\d{16,19}$') { throw 'This release would have no Discord activity. Set SELECTA_DISCORD_APPLICATION_ID (docs/BUILD.md).' }
     $targets = @()
     $runtimes = $null
     $flags = $env:CARGO_ENCODED_RUSTFLAGS

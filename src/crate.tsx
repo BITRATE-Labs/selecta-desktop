@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { ListEdge } from "./list-edge";
 import { columnWidth, type ColumnSizes } from "./column-fit";
 export type { ColumnSizes } from "./column-fit";
@@ -562,7 +563,9 @@ export const CrateRows = memo(function CrateRows({
         <div style={{ height: (rows.length - end) * row }} />
       </div>
       <div className="trackFooter">
-        {!rows.length && !missing && (emptyMessage ?? <p>No tracks</p>)}
+        {!rows.length &&
+          !missing &&
+          (emptyMessage ?? <Empty icon="song" name="No tracks" />)}
         <MissingTracks id={String(pane)} count={missing} />
         {afterRows}
       </div>

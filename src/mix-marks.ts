@@ -17,8 +17,14 @@ import {
   type Badge,
 } from "./discovery.ts";
 import type { MixSnapshot } from "./mix-snapshot.ts";
-type SavedPoint = { at: number; offMaster?: true; mix?: MixSnapshot };
-export type Group = (SavedPoint & { id: string })[];
+type SavedPoint = {
+  at: number;
+  offMaster?: true;
+  mix?: MixSnapshot;
+  favorite?: true;
+};
+/** One mark. Every point has the time of the press, in milliseconds. */
+export type Group = (SavedPoint & { id: string; when?: number })[];
 export type Tag = SavedPoint & {
   color: string;
   group: number;
@@ -52,9 +58,10 @@ export function capture(
 }
 // A second press inside a phrase only adds another mark when the mix
 // changed. Time and momentary meter levels move even with hands off.
+const passing = new Set(["pos", "peak", "when", "favorite"]);
 export function markKey(group: Group) {
   return JSON.stringify(group, (key, value) =>
-    key === "pos" || key === "peak" ? undefined : value,
+    passing.has(key) ? undefined : value,
   );
 }
 
@@ -110,6 +117,7 @@ export function activeTags(
         at: p.at,
         offMaster: p.offMaster,
         mix: p.mix,
+        favorite: p.favorite,
         color,
         group: index,
         key,
@@ -165,11 +173,13 @@ function paceFit(bpm: number, song: Song) {
 
 function pairingScore(
   marks: number | undefined,
+  favorite: boolean,
   live: number,
   paired: boolean,
   practice: boolean,
 ) {
-  if (marks) return marks * 80;
+  // Key, tempo and style add up to about 110. No plain mark passes a favorite.
+  if (marks) return marks * 80 + (favorite ? 200 : 0);
   if (live) return 46 + Math.min(12, (live - 1) * 4);
   if (paired) return 36;
   return practice ? 18 : 0;
@@ -219,6 +229,7 @@ function partnersOf(
   discovery?: Discovery,
 ) {
   const matches = new Map<string, number>();
+  const favorites = new Set<string>();
   // Keep every marked cue available for recall. Only suggest pairings
   // between tracks that were routed to master together.
   const audible = groups.map((group) => group.filter((p) => !p.offMaster));
@@ -226,8 +237,10 @@ function partnersOf(
     const count = new Set(g.filter((p) => loaded.has(p.id)).map((p) => p.id))
       .size;
     if (count)
-      for (const p of g)
+      for (const p of g) {
         matches.set(p.id, Math.max(matches.get(p.id) ?? 0, count));
+        if (p.favorite) favorites.add(p.id);
+      }
   }
   const partners = new Set<string>();
   for (const [a, b] of recorded) {
@@ -247,13 +260,17 @@ function partnersOf(
     const live = pairings?.live.get(id) ?? 0;
     const practiced = !live && !!pairings?.practice.has(id);
     const double = partners.has(id);
+    const favorite = favorites.has(id);
     return {
       marked: !!marks,
+      favorite,
       double,
       live,
       practiced,
       reason: link?.reason,
-      score: pairingScore(marks, live, double, practiced) + (link?.score ?? 0),
+      score:
+        pairingScore(marks, favorite, live, double, practiced) +
+        (link?.score ?? 0),
     };
   };
 }
@@ -361,7 +378,7 @@ function describeMatch(
 ) {
   const { relation, credit, style, energy } = fit;
   return [
-    p.marked && "Marked mix",
+    p.marked && (p.favorite ? "Favorite mix" : "Marked mix"),
     p.live > 0 && "Played together live",
     p.practiced && "Practiced together",
     !p.live && p.double && "Recorded double",
@@ -384,6 +401,7 @@ function matchBadge(
   hint: Chance | undefined,
   debut: boolean,
 ): Badge | undefined {
+  if (p.favorite) return "favorite";
   if (p.marked) return hint?.badge;
   if (pair) return "delayed";
   if (p.live) return "livePair";
@@ -439,9 +457,15 @@ export function recommend(
     const week = dateRange("7", now),
       month = dateRange("30", now);
     const marked = new Set(groups.flatMap((group) => group.map((p) => p.id)));
+    const favorites = new Set(
+      groups.flatMap((group) =>
+        group.flatMap((p) => (p.favorite ? [p.id] : [])),
+      ),
+    );
     const paired = new Set(recorded.flat());
     function openingScore(s: Song) {
       const id = s.recordingId ?? s.id;
+      if (favorites.has(id)) return 5;
       if (marked.has(id)) return 4;
       if (paired.has(id)) return 3;
       if (matchesDate(s, "released", week)) return 2;
@@ -463,9 +487,11 @@ export function recommend(
             "Released in the last 7 days",
             "Recorded double",
             "Marked mix",
+            "Favorite mix",
           ][score],
         );
       const badge =
+        (score === 5 ? "favorite" : undefined) ??
         assess?.(s, false, score >= 3).badge ??
         (debut(s.recordingId ?? s.id) ? "debut" : undefined);
       if (badge) badges.set(s.id, badge);

@@ -80,6 +80,10 @@ pub(super) fn serve<S: Source>(
             shared.clips.fetch_sub(one, Ordering::AcqRel);
             sent
         }
+        ("dj", logo) => match source.upgrade().and_then(|desk| desk.dj(logo)) {
+            Some(picture) => reply(&mut stream, "200 OK", picture.mime, &picture.bytes),
+            None => missing(&mut stream),
+        },
         ("wave" | "cover", _) => track(&mut stream, source, head, tail),
         _ => file(&mut stream, shared, head, tail),
     }
@@ -313,6 +317,7 @@ fn read_state<S: Source>(
     if let Some(object) = state.as_object_mut() {
         object.remove("sound");
         object.insert("limit_flashing".into(), json!(desk.limit_flashing()));
+        object.insert("black".into(), json!(desk.black()));
         object.insert("logo".into(), (*desk.logo()).clone());
         object.insert("director".into(), (*desk.director()).clone());
         // A skipped mixer snapshot can reuse the last packet. Lighting
