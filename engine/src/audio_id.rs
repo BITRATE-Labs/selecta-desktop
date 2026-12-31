@@ -9,12 +9,16 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{io::Read, path::Path};
+use std::{
+    fs::File,
+    io::{self, BufReader, Read, Seek, SeekFrom},
+    path::Path,
+};
 use symphonia::core::{
     audio::AudioBufferRef,
     codecs::{CODEC_TYPE_MP3, DecoderOptions},
     formats::FormatOptions,
-    io::MediaSourceStream,
+    io::{MediaSource, MediaSourceStream},
     meta::MetadataOptions,
     probe::Hint,
 };
@@ -36,12 +40,14 @@ pub struct AudioFacts {
     pub bitrate_kbps: Option<u32>,
 }
 
-// ponytail: the whole file sits in memory, one at a time. Stream it if
+const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
+// ponytail: an MP3 sits in memory, one at a time. Read it in blocks if
 // recordings near this limit become common.
-const MAX_FILE: u64 = 1024 * 1024 * 1024;
+const MAX_MP3: u64 = 1024 * 1024 * 1024;
 
-pub fn audio_facts(path: &Path) -> Result<AudioFacts> {
-    identify(read(path, &|| true)?, &|| true)
+/// Stops when `current` turns false.
+pub fn audio_facts(path: &Path, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
+    identify(File::open(path)?, current)
 }
 
 /// Whether `sound` can name this file. AAC, ALAC and the rest stay known by
@@ -63,15 +69,12 @@ pub fn has_sound(path: &Path) -> bool {
 /// turns false.
 pub fn sound(path: &Path, edit: Id, current: &dyn Fn() -> bool) -> Result<String> {
     ensure!(has_sound(path), "This format has no audio name yet");
-    let bytes = read(path, current)?;
-    let copy =
-        (!matches!(bytes.get(..4), Some(b"RIFF" | b"FORM" | b"fLaC"))).then(|| bytes.clone());
-    let facts = identify(bytes, current)?;
+    let facts = identify(File::open(path)?, current)?;
     ensure!(facts.file_sha == edit.to_string(), "This file has changed");
     // The PCM hash covers every sample, so it fixes the length too.
-    let (start, frames) = match copy {
-        Some(bytes) => mp3_range(bytes, current)?,
-        None => (0, 0),
+    let (start, frames) = match facts.audio_domain {
+        "mp3" => mp3_range(File::open(path)?, current)?,
+        _ => (0, 0),
     };
     Ok(format!(
         "{}/{}/{}/{}/{start}/{frames}/{}",
@@ -83,32 +86,33 @@ pub fn sound(path: &Path, edit: Id, current: &dyn Fn() -> bool) -> Result<String
     ))
 }
 
-fn read(path: &Path, current: &dyn Fn() -> bool) -> Result<Vec<u8>> {
-    let size = path.metadata()?.len();
-    ensure!(size <= MAX_FILE, "This file is larger than 1 GiB");
-    let mut file = std::fs::File::open(path)?.take(MAX_FILE);
-    let mut bytes = Vec::with_capacity(size as usize);
-    while file.by_ref().take(CHUNK as u64).read_to_end(&mut bytes)? > 0 {
-        ensure!(current(), STOPPED);
-    }
-    Ok(bytes)
-}
-
 const CHUNK: usize = 1 << 20;
 const STOPPED: &str = "Stopped reading this file";
-fn update(hash: &mut Sha256, bytes: &[u8], current: &dyn Fn() -> bool) -> Result<()> {
-    for part in bytes.chunks(CHUNK) {
+/// Pass on `len` bytes from `at`, in blocks of whole samples of `unit` bytes.
+fn blocks(
+    file: &mut File,
+    (at, len): (u64, u64),
+    unit: usize,
+    current: &dyn Fn() -> bool,
+    mut each: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    file.seek(SeekFrom::Start(at))?;
+    let mut buf = vec![0; CHUNK / unit * unit];
+    let mut left = len;
+    while left > 0 {
         ensure!(current(), STOPPED);
-        hash.update(part);
+        let part = left.min(buf.len() as u64) as usize;
+        file.read_exact(&mut buf[..part])?;
+        each(&buf[..part])?;
+        left -= part as u64;
     }
     Ok(())
 }
 
 /// Samples the player skips at the start, and those it plays. Reads packet
 /// headers without decoding.
-fn mp3_range(bytes: Vec<u8>, current: &dyn Fn() -> bool) -> Result<(u64, u64)> {
-    let source = Box::new(std::io::Cursor::new(bytes));
-    let format = crate::track::probe_source(source, Path::new("audio.mp3"))?.format;
+fn mp3_range(file: File, current: &dyn Fn() -> bool) -> Result<(u64, u64)> {
+    let format = crate::track::probe_source(Box::new(file), Path::new("audio.mp3"))?.format;
     let track = format
         .default_track()
         .filter(|t| t.codec_params.codec == CODEC_TYPE_MP3)
@@ -124,23 +128,48 @@ fn mp3_range(bytes: Vec<u8>, current: &dyn Fn() -> bool) -> Result<(u64, u64)> {
     Ok((start, frames))
 }
 
-fn identify(bytes: Vec<u8>, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
+/// Where an ID3v2 tag at the start of a file ends.
+fn tag_end(head: &[u8]) -> usize {
+    // Not masked, to match the website on a malformed size.
+    let size = head[6..10]
+        .iter()
+        .fold(0usize, |n, b| (n << 7) | usize::from(*b));
+    10 + size + if head[5] & 0x10 != 0 { 10 } else { 0 }
+}
+
+fn identify(mut file: File, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
+    let size = file.metadata()?.len();
+    ensure!(size <= MAX_FILE, "This file is larger than 4 GiB");
     let mut whole = Sha256::new();
-    update(&mut whole, &bytes, current)?;
-    let file_sha = hex::encode(whole.finalize());
-    ensure!(bytes.len() >= 12, "This file is too short to be music");
-    let mut facts = match (&bytes[..4], &bytes[8..12]) {
-        (b"RIFF", b"WAVE") => wav(&bytes, current)?,
-        (b"FORM", b"AIFF" | b"AIFC") => aiff(&bytes, current)?,
-        (b"fLaC", _) => flac(bytes, current)?,
-        _ if bytes.starts_with(b"ID3") || (bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0) => {
-            mp3(&bytes, current)?
+    blocks(&mut file, (0, size), 1, current, |part| {
+        whole.update(part);
+        Ok(())
+    })?;
+    ensure!(size >= 12, "This file is too short to be music");
+    let mut facts = recording(file, size, current)?;
+    facts.file_sha = hex::encode(whole.finalize());
+    Ok(facts)
+}
+/// All but the name of the exact file.
+fn recording(mut file: File, size: u64, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
+    let head = prefix(&mut file, 0, 12)?;
+    match (&head[..4], &head[8..12]) {
+        (b"RIFF", b"WAVE") => wav(&mut file, size, current),
+        (b"FORM", kind @ (b"AIFF" | b"AIFC")) => aiff(&mut file, size, kind == b"AIFC", current),
+        (b"fLaC", _) => flac(file, 0, current),
+        _ if head.starts_with(b"ID3") => {
+            // Some programs put this tag in front of a FLAC file too.
+            let start = tag_end(&head) as u64;
+            if prefix(&mut file, start, 4)? == b"fLaC" {
+                flac(file, start, current)
+            } else {
+                mp3(file, size, current)
+            }
         }
+        _ if head[0] == 0xff && head[1] & 0xe0 == 0xe0 => mp3(file, size, current),
         // AAC and ALAC files are left out: a wrong name would be permanent.
         _ => bail!("Selecta can add WAV, AIFF, FLAC and MP3 files"),
-    };
-    facts.file_sha = file_sha;
-    Ok(facts)
+    }
 }
 
 struct Pcm {
@@ -180,81 +209,85 @@ fn number<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N]> {
         .and_then(|b| b.try_into().ok())
         .context("This audio file is incomplete")
 }
+/// Up to `len` bytes from `at`, fewer at the end of the file.
+fn prefix(file: &mut File, at: u64, len: u64) -> Result<Vec<u8>> {
+    let mut bytes = vec![];
+    file.seek(SeekFrom::Start(at))?;
+    file.take(len).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+/// Where the bodies of two named chunks start, and how much of each is there.
 /// Both containers pad an odd chunk without counting the pad byte.
-fn chunks(bytes: &[u8], little: bool) -> impl Iterator<Item = (&[u8], &[u8])> {
+fn find_chunks(
+    file: &mut File,
+    size: u64,
+    little: bool,
+    wanted: [&[u8; 4]; 2],
+    current: &dyn Fn() -> bool,
+) -> Result<[Option<(u64, u64)>; 2]> {
+    let mut found = [None; 2];
     let mut at = 12;
-    std::iter::from_fn(move || {
-        let head = bytes.get(at..at + 8)?;
-        let raw = head[4..].try_into().unwrap();
-        let size = if little {
+    file.seek(SeekFrom::Start(at))?;
+    let mut file = BufReader::new(file);
+    while at + 8 <= size && found.contains(&None) {
+        ensure!(current(), STOPPED);
+        let mut head = [0; 8];
+        file.read_exact(&mut head)?;
+        let raw = number(&head, 4)?;
+        let length = u64::from(if little {
             u32::from_le_bytes(raw)
         } else {
             u32::from_be_bytes(raw)
-        } as usize;
+        });
         let start = at + 8;
-        at = start + size + size % 2;
-        Some((
-            &head[..4],
-            &bytes[start..start.saturating_add(size).min(bytes.len())],
-        ))
-    })
+        for (slot, name) in found.iter_mut().zip(wanted) {
+            if head[..4] == *name {
+                *slot = Some((start, length.min(size - start)));
+            }
+        }
+        let skip = length + length % 2;
+        at = start + skip;
+        file.seek_relative(skip as i64)?;
+    }
+    Ok(found)
 }
 
 /// Hash integer samples in the canonical form. `raw` holds whole samples in a
 /// container of `spec.width()` bytes, with any spare low bits at zero.
-fn canonical(
-    hash: &mut Sha256,
-    raw: &[u8],
-    spec: &Pcm,
-    big: bool,
-    unsigned: bool,
-    current: &dyn Fn() -> bool,
-) -> Result<()> {
+fn canonical(hash: &mut Sha256, raw: &[u8], spec: &Pcm, big: bool, unsigned: bool) -> Result<()> {
     let width = spec.width();
     let shift = width as u32 * 8 - spec.bits;
     if !(big && width > 1) && !unsigned && shift == 0 {
-        return update(hash, raw, current);
+        hash.update(raw);
+        return Ok(());
     }
     ensure!(!unsigned || width == 1, "Unsupported sample format");
-    let mut out = Vec::with_capacity(1 << 20);
-    for part in raw.chunks((1 << 20) / width * width) {
-        ensure!(current(), STOPPED);
-        out.clear();
-        for sample in part.chunks_exact(width) {
-            let mut wide = [0u8; 4];
-            // Sit at the top of an i32 so the shift down keeps the sign.
-            for (i, slot) in wide[4 - width..].iter_mut().enumerate() {
-                *slot = sample[if big { width - 1 - i } else { i }];
-            }
-            if unsigned {
-                wide[3] ^= 0x80;
-            }
-            let value = i32::from_le_bytes(wide) >> (32 - width as u32 * 8);
-            ensure!(
-                value & ((1i32 << shift) - 1) == 0,
-                "This file's samples don't match its stated bit depth"
-            );
-            out.extend_from_slice(&(value >> shift).to_le_bytes()[..width]);
+    let mut out = Vec::with_capacity(raw.len());
+    for sample in raw.chunks_exact(width) {
+        let mut wide = [0u8; 4];
+        // Sit at the top of an i32 so the shift down keeps the sign.
+        for (i, slot) in wide[4 - width..].iter_mut().enumerate() {
+            *slot = sample[if big { width - 1 - i } else { i }];
         }
-        hash.update(&out);
+        if unsigned {
+            wide[3] ^= 0x80;
+        }
+        let value = i32::from_le_bytes(wide) >> (32 - width as u32 * 8);
+        ensure!(
+            value & ((1i32 << shift) - 1) == 0,
+            "This file's samples don't match its stated bit depth"
+        );
+        out.extend_from_slice(&(value >> shift).to_le_bytes()[..width]);
     }
+    hash.update(&out);
     Ok(())
 }
 
-fn wav(bytes: &[u8], current: &dyn Fn() -> bool) -> Result<AudioFacts> {
-    let (mut fmt, mut data) = (None, None);
-    for (id, body) in chunks(bytes, true) {
-        match id {
-            b"fmt " => fmt = Some(body),
-            b"data" => data = Some(body),
-            _ => {}
-        }
-        if fmt.is_some() && data.is_some() {
-            break;
-        }
-    }
-    let fmt = fmt.context("This WAV file has no format")?;
-    let data = data.context("This WAV file has no audio")?;
+fn wav(file: &mut File, size: u64, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
+    let [fmt, data] = find_chunks(file, size, true, [b"fmt ", b"data"], current)?;
+    let (at, len) = fmt.context("This WAV file has no format")?;
+    let fmt = &prefix(file, at, len.min(64))?;
+    let (at, len) = data.context("This WAV file has no audio")?;
     let short = |at| number(fmt, at).map(u16::from_le_bytes);
     let declared = short(0)?;
     let extensible = declared == 0xfffe;
@@ -285,54 +318,47 @@ fn wav(bytes: &[u8], current: &dyn Fn() -> bool) -> Result<AudioFacts> {
     );
     let held = container.div_ceil(8) as usize;
     let frame = held * spec.channels as usize;
-    let data = &data[..data.len() - data.len() % frame];
-    let frames = (data.len() / frame) as u64;
+    let frames = len / frame as u64;
     ensure!(frames > 0, "This WAV file has no audio");
     let mut hash = domain(if float { "pcmFloat" } else { "pcm" });
-    if float {
-        update(&mut hash, data, current)?;
-    } else {
-        // 24 bits in a 32-bit container is the same master as packed 24-bit.
-        let spare = held - spec.width();
+    // 24 bits in a 32-bit container is the same master as packed 24-bit.
+    let spare = held - spec.width();
+    let samples = (at, frames * frame as u64);
+    blocks(file, samples, held, current, |part| {
+        if float {
+            hash.update(part);
+            return Ok(());
+        }
         let narrow: Vec<u8>;
-        let samples = if spare == 0 {
-            data
+        let part = if spare == 0 {
+            part
         } else {
             ensure!(
-                data.chunks_exact(held)
+                part.chunks_exact(held)
                     .all(|s| s[..spare].iter().all(|b| *b == 0)),
                 "This file's samples don't match its stated bit depth"
             );
-            narrow = data
+            narrow = part
                 .chunks_exact(held)
                 .flat_map(|s| s[spare..].iter().copied())
                 .collect();
             &narrow
         };
         // WAV is unsigned below nine bits and signed above.
-        canonical(&mut hash, samples, &spec, false, spec.bits <= 8, current)?;
-    }
+        canonical(&mut hash, part, &spec, false, spec.bits <= 8)
+    })?;
     Ok(spec.facts("wav", float, hash, frames))
 }
 
-fn aiff(bytes: &[u8], current: &dyn Fn() -> bool) -> Result<AudioFacts> {
-    let (mut comm, mut sound) = (None, None);
-    for (id, body) in chunks(bytes, false) {
-        match id {
-            b"COMM" => comm = Some(body),
-            b"SSND" => sound = Some(body),
-            _ => {}
-        }
-        if comm.is_some() && sound.is_some() {
-            break;
-        }
-    }
-    let comm = comm.context("This AIFF file has no format")?;
-    let sound = sound.context("This AIFF file has no audio")?;
-    let little = match (&bytes[8..12], comm.get(18..22)) {
+fn aiff(file: &mut File, size: u64, aifc: bool, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
+    let [comm, sound] = find_chunks(file, size, false, [b"COMM", b"SSND"], current)?;
+    let (at, len) = comm.context("This AIFF file has no format")?;
+    let comm = &prefix(file, at, len.min(64))?;
+    let (at, len) = sound.context("This AIFF file has no audio")?;
+    let little = match (aifc, comm.get(18..22)) {
         // Common macOS exports store little-endian samples in an AIFF file.
-        (b"AIFC", Some(b"sowt")) => true,
-        (b"AIFC", Some(b"NONE") | None) | (b"AIFF", _) => false,
+        (true, Some(b"sowt")) => true,
+        (true, Some(b"NONE") | None) | (false, _) => false,
         _ => bail!("This AIFF file is compressed"),
     };
     // An 80-bit float with an explicit integer bit.
@@ -348,28 +374,56 @@ fn aiff(bytes: &[u8], current: &dyn Fn() -> bool) -> Result<AudioFacts> {
         spec.channels > 0 && spec.rate > 0 && (1..=32).contains(&spec.bits),
         "Unsupported sample format"
     );
-    let offset = u32::from_be_bytes(number(sound, 0)?) as usize;
-    let sound = sound
-        .get(8usize.saturating_add(offset)..)
-        .filter(|s| !s.is_empty())
-        .context("This AIFF file is incomplete")?;
-    let frame = spec.width() * spec.channels as usize;
-    let frames = (u32::from_be_bytes(number(comm, 2)?) as usize).min(sound.len() / frame);
+    let offset = prefix(file, at, len.min(4))?;
+    let skip = 8 + u64::from(u32::from_be_bytes(number(&offset, 0)?));
+    ensure!(len > skip, "This AIFF file is incomplete");
+    let frame = spec.width() as u64 * u64::from(spec.channels);
+    let frames = u64::from(u32::from_be_bytes(number(comm, 2)?)).min((len - skip) / frame);
     ensure!(frames > 0, "This AIFF file has no audio");
     let mut hash = domain("pcm");
-    canonical(
-        &mut hash,
-        &sound[..frames * frame],
-        &spec,
-        !little,
-        false,
-        current,
-    )?;
-    Ok(spec.facts("aiff", false, hash, frames as u64))
+    let samples = (at + skip, frames * frame);
+    blocks(file, samples, spec.width(), current, |part| {
+        canonical(&mut hash, part, &spec, !little, false)
+    })?;
+    Ok(spec.facts("aiff", false, hash, frames))
 }
 
-fn flac(bytes: Vec<u8>, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
-    let stream = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+/// A file from `start` on.
+struct Tail {
+    file: File,
+    start: u64,
+}
+impl Tail {
+    fn open(mut file: File, start: u64) -> Result<Self> {
+        file.seek(SeekFrom::Start(start))?;
+        Ok(Self { file, start })
+    }
+}
+impl Read for Tail {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.file.read(buf)
+    }
+}
+impl Seek for Tail {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let to = match to {
+            SeekFrom::Start(n) => SeekFrom::Start(n + self.start),
+            other => other,
+        };
+        Ok(self.file.seek(to)?.saturating_sub(self.start))
+    }
+}
+impl MediaSource for Tail {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.file.metadata().ok()?.len() - self.start)
+    }
+}
+
+fn flac(file: File, start: u64, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
+    let stream = MediaSourceStream::new(Box::new(Tail::open(file, start)?), Default::default());
     let mut hint = Hint::new();
     hint.with_extension("flac");
     let format = symphonia::default::get_probe()
@@ -476,7 +530,14 @@ pub(crate) fn mp3_kind(packet: &[u8]) -> Option<(u32, u32)> {
 }
 /// The frames alone. Tags at either end and the encoder's Xing, Info or VBRI
 /// frame change when someone edits a tag.
-fn mp3(bytes: &[u8], current: &dyn Fn() -> bool) -> Result<AudioFacts> {
+fn mp3(mut file: File, size: u64, current: &dyn Fn() -> bool) -> Result<AudioFacts> {
+    ensure!(size <= MAX_MP3, "This MP3 file is larger than 1 GiB");
+    let mut bytes = Vec::with_capacity(size as usize);
+    blocks(&mut file, (0, size), 1, current, |part| {
+        bytes.extend_from_slice(part);
+        Ok(())
+    })?;
+    let bytes = &bytes[..];
     let mut end = bytes.len();
     if end >= 128 && &bytes[end - 128..end - 125] == b"TAG" {
         end -= 128;
@@ -489,15 +550,7 @@ fn mp3(bytes: &[u8], current: &dyn Fn() -> bool) -> Result<AudioFacts> {
     }
     let mut at = 0;
     if bytes.starts_with(b"ID3") {
-        // Not masked, to match the website on a malformed size.
-        let size = bytes[6..10]
-            .iter()
-            .fold(0usize, |n, b| (n << 7) | usize::from(*b));
-        at = 10 + size + if bytes[5] & 0x10 != 0 { 10 } else { 0 };
-        ensure!(
-            bytes.get(at..at + 4) != Some(b"fLaC"),
-            "Remove the ID3 tag from this FLAC file first"
-        );
+        at = tag_end(bytes);
     }
     while at < end && frame(bytes, at).is_none() {
         at += 1;
@@ -517,7 +570,10 @@ fn mp3(bytes: &[u8], current: &dyn Fn() -> bool) -> Result<AudioFacts> {
         .filter(|a| !a.is_empty())
         .context("This MP3 file has no audio")?;
     let mut hash = domain("mp3");
-    update(&mut hash, audio, current)?;
+    for part in audio.chunks(CHUNK) {
+        ensure!(current(), STOPPED);
+        hash.update(part);
+    }
     let (mut at, mut count, mut samples, mut rates) = (0, 0u64, 0u64, 0u64);
     while at < audio.len() {
         let Some(f) = frame(audio, at) else {
@@ -550,7 +606,54 @@ fn mp3(bytes: &[u8], current: &dyn Fn() -> bool) -> Result<AudioFacts> {
 mod tests {
     use super::*;
     fn identify(bytes: Vec<u8>) -> Result<AudioFacts> {
-        super::identify(bytes, &|| true)
+        let name = format!("selecta-name-{:?}", std::thread::current().id());
+        let path = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        std::fs::write(&path, bytes)?;
+        let facts = audio_facts(&path, &|| true);
+        std::fs::remove_file(path)?;
+        facts
+    }
+    fn named(name: &str, bytes: &[u8]) -> String {
+        let mut hash = domain(name);
+        hash.update(bytes);
+        hex::encode(hash.finalize())
+    }
+    /// Longer than one block, in sample sizes that don't divide it.
+    #[test]
+    fn a_long_recording_has_the_name_of_all_its_samples() {
+        let packed: Vec<u8> = (0..3_000_003u32).map(|n| (n * 7 / 5) as u8).collect();
+        let wide = |spare: &[u8]| -> Vec<u8> {
+            let samples = packed.as_chunks::<3>().0.iter();
+            samples.flat_map(|s| [spare, s].concat()).collect()
+        };
+        let big: Vec<u8> = packed
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|s| [s[2], s[1], s[0]])
+            .collect();
+        // Whole stereo frames only.
+        let name = named("pcm", &packed[..3_000_000]);
+        for file in [
+            wave(1, 24, 24, &packed),
+            wave(0xfffe, 32, 24, &wide(&[0])),
+            form(b"AIFF", 24, b"", &big),
+            form(b"AIFC", 24, b"sowt", &packed),
+        ] {
+            assert_eq!(identify(file).unwrap().audio_sha, name);
+        }
+        let mut dirty = wide(&[0]);
+        let last = dirty.len() - 8;
+        dirty[last] = 1;
+        assert!(identify(wave(0xfffe, 32, 24, &dirty)).is_err());
+        let float = identify(wave(3, 32, 32, &packed)).unwrap();
+        assert_eq!(float.audio_sha, named("pcmFloat", &packed[..3_000_000]));
+        // The data chunk can say more than an interrupted recorder wrote.
+        let mut cut = wave(1, 24, 24, &packed);
+        cut.truncate(cut.len() - 1_000_001);
+        let held = cut.len() - (wave(1, 24, 24, &[]).len());
+        let name = named("pcm", &packed[..held / 6 * 6]);
+        assert_eq!(identify(cut).unwrap().audio_sha, name);
     }
     // Expected values come from the website's own `identify` on these bytes.
     fn chunk(id: &[u8], body: &[u8], big: bool) -> Vec<u8> {

@@ -37,12 +37,24 @@
   text-overflow: ellipsis;
   min-width: 0;
 }
-.vaultBar small.bad {
+.vaultBar small.bad,
+.vaultUsage.bad {
   color: var(--red);
+}
+.vaultUsage {
+  flex: none;
+  white-space: nowrap;
+}
+.vaultBar .vaultUsage::before {
+  content: "· ";
+  color: var(--muted);
 }
 @container (max-width:360px) {
   .vaultBar > svg,
   .vaultBar button[data-id="vault-get-view"] {
     display: none;
+  }
+  .vaultBar .vaultUsage {
+    flex: 0 1 auto;
   }
 }

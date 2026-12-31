@@ -7,6 +7,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { Empty } from "./empty";
 import { useTextScale } from "./display";
 import { Icon, type Glyph } from "./icons";
 import { rankTree } from "./list-search";
@@ -187,7 +188,7 @@ export function PlaylistChoices<T extends PlaylistOption>({
             </button>
           ))}
         </div>
-        {!found.length && <p role="status">{empty}</p>}
+        {!found.length && <Empty small icon="search" name={empty} />}
       </div>
     </div>
   );

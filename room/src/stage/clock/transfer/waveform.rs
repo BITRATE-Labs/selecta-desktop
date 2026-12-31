@@ -5,9 +5,7 @@ use super::*;
 
 impl Peer {
     fn draws_waves(&self) -> bool {
-        let port = self.ports.control.as_ref();
-        self.person.connected
-            && port.is_some_and(|p| p.peer.network.minor >= crate::version::WAVEFORMS)
+        self.person.connected && self.ports.control.is_some()
     }
     /// They miss some of its sound, and so this part of its waveform.
     fn wants_wave(&self, key: Key, part: usize) -> bool {

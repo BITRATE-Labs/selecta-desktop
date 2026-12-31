@@ -56,9 +56,70 @@ const FORMAT: hound::WavSpec = hound::WavSpec {
     bits_per_sample: 32,
     sample_format: hound::SampleFormat::Float,
 };
-type Piece = hound::WavReader<BufReader<File>>;
+type Wav = hound::WavReader<BufReader<File>>;
+enum Piece {
+    Wav(Wav),
+    Packed(Box<pack::Packed>),
+}
+impl Piece {
+    fn duration(&self) -> u32 {
+        match self {
+            Self::Wav(wav) => wav.duration(),
+            Self::Packed(all) => all.frames,
+        }
+    }
+}
 
-/// The stereo mix across its WAV files. A file that is gone, or audio that
+/// The picture of a stretch of sound, and the peak of every second.
+pub(super) struct Wave {
+    stride: usize,
+    samples: Vec<Stereo>,
+    bins: Vec<[u8; 4]>,
+    loud: Vec<f32>,
+    second: u32,
+}
+impl Wave {
+    fn new(stride: usize) -> Self {
+        Self {
+            stride,
+            samples: Vec::with_capacity(stride * 16),
+            bins: Vec::with_capacity(2000),
+            loud: Vec::new(),
+            second: 0,
+        }
+    }
+    /// The overview of a whole recording.
+    pub fn whole(frames: u32) -> Self {
+        Self::new(frames.div_ceil(2000) as usize)
+    }
+    pub fn push(&mut self, frame: Stereo) -> Result<()> {
+        if self.second == 0 {
+            self.loud.push(0.);
+        }
+        self.second = (self.second + 1) % RATE;
+        let peak = self.loud.last_mut().unwrap();
+        *peak = peak.max(frame[0].abs()).max(frame[1].abs());
+        self.samples.push(frame);
+        if self.samples.len() == self.stride * 16 {
+            self.flush()?;
+        }
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<()> {
+        if !self.samples.is_empty() {
+            self.bins
+                .extend(Clip::bands(&self.samples, self.stride, &|| true)?);
+            self.samples.clear();
+        }
+        Ok(())
+    }
+    pub fn finish(mut self) -> Result<(Vec<[u8; 4]>, Vec<f32>)> {
+        self.flush()?;
+        Ok((self.bins, self.loud))
+    }
+}
+
+/// The stereo mix, packed or across its WAV files. A WAV file that is gone, or audio that
 /// ends before the take does, reads as silence: silent files may have been
 /// deleted by hand, and a live take keeps its last silence to itself.
 pub struct RecordingAudio {
@@ -66,12 +127,51 @@ pub struct RecordingAudio {
     frames: u32,
     /// The peak of every second, known once `wave` has read it all.
     loud: Vec<f32>,
+    /// A packed recording comes with its picture.
+    overview: Vec<[u8; 4]>,
 }
 impl RecordingAudio {
     pub fn open(file: File, frames: u64) -> Result<Self> {
         Self::join(vec![Some(Self::piece(file)?)], frames)
     }
+    /// `path` names the WAV file, also where it was packed since.
     pub fn from_path(path: &Path, frames: u64) -> Result<Self> {
+        let packed = || -> Result<Option<Self>> {
+            let [flac, exact] = ["flac", "exact"].map(|e| path.with_extension(e));
+            let Some(mut all) = pack::Packed::open(&flac, &exact)? else {
+                return Ok(None);
+            };
+            ensure!(u64::from(all.frames) == frames, "The recording is damaged");
+            let overview = std::mem::take(&mut all.overview);
+            let loud = std::mem::take(&mut all.loud);
+            let mut audio = Self::join(vec![Some(Piece::Packed(Box::new(all)))], frames)?;
+            (audio.overview, audio.loud) = (overview, loud);
+            Ok(Some(audio))
+        };
+        if let Some(audio) = packed()? {
+            return Ok(audio);
+        }
+        let parts = Self::wav_parts(path, frames)?;
+        // It may have been packed while the files were opened.
+        if parts.iter().any(Option::is_none)
+            && let Some(audio) = packed()?
+        {
+            return Ok(audio);
+        }
+        Self::join(parts, frames)
+    }
+    /// The original, if none of it is missing, and how many files it has.
+    pub(super) fn whole_wav(path: &Path, frames: u64) -> Result<(Self, usize)> {
+        let parts = Self::wav_parts(path, frames)?;
+        let count = parts.len();
+        let all: u64 = parts.iter().flatten().map(|p| p.duration() as u64).sum();
+        ensure!(
+            parts.iter().all(Option::is_some) && all == frames,
+            "The stereo mix is missing or incomplete"
+        );
+        Ok((Self::join(parts, frames)?, count))
+    }
+    fn wav_parts(path: &Path, frames: u64) -> Result<Vec<Option<Piece>>> {
         // Each file is full to within one block of the writer.
         let full = PIECE_FRAMES - (8 * BLOCK) as u64;
         let mut parts = Vec::new();
@@ -100,7 +200,7 @@ impl RecordingAudio {
                 break;
             }
         }
-        Self::join(parts, frames)
+        Ok(parts)
     }
     fn piece(file: File) -> Result<Piece> {
         let reader = hound::WavReader::new(BufReader::with_capacity(128 * 1024, file))?;
@@ -108,7 +208,7 @@ impl RecordingAudio {
             reader.spec() == FORMAT,
             "The stereo mix is missing or incomplete"
         );
-        Ok(reader)
+        Ok(Piece::Wav(reader))
     }
     fn join(mut parts: Vec<Option<Piece>>, frames: u64) -> Result<Self> {
         let frames = u32::try_from(frames)?;
@@ -136,6 +236,7 @@ impl RecordingAudio {
             parts,
             frames,
             loud: Vec::new(),
+            overview: Vec::new(),
         })
     }
     /// Where the last saved file ends. Only silence follows.
@@ -225,6 +326,21 @@ impl RecordingAudio {
         range: std::ops::Range<u32>,
         visit: &mut impl FnMut(u32, Stereo) -> Result<()>,
     ) -> Result<()> {
+        let reader = match reader {
+            Piece::Wav(wav) => wav,
+            Piece::Packed(all) => {
+                let mut at = range.start;
+                while at < range.end {
+                    let block = all.from(at - offset)?;
+                    let n = block.len().min((range.end - at) as usize);
+                    for (s, n) in block[..n].iter().zip(at..) {
+                        visit(n, *s)?;
+                    }
+                    at += n as u32;
+                }
+                return Ok(());
+            }
+        };
         reader.seek(range.start - offset)?;
         let mut samples = reader.samples::<f32>();
         for n in range {
@@ -274,7 +390,18 @@ impl RecordingAudio {
         }
         Ok(())
     }
+    /// Append up to `count` frames.
+    pub(super) fn load(&mut self, at: u32, count: usize, out: &mut Vec<Stereo>) -> Result<()> {
+        let end = at.saturating_add(count as u32).min(self.frames);
+        self.scan(at, end, |_, s| {
+            out.push(s);
+            Ok(())
+        })
+    }
     pub fn wave(&mut self, start: u32, end: u32) -> Result<Vec<[u8; 4]>> {
+        if start == 0 && end == self.frames && !self.overview.is_empty() {
+            return Ok(self.overview.clone());
+        }
         ensure!(
             start < end && end <= self.frames,
             "Choose a section of this recording"
@@ -283,29 +410,13 @@ impl RecordingAudio {
     }
     /// Part of a wave: one bin for every `stride` frames.
     pub fn bins(&mut self, start: u32, end: u32, stride: usize) -> Result<Vec<[u8; 4]>> {
-        let whole = start == 0 && end == self.frames;
-        let mut loud: Vec<f32> = Vec::new();
-        let mut result = Vec::with_capacity(2000);
-        let mut samples = Vec::with_capacity(stride * 16);
-        self.scan(start, end, |n, frame| {
-            if whole {
-                if n % RATE == 0 {
-                    loud.push(0.);
-                }
-                let peak = loud.last_mut().unwrap();
-                *peak = peak.max(frame[0].abs()).max(frame[1].abs());
-            }
-            samples.push(frame);
-            if samples.len() == stride * 16 || n + 1 == end {
-                result.extend(Clip::bands(&samples, stride, &|| true)?);
-                samples.clear();
-            }
-            Ok(())
-        })?;
-        if whole {
+        let mut wave = Wave::new(stride);
+        self.scan(start, end, |_, frame| wave.push(frame))?;
+        let (bins, loud) = wave.finish()?;
+        if start == 0 && end == self.frames {
             self.loud = loud;
         }
-        Ok(result)
+        Ok(bins)
     }
     /// The loudest sample of the clip after its fades, or full scale. Once
     /// the overview is known, only loud seconds at an edge or in a fade are
@@ -374,6 +485,29 @@ impl RecordingAudio {
         );
         for sample in check.samples::<f32>() {
             ensure!(sample?.is_finite(), "Invalid sample in the exported WAV");
+        }
+        Ok(())
+    }
+    /// The whole mix as float WAV. Past the 4 GB one file can hold, the rest
+    /// goes to `-2.wav` and on. Each appears under its name once complete.
+    pub fn save_wav(&mut self, path: &Path) -> Result<()> {
+        let name = path.file_stem().context("Missing file name")?;
+        let name = name.to_string_lossy();
+        // The first one last: with it, the others are there too.
+        for start in (0..self.frames).step_by(PIECE_FRAMES as usize).rev() {
+            let part = match start / PIECE_FRAMES as u32 {
+                0 => path.to_owned(),
+                n => path.with_file_name(format!("{name}-{}.wav", n + 1)),
+            };
+            let tmp = part.with_extension("tmp");
+            let _ = fs::remove_file(&tmp);
+            let end = start.saturating_add(PIECE_FRAMES as u32).min(self.frames);
+            let saved = self.write_master(start, end, &tmp);
+            if saved.is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
+            saved?;
+            fs::rename(tmp, part)?;
         }
         Ok(())
     }

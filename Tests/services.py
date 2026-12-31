@@ -54,7 +54,7 @@ second=run_desktops(root,app,["review"],"connections",{},timeout=60)["review"]
 assert first["ok"] and second["ok"] and second["removed"] and first["staleBlocked"]
 assert first["room"]["width"]==64 and first["room"]["network"]==first["build"]["network"]
 assert first["playlist"]==second["playlist"]
-assert first["setReview"]=={"url":"https://sandbox.vrdex.net/phantom-ridge/events/practice-lagoon#set-slot-1","staleRejected":4,"observation":False,"sharedRows":1}
+assert first["setReview"]=={"url":"https://vrdex.net/phantom-ridge/events/practice-lagoon#set-slot-1","staleRejected":4,"observation":False,"sharedRows":1}
 assert first["beatport"]=={"afterLink":4,"afterUnlink":3,"afterChoosingExisting":4}
 demo=read(app/"Crate"/"crate.json")
 assert first["playlist"]["ids"]==[demo[i]["id"] for i in (0,1,0)]

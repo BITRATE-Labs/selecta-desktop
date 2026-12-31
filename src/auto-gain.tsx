@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { act, slide, type Levels, type MasterBus, type Snapshot } from "./api";
+import { withPeople } from "./room-control";
 import { Icon } from "./icons";
 import { Amount, AutoGainMeter, riderStatus, Strip } from "./output-strip";
 
@@ -131,7 +132,7 @@ function Timing({ m, send }: Chain) {
         id="bus-rider-max"
         min={0}
         max={12}
-        home={1}
+        home={2}
         v={m.rider_max}
         set={send("rider_max")}
       />
@@ -161,7 +162,7 @@ function CompressorControls({
         min={lift ? -54 : -42}
         max={0}
         unit=" dBFS"
-        home={lift ? -36 : -1}
+        home={lift ? -22 : -6}
         v={lift ? m.lift_threshold : m.threshold}
         set={send(lift ? "lift_threshold" : "threshold")}
       />
@@ -182,7 +183,7 @@ function CompressorControls({
           label="Max boost"
           min={0}
           max={12}
-          home={1}
+          home={2}
           v={m.lift_max}
           set={send("lift_max")}
         />
@@ -460,7 +461,7 @@ export function AutoGain({
               {...chain}
               confirm={confirm}
               ask={ask}
-              group={!!s.room?.group}
+              group={withPeople(s.room)}
             />
           </div>
           <div>

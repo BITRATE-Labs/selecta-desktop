@@ -118,7 +118,10 @@ function mixerPosition(
 function heldTempo(s: Snapshot, target: string) {
   const [side, name] = target.split(".");
   const d = (s.plan ?? s.view.board).decks["abcdefgh".indexOf(side)];
-  if (name === "pitch" && d?.held_bpm != null)
+  if (name !== "pitch") return;
+  // On the way back to its own tempo the deck waits at zero already.
+  if (d?.returning) return 0.5;
+  if (d?.held_bpm != null)
     return (((d.held_bpm / d.marks.bpm - 1) * 100) / d.range + 1) / 2;
 }
 
@@ -194,9 +197,19 @@ export class Pickup {
   private positions = new Map<string, Position>();
   private reassigned = new Set<string>();
   private muted = new Set<string>();
-  softwareMove(change: unknown, pickup: boolean) {
+  // Decks that just went back to their own tempo. The board can still show
+  // the old place for a moment.
+  private returned = new Map<string, number>();
+  softwareMove(change: unknown, pickup: boolean, at = performance.now()) {
     const c = change as FaderMove | undefined;
     if (!c || !Number.isInteger(c.side) || c.side < 0 || c.side >= 8) return;
+    if (c.op === "reset_pitch" || c.op === "tempo_lock") {
+      const pitch = "abcdefgh"[c.side] + ".pitch",
+        prior = this.positions.get(pitch);
+      if (prior) Object.assign(prior, { waiting: true, pending: [] });
+      this.returned.set(pitch, at);
+      return;
+    }
     const key = "abcdefgh"[c.side] + ".fader";
     if (pickup && mutesFader(c)) {
       const prior = this.positions.get(key);
@@ -272,7 +285,12 @@ export class Pickup {
     if (!continuous.has(target)) return true;
     if (!Number.isFinite(value) || value < 0 || value > 1) return false;
     const now = reachable(s, at);
-    const live = software(s, target, s.plan ?? s.view.board) ?? NaN;
+    const back = at - (this.returned.get(target) ?? -Infinity) < lag;
+    if (!back) this.returned.delete(target);
+    const live = back
+      ? 0.5
+      : (software(s, target, s.plan ?? s.view.board) ?? NaN);
+    const held = back ? 0.5 : heldTempo(s, target);
     if (this.muted.has(target)) {
       const waiting = !near(value, 0);
       if (!waiting) {
@@ -290,12 +308,15 @@ export class Pickup {
     const prior = this.positions.get(target);
     const acquired = !!prior && !prior.waiting && tracks(prior, live, now);
     const take =
-      !this.catches(s, target) ||
+      (!back && !this.catches(s, target)) ||
       acquired ||
       near(value, live) ||
-      crossedTarget(prior, live, value, heldTempo(s, target));
+      crossedTarget(prior, live, value, held);
     const pending = pendingMoves(prior, live, now, take, acquired);
-    if (take) this.reassigned.delete(target);
+    if (take) {
+      this.reassigned.delete(target);
+      this.returned.delete(target);
+    }
     this.positions.set(target, {
       value,
       target: live,

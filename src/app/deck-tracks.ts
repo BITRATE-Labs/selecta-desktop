@@ -6,9 +6,9 @@ import {
   type Review,
   type Library,
   complain,
-  roomTrack,
   incoming,
 } from "../api";
+import { cardTrack } from "../enrichment";
 import { isComputer } from "../computer-rows";
 import { draggedRow, draggedVaultTrack } from "../track-drag";
 import { deckTrack } from "../deck-drop";
@@ -58,7 +58,7 @@ export function deckSongs(
     const track =
       (!file || file.unavailable || (review && card?.masked)) &&
       card?.id === d.id
-        ? roomTrack(card, d)
+        ? cardTrack(card, d)
         : file;
     if (!review || !track) return track;
     return reviewTrack(track, meta, review, d, i);

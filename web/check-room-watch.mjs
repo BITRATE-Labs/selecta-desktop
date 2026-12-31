@@ -138,10 +138,10 @@ export async function checkWatch({
 
   async function checkWelcome(p, sees, open) {
     check(
-      await p.evaluate(`document.querySelector('.deck') &&
+      await p.evaluate(`document.querySelector('.viewer') &&
         document.querySelectorAll("dialog[open]").length === 1 &&
         !document.querySelector('.listenPage, [data-id=join-dj]')`),
-      "Expected the DJ view with one welcome",
+      "Expected the deck view with one welcome",
     );
     const offer = open === "request" || open === "watch";
     if (offer) {
@@ -239,8 +239,8 @@ export async function checkWatch({
     await stillHere();
     check(
       await p.evaluate(`watchCheck.dialogs.size === 1 && watchCheck.prompts.length === 0 &&
-        !!document.querySelector(".deck") &&
-        !document.querySelector("dialog[open], .listenPage, [data-id=join-dj], [data-id=enable-sound]")`),
+        !!document.querySelector(".viewerDeck") &&
+        !document.querySelector("dialog[open], .listenPage, .crate, [data-id=join-dj], [data-id=enable-sound]")`),
       "The listener left the decks or received another prompt",
     );
     check(!requests().length, "A viewer asked the host to DJ");
@@ -294,6 +294,7 @@ export async function checkWatch({
   await visit("open-watch", origin + "/j/" + code, { open: "watch" });
   await visit("open-request", origin + "/j/" + code, { open: "request" });
   await visit("watch-fragment", origin + "/#" + code, { escape: true });
+  await visit("watch-listen", origin + "/#listen=" + code);
   await visit("watch-join", origin + "/#join=" + code, { blocked: true });
   await say("requests off");
   try {

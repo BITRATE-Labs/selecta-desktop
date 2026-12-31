@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { usePlacement } from "./track-placement";
 import {
   useEffect,
@@ -480,7 +481,9 @@ export function QuickFind({
           })}
           {!rows.length && !more && (
             <div role="row">
-              <p role="gridcell">{empty[filter]}</p>
+              <div role="gridcell">
+                <Empty icon="search" name={empty[filter]} />
+              </div>
             </div>
           )}
           {more > 0 && (

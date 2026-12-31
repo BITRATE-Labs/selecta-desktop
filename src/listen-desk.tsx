@@ -1,5 +1,6 @@
 // What someone sees who opened a room link to listen: the music, their
 // volume, reactions and a request to play. The whole desk is one button away.
+import { displayed } from "./display-credits";
 import { useCallback, useRef, useLayoutEffect, useState } from "react";
 import {
   channelLevel,
@@ -16,6 +17,9 @@ import { ListenerActions, ListenerControls } from "./audience";
 import { ListenerVolume } from "./listener-volume";
 import { Icon } from "./icons";
 import { ListenWaves } from "./listen-waves";
+import { DjTiles } from "./dj-tiles";
+import { roomDjs } from "./stage-djs";
+import { showVrdexPictures } from "./vrdex-data";
 import { current } from "./motion";
 import { atScreen } from "./transport-view";
 import { watchBins } from "./waves";
@@ -27,6 +31,28 @@ const gone: Partial<Record<string, string>> = {
   removed: "The host removed you from this room.",
   full: "This room is full. Try again later.",
 };
+
+export const leaveRoom = () =>
+  void send("offline", { endShared: true })
+    .then(() => location.assign("/"))
+    .catch(complain);
+
+let level = 1;
+/** A listener's own volume. It holds between the decks and the player. */
+export function useListenerVolume() {
+  const [volume, setVolume] = useState(level);
+  useLayoutEffect(() => {
+    const listen = (value: number | null) =>
+      void issue("speakers", { listener: true, value }, "speakers");
+    listen(level);
+    return () => listen(null);
+  }, []);
+  const change = (value: number) => {
+    setVolume((level = value));
+    void issue("speakers", { value, listener: true }, "speakers");
+  };
+  return [volume, change] as const;
+}
 
 export function ListenDesk({
   s,
@@ -41,13 +67,7 @@ export function ListenDesk({
   useLayoutEffect(() => {
     latest.current = { s, songs };
   });
-  const [volume, setVolume] = useState(1);
-  useLayoutEffect(() => {
-    const listen = (value: number | null) =>
-      void issue("speakers", { listener: true, value }, "speakers");
-    listen(1);
-    return () => listen(null);
-  }, []);
+  const [volume, change] = useListenerVolume();
   const read = useCallback((t: number) => {
     const { room, view } = latest.current.s;
     const frame = current();
@@ -70,29 +90,21 @@ export function ListenDesk({
       }),
     };
   }, []);
-  const song = useCallback(
-    (id: string) => latest.current.songs.find((x) => x?.id === id),
-    [],
-  );
+  const song = useCallback((id: string) => {
+    const track = latest.current.songs.find((x) => x?.id === id);
+    return track && displayed(track);
+  }, []);
   const group = s.room?.group;
   const host = group?.people.find((p) => p.access === "owner");
-  const change = (value: number) => {
-    setVolume(value);
-    void issue("speakers", { value, listener: true }, "speakers");
-  };
   const ended = group?.ended;
   const online = !!group && !!s.room?.online;
-  const leave = () =>
-    void send("offline", { endShared: true })
-      .then(() => location.assign("/"))
-      .catch(complain);
   return (
     <main className="listenPage">
       <header>
         <span className="listenBrand">
           <Logo /> Selecta
         </span>
-        <button data-id="leave-listening" onClick={leave}>
+        <button data-id="leave-listening" onClick={leaveRoom}>
           <Icon name="leave" size={16} /> Leave
         </button>
       </header>
@@ -125,12 +137,13 @@ export function ListenDesk({
         {ended ? (
           <div className="listenEnded" role="status">
             <p>{gone[ended] ?? group.phase}</p>
-            <button data-id="find-room" onClick={leave}>
+            <button data-id="find-room" onClick={leaveRoom}>
               Find another room
             </button>
           </div>
         ) : (
           <>
+            <DjTiles djs={roomDjs(group?.people ?? [], showVrdexPictures())} />
             <ListenWaves read={read} song={song} watch={watchBins} />
             <ListenerControls
               showDecks={showDecks}
@@ -142,7 +155,9 @@ export function ListenDesk({
                     : 0;
                   const song = songs[i];
                   return {
-                    ...labelled(song?.id === deck.id ? song : undefined),
+                    ...labelled(
+                      song?.id === deck.id ? displayed(song) : undefined,
+                    ),
                     id: deck.id,
                     rev: deck.rev,
                     dj: deck.owner ? roleName(deck.owner, group) : undefined,

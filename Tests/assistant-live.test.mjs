@@ -129,7 +129,7 @@ test("schedule different ramps on a shared bar grid, edit later moves without to
   );
   data[1].rev++;
   assert.throws(
-    () => draftMoves({ action: "remove", position: 3 }, read, last),
+    () => draftMoves({ action: "remove", position: 4 }, read, last),
     /changed/,
   );
 });

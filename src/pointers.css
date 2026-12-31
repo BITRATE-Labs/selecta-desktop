@@ -59,6 +59,9 @@
 .friendPointer[data-away="true"] {
   opacity: 0.4;
 }
+.friendPointer[data-away="off"] {
+  opacity: 0;
+}
 .friendPointer * {
   pointer-events: none;
 }
