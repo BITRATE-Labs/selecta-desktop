@@ -1,5 +1,6 @@
 // Browse and listen before choosing a DJ name.
 import { useEffect, useState } from "react";
+import { Empty } from "./empty";
 import { RoomVisibility } from "./room-visibility";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
@@ -137,11 +138,11 @@ export function PublicRooms({
         Public rooms{rooms && rooms.length > 0 && <small>{rooms.length}</small>}
       </h3>
       {failed && !rooms ? (
-        <p role="alert">Public rooms unavailable</p>
+        <Empty small state="failed" name="Public rooms unavailable" />
       ) : !rooms ? (
-        <p aria-live="polite">Looking for rooms…</p>
+        <Empty small state="busy" name="Looking for rooms…" />
       ) : !rooms.length ? (
-        <p>No one’s playing in public right now.</p>
+        <Empty small icon="signal" name="No public rooms right now" />
       ) : (
         <ul data-id="public-room-list">
           {rooms.map((room) => (

@@ -4,14 +4,11 @@ use super::*;
 use crate::updates::Restart;
 
 fn can_transfer(s: &Session, during_session: bool) -> bool {
-    let status = s.status.lock();
-    if status.role != Actor::Solo || status.group.is_some() {
+    if s.status.lock().with_people() {
         return false;
     }
-    drop(status);
     let live = s.live.lock();
-    live.clock.is_none()
-        && live.master_send.is_none()
+    live.master_send.is_none()
         && live.stream_send.is_none()
         && (during_session || (live.recorder.is_none() && live.idle_for_preview()))
 }
@@ -125,6 +122,23 @@ fn updates_wait_for_solo_idle_with_no_active_recording() -> Result<()> {
     s.status.lock().role = Actor::Host;
     assert!(!idle_for_update(&s));
     assert!(!can_transfer(&s, true));
+    let me = selecta_room::stage::Person {
+        role: Actor::Host,
+        ..Default::default()
+    };
+    let people = |list: &[selecta_room::stage::Person]| {
+        s.status.lock().group.get_or_insert_default().people = list.to_vec();
+    };
+    people(&[me.clone()]);
+    s.live.lock().clock = Some(selecta_engine::take::RoomClock::waiting());
+    assert!(idle_for_update(&s), "nobody else is here");
+    let mut listener = me.clone();
+    listener.role = Actor::Dj(2);
+    listener.access = selecta_room::stage::Access::Listener;
+    people(&[me, listener]);
+    assert!(!idle_for_update(&s) && !can_transfer(&s, true));
+    s.live.lock().clock = None;
+    s.status.lock().group = None;
     s.status.lock().role = Actor::Solo;
     let (tx, _rx) = crossbeam_channel::bounded(1);
     s.live.lock().stream_send = Some(Box::new(MasterSend::new(tx, Default::default())));

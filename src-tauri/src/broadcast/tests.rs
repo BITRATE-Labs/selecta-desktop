@@ -25,17 +25,36 @@ fn listener() -> TcpListener {
     server.set_nonblocking(true).unwrap();
     server
 }
-fn start(server: &TcpListener) -> (Broadcast, Sender<Block>) {
-    let (tx, rx) = bounded(16);
-    let stream = Broadcast::run(
-        Destination::Local(server.local_addr().unwrap()),
-        Zeroizing::new("fixture".into()),
-        rx,
-        SIZE,
-    )
-    .unwrap();
-    (stream, tx)
+/// A custom server on this computer. Every connection in a test is one.
+fn local(port: u16) -> Target {
+    target(Service::Custom, &format!("rtmp://127.0.0.1:{port}/live"))
 }
+fn target(service: Service, server: &str) -> Target {
+    Target {
+        service,
+        address: Service::Custom.address(Some(server)).unwrap(),
+        key: String::from("fixture").into(),
+    }
+}
+fn stream_to(targets: Vec<Target>) -> (Broadcast, Sender<Block>) {
+    let (tx, rx) = bounded(16);
+    let stream = Broadcast::start(targets, rx, SIZE.width, SIZE.height, SIZE.fps, SIZE.kbps);
+    (stream.unwrap(), tx)
+}
+fn start(server: &TcpListener) -> (Broadcast, Sender<Block>) {
+    stream_to(vec![local(server.local_addr().unwrap().port())])
+}
+fn unsent() -> Broadcast {
+    Broadcast {
+        outputs: vec![Arc::default()],
+    }
+}
+impl Broadcast {
+    fn first(&self) -> Status {
+        self.status().remove(0)
+    }
+}
+#[track_caller]
 fn wait(mut condition: impl FnMut() -> bool) {
     let until = Instant::now() + Duration::from_secs(6);
     while !condition() {
@@ -46,6 +65,7 @@ fn wait(mut condition: impl FnMut() -> bool) {
         thread::sleep(Duration::from_millis(5));
     }
 }
+#[track_caller]
 fn incoming(server: &TcpListener) -> TcpStream {
     let mut found = None;
     wait(|| {
@@ -68,7 +88,8 @@ struct Server {
     reader: Reader<TcpStream>,
 }
 impl Server {
-    fn accept(listen: &TcpListener, accept: bool) -> Self {
+    /// Everything up to the key, which is left unanswered.
+    fn greet(listen: &TcpListener) -> Self {
         let mut io = incoming(listen);
         let mut hello = [0; 1537];
         io.read_exact(&mut hello).unwrap();
@@ -82,7 +103,12 @@ impl Server {
         let (kind, body) = reader.message().unwrap();
         assert_eq!(kind, 20);
         assert!(body.starts_with(&wire::amf(&[Text("connect"), Number(1.)])));
-        assert!(!body.windows(7).any(|b| b == b"fixture"));
+        let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|b| b == text);
+        assert!(!has(&body, b"fixture"));
+        assert!(has(
+            &body,
+            &wire::amf(&[Object(&[("app", Text("live"))])])[1..14]
+        ));
         answer(&mut io, &[Text("_result"), Number(1.), Null, Null]);
         for (n, name) in [
             (2., "releaseStream"),
@@ -96,14 +122,27 @@ impl Server {
         answer(&mut io, &[Text("_result"), Number(2.), Null, Number(1.)]);
         answer(&mut io, &[Text("_result"), Number(4.), Null, Number(9.)]);
         let (kind, body) = reader.message().unwrap();
-        assert!(kind == 20 && body.starts_with(&wire::amf(&[Text("publish"), Number(5.)])));
+        assert!(
+            kind == 20
+                && body.starts_with(&wire::amf(&[
+                    Text("publish"),
+                    Number(5.),
+                    Null,
+                    Text("fixture"),
+                    Text("live")
+                ]))
+        );
+        Self { io, reader }
+    }
+    fn accept(listen: &TcpListener, accept: bool) -> Self {
+        let mut server = Self::greet(listen);
         let code = if accept {
             "NetStream.Publish.Start"
         } else {
             "NetStream.Publish.BadName"
         };
         answer(
-            &mut io,
+            &mut server.io,
             &[
                 Text("onStatus"),
                 Number(0.),
@@ -111,10 +150,10 @@ impl Server {
                 Object(&[("code", Text(code)), ("description", Text("fixture"))]),
             ],
         );
-        Self { io, reader }
+        server
     }
     fn headers(&mut self, stream: &Broadcast, fps: u32) {
-        let rate = stream.status().audio_kbps;
+        let rate = stream.first().audio_kbps;
         assert!(matches!(rate, 192 | 256 | 320));
         let (kind, body) = self.reader.message().unwrap();
         assert_eq!(kind, 18);
@@ -136,8 +175,10 @@ impl Server {
             (9, [&[0x17, 0, 0, 0, 0][..], CONFIG].concat())
         );
     }
+    #[track_caller]
     fn next_video(&mut self) -> Vec<u8> {
-        for _ in 0..100 {
+        // Six seconds of sound, as in wait().
+        for _ in 0..300 {
             let (kind, data) = self.reader.message().unwrap();
             if kind == 9 {
                 return data;
@@ -159,49 +200,63 @@ fn stream_rate_always_identifies_one_frame_size() {
 }
 
 #[test]
-fn limits_the_destination_and_keeps_the_key_separate() {
-    for server in [
-        "rtmp://localhost/live",
-        "rtmp://ingest.vrcdn.live/live/extra",
-        "rtmp://ingest.vrcdn.live:123/live",
-        "rtmp://ingest.vrcdn.live/live?name",
-    ] {
-        let (_, rx) = bounded(16);
-        assert!(Broadcast::start(server, "fixture".into(), rx, 1280, 720, 30, 3500).is_err());
-    }
+fn a_stream_needs_a_bare_key_and_a_bounded_tap() {
+    let try_key = |key: &str, rx| {
+        let mut to = local(1);
+        to.key = String::from(key).into();
+        Broadcast::start(vec![to], rx, 1280, 720, 30, 3500).is_err()
+    };
     for key in ["", "not a key", "rtmp://localhost/live"] {
-        let (_, rx) = bounded(16);
-        assert!(Broadcast::start(SERVER, key.into(), rx, 1280, 720, 30, 3500).is_err());
+        assert!(try_key(key, bounded(16).1));
     }
-    let (_, rx) = crossbeam_channel::unbounded();
-    assert!(Broadcast::start(SERVER, "fixture".into(), rx, 1280, 720, 30, 3500).is_err());
+    assert!(try_key("fixture", crossbeam_channel::unbounded().1));
+    assert!(Broadcast::start(Vec::new(), bounded(16).1, 1280, 720, 30, 3500).is_err());
 }
 
 #[test]
 fn an_owned_frame_reaches_the_queue_without_a_second_allocation() {
-    let stream = Broadcast {
-        shared: Arc::default(),
-    };
-    stream.shared.inner.lock().queue.open = true;
+    let stream = unsent();
+    stream.outputs[0].inner.lock().queue.open = true;
     assert!(stream.video_config(CONFIG));
     let packet = KEY.to_vec();
     let original = packet.as_ptr();
     assert!(stream.video(1., true, packet));
-    let mut inner = stream.shared.inner.lock();
+    let mut inner = stream.outputs[0].inner.lock();
     let mut status = Status::default();
     let sent = inner
         .queue
         .pop(Instant::now() + Duration::from_millis(80), &mut status)
         .unwrap();
-    assert_eq!(sent.data, KEY);
+    assert_eq!(*sent.data, KEY);
     assert_eq!(sent.data.as_ptr(), original);
 }
 
 #[test]
+fn a_stall_of_the_sound_worker_costs_no_picture() {
+    let stream = unsent();
+    let shared = &stream.outputs[0];
+    assert!(stream.video_config(CONFIG));
+    shared.inner.lock().queue.open = true;
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let [key, delta] = [KEY, DELTA].map(|data| Arc::new(data.to_vec()));
+    shared.inner.lock().clock.audio(start);
+    assert!(shared.video(at(0), 0., true, Some(&key)));
+    // The sound stands still for half a second, then catches up at once.
+    assert!(shared.video(at(500), 500., false, Some(&delta)));
+    for _ in 0..50 {
+        shared.inner.lock().clock.audio(at(510));
+    }
+    assert!(shared.video(at(533), 533., false, Some(&delta)));
+    assert!(!stream.need_keyframe());
+    let state = shared.inner.lock();
+    assert_eq!(state.status.video_dropped, 0);
+    assert!(state.queue.duration() > 0);
+}
+
+#[test]
 fn malformed_and_truncated_inputs_cannot_set_a_video_clock_or_decoder() {
-    let stream = Broadcast {
-        shared: Arc::default(),
-    };
+    let stream = unsent();
     for n in 0..CONFIG.len() {
         assert!(!stream.video_config(&CONFIG[..n]));
     }
@@ -285,10 +340,10 @@ fn cancellation_interrupts_a_stalled_handshake_and_releases_the_tap() {
     assert!(stream.video_config(CONFIG));
     let mut socket = incoming(&server);
     socket.read_exact(&mut [0; 1537]).unwrap();
-    let other = Arc::downgrade(&stream.shared);
+    let other = Arc::downgrade(&stream.outputs[0]);
     let t = Instant::now();
     stream.stop();
-    assert_eq!(stream.status().state, "stopped");
+    assert_eq!(stream.first().state, "stopped");
     drop(stream);
     wait(|| other.upgrade().is_none());
     assert!(t.elapsed() < Duration::from_secs(1));
@@ -301,11 +356,226 @@ fn a_refused_stream_stops_and_does_not_echo_the_service_reply() {
     let (stream, _tx) = start(&server);
     assert!(stream.video_config(CONFIG));
     let _peer = Server::accept(&server, false);
-    wait(|| stream.status().state == "failed");
-    let status = stream.status();
+    wait(|| stream.first().state == "failed");
+    let status = stream.first();
     assert_eq!(status.retries, 0);
     assert!(!serde_json::to_string(&status).unwrap().contains("fixture"));
-    assert!(status.error.unwrap().contains("refused"));
+    assert_eq!(
+        status.error.unwrap(),
+        "Custom server refused the stream. Check the stream key."
+    );
+}
+
+#[test]
+fn a_service_that_hangs_up_on_the_key_says_so_until_it_has_worked_once() {
+    let server = listener();
+    let port = server.local_addr().unwrap().port();
+    let (stream, _tx) = stream_to(vec![target(
+        Service::Twitch,
+        &format!("rtmp://127.0.0.1:{port}/live"),
+    )]);
+    assert!(stream.video_config(CONFIG));
+    let peer = Server::greet(&server);
+    peer.io.shutdown(Shutdown::Both).unwrap();
+    wait(|| stream.first().state == "reconnecting");
+    assert_eq!(
+        stream.first().error.unwrap(),
+        "Twitch closed the connection. Check the stream key."
+    );
+    let mut peer = Server::accept(&server, true);
+    peer.headers(&stream, SIZE.fps);
+    wait(|| stream.need_keyframe());
+    assert!(stream.video(1., true, KEY));
+    peer.next_video();
+    wait(|| stream.first().state == "live");
+    assert_eq!(stream.first().error, None);
+    drop(peer);
+    let peer = Server::greet(&server);
+    peer.io.shutdown(Shutdown::Both).unwrap();
+    wait(|| stream.first().retries == 3);
+    assert_eq!(
+        stream.first().error.unwrap(),
+        "Could not send to Twitch. Trying again."
+    );
+}
+
+#[test]
+fn two_destinations_share_one_encode_and_fail_alone() {
+    let servers = [listener(), listener(), listener()];
+    let targets = [Service::Vrcdn, Service::Twitch, Service::Kick]
+        .iter()
+        .zip(&servers)
+        .map(|(&service, server)| {
+            let port = server.local_addr().unwrap().port();
+            target(service, &format!("rtmp://127.0.0.1:{port}/live"))
+        })
+        .collect();
+    let (stream, _tx) = stream_to(targets);
+    assert!(stream.video_config(CONFIG));
+    let mut club = Server::accept(&servers[0], true);
+    let mut channel = Server::accept(&servers[1], true);
+    let _refused = Server::accept(&servers[2], false);
+    club.headers(&stream, SIZE.fps);
+    channel.headers(&stream, SIZE.fps);
+    let states = || stream.status().iter().map(|s| s.state).collect::<Vec<_>>();
+    wait(|| states()[2] == "failed");
+    let open = |n: usize| stream.outputs[n].inner.lock().queue.open;
+    wait(|| open(0) && open(1));
+    // Capture times have to keep up with the sound, as on the page.
+    let page = Instant::now();
+    let video = |key: bool| {
+        thread::sleep(Duration::from_millis(33));
+        let at = page.elapsed().as_secs_f64() * 1000.;
+        assert!(stream.video(at, key, if key { KEY } else { DELTA }));
+    };
+    video(true);
+    let frame = [&[0x17, 1, 0, 0, 0][..], KEY].concat();
+    assert_eq!(club.next_video(), frame);
+    assert_eq!(channel.next_video(), frame);
+    wait(|| states() == ["live", "live", "failed"]);
+    // Twitch drops. The club never misses a frame while it comes back.
+    channel.io.shutdown(Shutdown::Both).unwrap();
+    wait(|| states()[1] == "reconnecting");
+    assert_eq!(overall(&stream.status()).state, "live");
+    assert_eq!(overall(&stream.status()).error, None);
+    for _ in 0..5 {
+        video(false);
+        assert_eq!(club.next_video(), [&[0x27, 1, 0, 0, 0][..], DELTA].concat());
+    }
+    let mut channel = Server::accept(&servers[1], true);
+    channel.headers(&stream, SIZE.fps);
+    wait(|| stream.need_keyframe());
+    video(true);
+    assert_eq!(channel.next_video(), frame);
+    assert_eq!(club.next_video(), frame);
+    wait(|| stream.first().video_sent == 7);
+    let [club, channel, refused] = &stream.status()[..] else {
+        panic!("one status each");
+    };
+    assert_eq!(
+        (club.retries, club.video_dropped, club.video_sent),
+        (0, 0, 7)
+    );
+    assert_eq!((channel.retries, refused.retries), (1, 0));
+    assert_eq!(
+        refused.error.as_deref(),
+        Some("Kick refused the stream. Check the stream key.")
+    );
+    stream.stop();
+    assert_eq!(states(), ["stopped", "stopped", "failed"]);
+}
+
+/// A trusted certificate for one address, made for this test and signed by
+/// itself.
+fn identity(ip: [u8; 4]) -> Arc<rustls::ServerConfig> {
+    use ed25519_dalek::{Signer, SigningKey};
+    use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+    fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+        let body = parts.concat();
+        let mut out = vec![tag];
+        match body.len() {
+            n @ 0..=127 => out.push(n as u8),
+            n @ 128..=255 => out.extend([0x81, n as u8]),
+            n => out.extend([0x82, (n >> 8) as u8, n as u8]),
+        }
+        [out, body].concat()
+    }
+    let key = SigningKey::from_bytes(&rand::random());
+    let algorithm = der(0x30, &[&[6, 3, 0x2b, 0x65, 0x70]]);
+    let common = der(0x30, &[&[6, 3, 0x55, 4, 3], &der(0x0c, &[b"test"])]);
+    let name = der(0x30, &[&der(0x31, &[&common])]);
+    let years = [b"200101000000Z", b"490101000000Z"].map(|at| der(0x17, &[at]));
+    let public = der(3, &[&[0], key.verifying_key().as_bytes()]);
+    let address = der(4, &[&der(0x30, &[&der(0x87, &[&ip])])]);
+    let alternative = der(0x30, &[&[6, 3, 0x55, 0x1d, 0x11], &address]);
+    let body = der(
+        0x30,
+        &[
+            &der(0xa0, &[&[2, 1, 2]]),
+            &[2, 1, 1],
+            &algorithm,
+            &name,
+            &der(0x30, &[&years[0], &years[1]]),
+            &name,
+            &der(0x30, &[&algorithm, &public]),
+            &der(0xa3, &[&der(0x30, &[&alternative])]),
+        ],
+    );
+    let signature = der(3, &[&[0], &key.sign(&body).to_bytes()]);
+    let certificate = CertificateDer::from(der(0x30, &[&body, &algorithm, &signature]));
+    let secret = der(4, &[&der(4, &[key.as_bytes()])]);
+    let private = PrivatePkcs8KeyDer::from(der(0x30, &[&[2, 1, 0], &algorithm, &secret]));
+    *rtmp::TEST_ROOT.lock() = Some(certificate.clone());
+    #[expect(deprecated, reason = "The room connections use the same provider")]
+    let provider = rustls::crypto::ring::default_provider();
+    Arc::new(
+        rustls::ServerConfig::builder_with_provider(provider.into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate], private.into())
+            .unwrap(),
+    )
+}
+
+/// Take TLS off one connection and pass it on to the plain test receiver.
+fn unwrap_tls(secure: &TcpListener, plain: &TcpListener, id: Arc<rustls::ServerConfig>) {
+    let outside = incoming(secure);
+    let mut inside = TcpStream::connect(plain.local_addr().unwrap()).unwrap();
+    outside.set_nonblocking(true).unwrap();
+    inside.set_nonblocking(true).unwrap();
+    let session = rustls::ServerConnection::new(id).unwrap();
+    let mut outside = rustls::StreamOwned::new(session, outside);
+    thread::spawn(move || {
+        fn pass(from: &mut impl Read, to: &mut impl Write) -> std::io::Result<()> {
+            let mut bytes = [0; 16384];
+            match from.read(&mut bytes) {
+                Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => to.write_all(&bytes[..n])?,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+                Err(e) => return Err(e),
+            }
+            Ok(())
+        }
+        while pass(&mut outside, &mut inside).is_ok() && pass(&mut inside, &mut outside).is_ok() {
+            thread::sleep(Duration::from_millis(1));
+        }
+    });
+}
+
+#[test]
+fn rtmps_checks_the_server_before_sending_the_key_and_reconnects() {
+    let (secure, plain) = (listener(), listener());
+    let port = secure.local_addr().unwrap().port();
+    let to = || target(Service::Twitch, &format!("rtmps://127.0.0.1:{port}/live"));
+    let another = identity([127, 0, 0, 2]);
+    let (stream, _tx) = stream_to(vec![to()]);
+    assert!(stream.video_config(CONFIG));
+    let mut session = rustls::ServerConnection::new(another).unwrap();
+    let mut wrong = incoming(&secure);
+    while session.complete_io(&mut wrong).is_ok_and(|n| n != (0, 0)) {}
+    let mut told = Vec::new();
+    let _ = session.reader().read_to_end(&mut told);
+    assert!(told.is_empty());
+    wait(|| stream.first().state == "reconnecting");
+    drop((stream, wrong));
+
+    let id = identity([127, 0, 0, 1]);
+    let (stream, _tx) = stream_to(vec![to()]);
+    assert!(stream.video_config(CONFIG));
+    for n in 0..2 {
+        unwrap_tls(&secure, &plain, id.clone());
+        let mut peer = Server::accept(&plain, true);
+        peer.headers(&stream, SIZE.fps);
+        wait(|| stream.need_keyframe());
+        let mut frame = vec![7; 60_000];
+        frame[..5].copy_from_slice(&[0, 0, 0xea, 0x5c, 0x65]);
+        assert!(stream.video(5. + n as f64, true, &frame));
+        assert_eq!(peer.next_video()[5..], frame);
+        wait(|| stream.first().state == "live");
+        assert_eq!(stream.first().retries, n);
+    }
+    stream.stop();
 }
 
 #[test]
@@ -315,8 +585,8 @@ fn a_batched_master_delivers_all_of_its_samples_without_silence() {
     let (stream, tx) = start(&server);
     let block = [[0.25, -0.25]; 480];
     tx.try_send(block).unwrap();
-    wait(|| stream.status().audio_kbps > 0);
-    let before = stream.status().silence;
+    wait(|| stream.first().audio_kbps > 0);
+    let before = stream.first().silence;
     let mut delivered = 1;
     for frames in [2048, 4096, 1536, 6144] {
         let start = Instant::now();
@@ -334,12 +604,12 @@ fn a_batched_master_delivers_all_of_its_samples_without_silence() {
         wait(|| tx.is_empty());
         println!(
             "buffer {frames}, {delivered} real blocks, {} silent",
-            stream.status().silence - before
+            stream.first().silence - before
         );
     }
-    let silent = stream.status().silence;
+    let silent = stream.first().silence;
     drop(tx);
-    wait(|| stream.status().silence > silent);
+    wait(|| stream.first().silence > silent);
     stream.stop();
     assert_eq!(silent, before);
 }
@@ -349,7 +619,7 @@ fn a_lower_frame_rate_reaches_the_mux_with_the_same_audio_format() {
     let server = listener();
     let (_tx, rx) = bounded(16);
     let port = server.local_addr().unwrap().port();
-    let stream = Broadcast::local(port, "fixture".into(), rx, 1280, 720, 15, 3000).unwrap();
+    let stream = Broadcast::start(vec![local(port)], rx, 1280, 720, 15, 3000).unwrap();
     assert!(stream.video_config(CONFIG));
     let mut peer = Server::accept(&server, true);
     peer.headers(&stream, 15);
@@ -369,7 +639,7 @@ fn loopback_reconnects_with_fresh_headers_and_a_keyframe_while_audio_keeps_going
         assert!(stream.need_keyframe());
         assert!(stream.video(38., true, KEY));
         assert_eq!(peer.next_video(), [&[0x17, 1, 0, 0, 0][..], KEY].concat());
-        wait(|| stream.status().state == "live");
+        wait(|| stream.first().state == "live");
         assert!(stream.video(71., false, DELTA));
         assert_eq!(peer.next_video(), [&[0x27, 1, 0, 0, 0][..], DELTA].concat());
         let ping = [0, 6, 0, 0, 0, 7];
@@ -384,22 +654,22 @@ fn loopback_reconnects_with_fresh_headers_and_a_keyframe_while_audio_keeps_going
             }
         }
         assert!(audio && pong);
-        assert!(stream.status().sent > 0 && stream.status().kbps > 0);
+        assert!(stream.first().sent > 0 && stream.first().kbps > 0);
         if n == 0 {
             peer.io.shutdown(Shutdown::Both).unwrap();
-            wait(|| stream.status().state == "reconnecting");
-            assert!(stream.status().retry_ms > 0);
+            wait(|| stream.first().state == "reconnecting");
+            assert!(stream.first().retry_ms > 0);
             assert!(stream.video(100., false, DELTA));
             tx.try_send([[0.1; 2]; 480]).unwrap();
         } else {
-            let status = stream.status();
+            let status = stream.first();
             assert_eq!(status.retries, 1);
             assert_eq!(status.video_sent, 4);
             assert!(status.video_dropped >= 3 && status.silence > 0 && status.live_ms >= 900);
             stream.stop();
         }
     }
-    assert_eq!(stream.status().state, "stopped");
+    assert_eq!(stream.first().state, "stopped");
 }
 
 #[test]
@@ -420,7 +690,7 @@ fn changing_encoder_while_live_restarts_only_video_with_the_new_setup() {
     assert!(stream.video(33., true, KEY));
     assert_eq!(peer.next_video(), [&[0x17, 0, 0, 0, 0][..], &next].concat());
     assert_eq!(peer.next_video(), [&[0x17, 1, 0, 0, 0][..], KEY].concat());
-    assert_eq!(stream.status().retries, 0);
+    assert_eq!(stream.first().retries, 0);
     stream.stop();
     assert!(!stream.need_keyframe());
     assert!(!stream.video(66., true, KEY));
@@ -443,13 +713,13 @@ fn stopping_during_retry_does_not_affect_a_second_sender() {
     drop(incoming(&a));
     let mut peer = Server::accept(&b, true);
     peer.headers(&second, SIZE.fps);
-    wait(|| first.status().retry_ms > 0);
-    let weak = Arc::downgrade(&first.shared);
+    wait(|| first.first().retry_ms > 0);
+    let weak = Arc::downgrade(&first.outputs[0]);
     drop(first);
     wait(|| weak.upgrade().is_none());
     assert!(second.video(0., true, KEY));
     assert_eq!(peer.next_video()[1], 1);
-    assert_eq!(second.status().retries, 0);
+    assert_eq!(second.first().retries, 0);
     assert!(a.accept().is_err());
 }
 
@@ -470,8 +740,8 @@ fn stopping_a_backpressured_socket_releases_workers_and_never_blocks_the_tap() {
         assert!(stream.video(i as f64, true, &frame));
         let _ = tx.try_send([[0.; 2]; 480]);
     }
-    wait(|| stream.status().video_dropped > 0);
-    let weak = Arc::downgrade(&stream.shared);
+    wait(|| stream.first().video_dropped > 0);
+    let weak = Arc::downgrade(&stream.outputs[0]);
     let t = Instant::now();
     stream.stop();
     drop(stream);
@@ -491,7 +761,7 @@ fn send_synthetic_avc_to_local_receiver() {
     let fixture = std::fs::read(std::env::var_os("SELECTA_TEST_AVC").unwrap()).unwrap();
     assert_eq!(&fixture[..3], b"FLV");
     let (tx, rx) = bounded(16);
-    let stream = Broadcast::local(port, "fixture".into(), rx, 1280, 720, 30, 3500).unwrap();
+    let stream = Broadcast::start(vec![local(port)], rx, 1280, 720, 30, 3500).unwrap();
     let mut rest = &fixture[13..];
     let mut frames = Vec::new();
     while !rest.is_empty() {
@@ -528,8 +798,8 @@ fn send_synthetic_avc_to_local_receiver() {
             next += 1;
         }
     }
-    wait(|| stream.status().video_sent == 181);
-    let status = stream.status();
+    wait(|| stream.first().video_sent == 181);
+    let status = stream.first();
     assert_eq!(status.video_dropped, 0);
     assert_eq!(status.audio_dropped, 0);
     assert_eq!(status.retries, 0);

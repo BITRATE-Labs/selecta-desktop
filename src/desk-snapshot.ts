@@ -56,6 +56,7 @@ export type Loading = RoomCard & {
   incomplete: boolean;
   failed: boolean;
   waiting_on: Role[];
+  studio_waiting?: Role[];
   prepared: number;
   pages: number;
   source: Role;
@@ -88,6 +89,8 @@ export type RoomAnnotation =
   | { kind: "chat"; text: string }
   | { kind: "clear_drawings"; all: boolean; include_pinned?: boolean }
   | { kind: "dismiss"; id: number }
+  | { kind: "delete_chat"; id: number }
+  | { kind: "ping"; places: RoomPointer["places"] }
   | { kind: "set_pin"; id: number; pinned: boolean }
   | {
       kind: "note";
@@ -107,7 +110,15 @@ export type RoomMessage = {
   role: Role;
   message: Extract<RoomAnnotation, { kind: "note" | "drawing" | "cut" }>;
 };
-export type ChatLine = { id: number; role: Role; text: string };
+export type ChatLine = {
+  id: number;
+  role: Role;
+  text: string;
+  /** The room's number for it. */
+  message: number;
+  /** Who deleted it. The text is gone. */
+  deleted?: Role;
+};
 export type RoomGroup = {
   visits?: {
     kind: "created" | "joined" | "left";
@@ -117,6 +128,7 @@ export type RoomGroup = {
   }[];
   pointers?: RoomPointer[];
   annotations?: RoomMessage[];
+  pings?: { id: number; role: Role; places: RoomPointer["places"] }[];
   chat?: ChatLine[];
   network: NetworkVersion;
   samples: SamplePad[];
@@ -230,6 +242,8 @@ export type Deck = {
   pitch: number;
   range: number;
   trim: number;
+  /** Linear gain from Match track loudness. */
+  match_gain?: number;
   low: number;
   mid: number;
   high: number;
@@ -498,6 +512,7 @@ export type DeckSettings = {
   smart_load: boolean;
   jog_breaks_sync: boolean;
   solo_fader?: boolean;
+  match_loudness?: boolean;
   snap_cue?: boolean;
   phrase_call?: boolean;
   confirm_close: boolean;
@@ -524,7 +539,8 @@ export type StemProgress = {
   waiting: boolean;
   paused: boolean;
   waiting_audio: boolean;
-  active: number | null;
+  /** Sections in the works. */
+  active: number[];
   error: string | null;
 };
 export type PickupMode = "catch" | "instant";
@@ -596,7 +612,15 @@ export type Snapshot = {
     /** The session is holding new Studio calculations across all decks. */
     paused?: boolean;
     decks: DeckSlots<StemProgress | null>;
-    activity?: { cpu?: number | null } | null;
+    activity?: {
+      cpu?: number | null;
+      /** Helpers at work, and the sections of all tracks being prepared. */
+      workers: number;
+      done: number;
+      left: number;
+      /** For one section on one helper. */
+      seconds: number | null;
+    } | null;
   };
   deck_settings: DeckSettings;
   start_with_windows?: boolean;
@@ -630,6 +654,8 @@ export type Snapshot = {
   /** What a listener pressed on a deck they could use as a DJ. */
   press?: { op: string; side: Side; id: string } | null;
   generation: number;
+  /** How many of those library changes the DJ asked for. */
+  asked?: number;
   checking?: DeckSlots<boolean>;
   // Empty decks that wait for a copy from another computer. Automatic picks
   // skip them. A load the DJ aims at one takes it.
@@ -638,7 +664,7 @@ export type Snapshot = {
   computers?: { id: string; name: string; online: boolean }[];
   library_paused?: boolean;
   preloading?: boolean;
-  library_scanning?: boolean;
+  library_scanning?: "folders" | "matches";
   grids?: {
     done: number;
     total: number;

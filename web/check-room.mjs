@@ -632,10 +632,6 @@ try {
       await waitFor(id, () => sees(D, selector));
       await d.click(selector);
     };
-    const pick = async () => {
-      await choose("reactions-menu");
-      await choose("react-deck-0");
-    };
     const from = hostLog.length;
     const roster = room(await online(D));
     const me = roster.role;
@@ -658,10 +654,10 @@ try {
     );
     await choose("back-decks");
     await say("color");
-    await pick();
+    await d.click(".deck.a .trackInfo h2", "right");
     await choose("react-hands");
     await hostLine(/^DECK_REACTION 0 Hands Web DJ$/, 10000, from);
-    await pick();
+    await d.click(".deck.a .trackInfo h2", "right");
     await choose("react-cut");
     await hostLine(/^CUT 0 Web DJ$/, 10000, from);
     await say("cheer 1");
@@ -694,6 +690,8 @@ try {
       ),
       "Message lost the host color",
     );
+    // Chat starts beside the library and shows no banner there.
+    await choose("chat-menu");
     await say("chat");
     await waitFor("DJ chat banner", () =>
       D.evaluate(
@@ -701,6 +699,7 @@ try {
       ),
     );
     await choose("reactions-menu");
+    await choose("chat-options");
     await choose("chat-library-right");
     await waitFor("docked chat", () => sees(D, ".chatDock .djChat"));
     await choose("dj-chat");
@@ -716,7 +715,25 @@ try {
     await choose("chat-menu");
     await delay(2200);
     const spot = await d.hover('[data-midi="a.fader"]');
+    for (const [type, buttons] of [
+      ["mousePressed", 1],
+      ["mouseReleased", 0],
+    ])
+      await D.call("Input.dispatchMouseEvent", {
+        type,
+        x: spot.x,
+        y: spot.y,
+        button: "left",
+        buttons,
+        clickCount: 1,
+        modifiers: 1,
+      });
+    await waitFor("a ping", () =>
+      D.evaluate('!!document.querySelector(".pingPin")'),
+    );
     for (const type of ["mousePressed", "mouseReleased"]) {
+      // Held still. A short click is a ping.
+      if (type === "mouseReleased") await delay(500);
       await D.call("Input.dispatchMouseEvent", {
         type,
         x: spot.x,
@@ -765,7 +782,11 @@ try {
       }
     };
     await mark(1);
-    await hostLine(/^DRAWING 3 Web DJ Some\(\[255, 115, 141\]\)$/, 10000, from);
+    await hostLine(
+      /^DRAWING \d+ Web DJ Some\(\[255, 115, 141\]\)$/,
+      10000,
+      from,
+    );
     await waitFor("own stroke echo", () => sees(D, ".sharedInk"));
     await mark(9);
     await hostLine(/^PINS 1$/, 10000, from);
@@ -798,6 +819,9 @@ try {
     );
     await choose("unpin-annotation");
     await hostLine(/^PINS 1$/, 10000, clearing);
+    await waitFor("own drawing unpinned", () =>
+      sees(D, '.inkRow [data-id="dismiss-annotation"]'),
+    );
     await d.click('.inkRow [data-id="dismiss-annotation"]');
     await d.until("only host drawing remains", (s) => {
       const pins = room(s).group.annotations;

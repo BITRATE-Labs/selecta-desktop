@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useRef, useState } from "react";
+import { Empty } from "./empty";
 import {
   channelByte,
   channelLabel,
@@ -271,7 +272,7 @@ export function LightingControls({
           ))}
         </>
       ) : (
-        <p>No matching controls</p>
+        <Empty icon="search" name="No matches" />
       )}
     </div>
   );

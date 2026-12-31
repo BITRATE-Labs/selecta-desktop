@@ -47,6 +47,12 @@ impl Desk {
         {
             return Ok(delta);
         }
+        if let Some(known) = v["known"]
+            .as_u64()
+            .and_then(|known| self.known_collection(known))
+        {
+            return Ok(known);
+        }
         Ok(self.collection())
     }
 

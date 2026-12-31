@@ -254,7 +254,7 @@ Replace the pasted address and key with the website's existing device login. No 
 ### Stage 2 (M): keep a track in your vault from the desktop
 
 - A track's row menu gains "Keep in Selecta vault"; a playlist gains "Keep playlist in vault" (skips private tracks and says how many). Shows count and total size before starting, like the group download does.
-- Needs a key with `vault:write` and `library:write`. If the key lacks them the desktop says "Sign in again and allow uploads."
+- Needs a key with `vault:write` and `library:write`. If the key lacks them the desktop says "This sign-in doesn’t allow that yet. Open Selecta and choose Allow."
 - Upload uses the existing `POST /api/vault/upload` operations (`ensureFolder`, `start`, `attach`, `commit`, `discard`). Encryption is the mirror of `vault.rs::open`. The `track` argument needs the website's `audioSha`; compute it by running the website SDK's `prepareFile` in a webview worker, as `web/vault-transfer.mjs` does, and pass only that JSON to Rust. The key and the network calls stay in Rust.
 - "Get from vault" on another computer: list (`/api/vault/list`) and download with `{entryId}`, reusing the group download code path. A cloud mark on library rows that are in the vault.
 - Ships with the storage alarm (80 GB total, email to the owner). That part is a website merge.

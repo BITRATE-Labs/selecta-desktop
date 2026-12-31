@@ -43,7 +43,6 @@ pub fn cache_signature(id: Id, index: usize, bytes: &[u8]) -> [u8; 32] {
 #[derive(Debug)]
 struct Region {
     samples: Box<[[i16; 6]]>,
-    fingerprint: Id,
     vocals: u16,
     four: bool,
 }
@@ -88,8 +87,18 @@ impl Clip {
     fn detail_region(&self, i: usize) -> Option<&[[i16; 6]]> {
         Some(&self.detail.0.get()?.get(i)?.get()?.samples)
     }
+    /// The same for this section on every computer that prepared it with this
+    /// model. Not a hash of the result: processors round differently, by less
+    /// than anyone can hear.
     pub fn detail_fingerprint(&self, i: usize) -> Option<Id> {
-        Some(self.detail.0.get()?.get(i)?.get()?.fingerprint)
+        let region = self.detail.0.get()?.get(i)?.get()?;
+        region.four.then(|| {
+            let mut h = Sha256::new();
+            h.update(b"Selecta-HT-2");
+            h.update(self.id.0);
+            h.update((i as u64).to_le_bytes());
+            Id(h.finalize().into())
+        })
     }
     pub fn detail_ready(&self, i: usize) -> bool {
         self.detail_region(i).is_some()
@@ -186,7 +195,6 @@ impl Clip {
                 samples,
                 vocals,
                 four: bytes.len() == BYTES,
-                fingerprint: Id(Sha256::digest(bytes).into()),
             }
         });
         Ok(())
@@ -239,15 +247,20 @@ impl Clip {
         let u = n % CHUNK;
         if u < EDGE && j > 0 {
             let t = u as f32 / EDGE as f32;
-            if span.has(j - 1) {
-                return Some((here.blend(self.detailed(j - 1, n)?, 0.5 * (1. - t)), 1.));
+            // A listener can lack this neighbour. Then fade to Instant.
+            if span.has(j - 1)
+                && let Some(last) = self.detailed(j - 1, n)
+            {
+                return Some((here.blend(last, 0.5 * (1. - t)), 1.));
             }
             return Some((here, t));
         }
         if u >= CHUNK - EDGE && (j + 1) * CHUNK < self.frames() {
             let t = (CHUNK - u) as f32 / EDGE as f32;
-            if span.has(j + 1) {
-                return Some((here.blend(self.detailed(j + 1, n)?, 0.5 * (1. - t)), 1.));
+            if span.has(j + 1)
+                && let Some(next) = self.detailed(j + 1, n)
+            {
+                return Some((here.blend(next, 0.5 * (1. - t)), 1.));
             }
             return Some((here, t));
         }
@@ -436,6 +449,23 @@ mod tests {
         assert!(drums[..128].chunks(4).all(|v| v[0] == 128));
     }
     #[test]
+    fn a_section_fades_to_instant_beside_one_a_listener_lacks() {
+        let c = Clip::new(Id([13; 32]), vec![[0.4, 0.25]; CHUNK * 3]);
+        c.detail_publish(1, &filled(4096)).unwrap();
+        let span = Span { from: 0, until: 3 };
+        let at = |n: usize| c.prepared_parts(span, n as f64);
+        for n in [CHUNK + EDGE / 2, 2 * CHUNK - EDGE / 2] {
+            let (parts, weight) = at(n).unwrap();
+            assert_eq!((parts.drums[0], weight), (0.25, 0.5));
+        }
+        assert!(at(CHUNK - 1).is_none() && at(2 * CHUNK).is_none());
+        // With both neighbours it stays on Studio.
+        c.detail_publish(0, &filled(4096)).unwrap();
+        c.detail_publish(2, &filled(4096)).unwrap();
+        assert_eq!(at(CHUNK + EDGE / 2).unwrap().1, 1.);
+        assert_eq!(at(2 * CHUNK - EDGE / 2).unwrap().1, 1.);
+    }
+    #[test]
     fn room_input_requires_all_context_and_pads_only_track_edges() {
         let id = Id([40; 32]);
         let frames = CHUNK * 2 + 13;
@@ -478,16 +508,29 @@ mod tests {
     #[test]
     fn room_stems_keep_the_first_published_output() {
         let c = Clip::paged(Id([41; 32]), CHUNK, vec![]).unwrap();
-        let bytes = filled(-1234);
+        // Drums, vocals and bass. `filled` makes the older three-part kind.
+        let four = |x: i16| {
+            let [a, b] = x.to_le_bytes();
+            [a, b, a, b, 0, 0, 0, 0, 0, 0, 0, 0].repeat(SAMPLES)
+        };
+        let bytes = four(-1234);
         assert_eq!(c.detail_fingerprint(0), None);
         c.detail_publish(0, &bytes).unwrap();
-        c.detail_publish(0, &filled(100)).unwrap();
+        c.detail_publish(0, &four(100)).unwrap();
         assert_eq!(c.detail_region(0).unwrap()[0], [-1234, -1234, 0, 0, 0, 0]);
-        assert_eq!(
-            c.detail_fingerprint(0),
-            Some(Id(Sha256::digest(&bytes).into()))
-        );
+        // Another processor can round the same section another way.
+        let other = Clip::paged(Id([41; 32]), CHUNK, vec![]).unwrap();
+        other.detail_publish(0, &four(-1233)).unwrap();
+        assert!(c.detail_fingerprint(0).is_some());
+        assert_eq!(c.detail_fingerprint(0), other.detail_fingerprint(0));
         assert_eq!(c.detail_fingerprint(1), None);
+        let track = Clip::paged(Id([42; 32]), CHUNK, vec![]).unwrap();
+        track.detail_publish(0, &bytes).unwrap();
+        assert_ne!(c.detail_fingerprint(0), track.detail_fingerprint(0));
+        // Older three-part files cannot play the bass by itself.
+        let older = Clip::paged(Id([41; 32]), CHUNK, vec![]).unwrap();
+        older.detail_publish(0, &vec![7; LEGACY_BYTES]).unwrap();
+        assert!(older.detail_ready(0) && older.detail_fingerprint(0).is_none());
     }
     #[test]
     fn remote_preview_never_reads_unprepared_audio() {

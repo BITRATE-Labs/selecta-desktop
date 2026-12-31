@@ -41,7 +41,11 @@ impl Desk {
             "preview" | "manage" | "lead" | "react" | "annotate" => {
                 return self.room_action(cmd, v);
             }
-            "sharing" => self.sharing.request(self.core.mode.lock().session()?, v)?,
+            "sharing" => {
+                let matched = self.core.preferences.get().match_loudness;
+                self.sharing
+                    .request(self.core.mode.lock().session()?, v, matched)?
+            }
             "pointer" => {
                 if let Ok(point) = field(v, "point") {
                     self.session(|s| s.pointer(point))?;

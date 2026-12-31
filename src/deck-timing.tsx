@@ -2,11 +2,12 @@ import type { ReactNode } from "react";
 import { bpm, clock, external, HZ, type Deck } from "./api";
 import { DeckSilence } from "./deck-silence";
 import type { useRoomView } from "./deck-presentation";
+import { titleMenu } from "./deck-header";
 import type { DeckState } from "./deck-state";
 import { Icon } from "./icons";
 import { CueButton } from "./mixer";
 import { phaseAt } from "./music";
-import { PassDeck } from "./pass-deck";
+import { PassDeck, showsOwner } from "./pass-deck";
 import { ChannelMeter } from "./widgets";
 
 function DropDistance({ d, drop }: { d: Deck; drop: number }) {
@@ -126,7 +127,7 @@ export function deckTiming(
   density: ReturnType<typeof useRoomView>,
 ) {
   const {
-    props: { s, i, layout, cue },
+    props: { s, i, layout, cue, openMenu },
     d,
     ready,
     running,
@@ -137,7 +138,10 @@ export function deckTiming(
   const folded = !!(density.folded & (1 << i));
   const viewHint = (folded ? "Expand deck " : "Collapse deck ") + (i + 1);
   return (
-    <div className={timingClass(state)}>
+    <div
+      className={timingClass(state)}
+      onContextMenu={(e) => titleMenu(e, openMenu)}
+    >
       <span
         className={"trackStatus " + (running ? "running" : "")}
         data-hint={ready ? interruption : undefined}
@@ -153,7 +157,7 @@ export function deckTiming(
       <DeckSilence s={s} i={i} />
       {dropCount(state)}
       {ready && d.has_grid !== false && beatPhase(d)}
-      {room && room.role !== "solo" && (
+      {showsOwner(room, d) && (
         <PassDeck key={d.id + "." + d.rev} i={i} room={room} d={d} />
       )}
       {!layout.mixer && (

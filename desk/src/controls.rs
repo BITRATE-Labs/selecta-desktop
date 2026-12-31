@@ -93,7 +93,8 @@ impl Core {
         // Permission is for this explicit eject only. Loads, doubles,
         // MIDI and other peers still cannot replace a playing track.
         let current = s.planned().decks[m.side];
-        if !self.preferences.get().live_eject && m.replace_before != Some(current.rev) {
+        let skips = self.preferences.get().live_eject && !s.status.lock().with_djs();
+        if !skips && m.replace_before != Some(current.rev) {
             m.value = 0.;
         }
         ensure!(
@@ -372,44 +373,11 @@ fn request_track(s: &Session, m: &mut Change, approval: Option<ShareOnce<'_>>) -
     }
 }
 
-// Older room clients understand ordered Pause, Fader and a revision-checked
-// Select. Never change a live channel until file and privacy checks pass.
-fn prepare_old_clock(s: &Session, m: &mut Change, before: u64) -> Result<()> {
-    let d = s.planned().decks[m.side];
-    ensure!(
-        d.rev == before && d.playing,
-        "Deck changed. Choose the track again."
-    );
-    // An older clock can check a closed fader in the load itself.
-    if m.off_master_only {
-        ensure!(d.fader == 0., "The mix changed. Choose the track again.");
-    } else {
-        s.request(Change::new(m.side, Op::Pause, 0.).on(&d))?;
-    }
-    m.off_master_only = false;
-    if m.mute_on_load {
-        s.request(Change::new(m.side, Op::Fader, 0.).on(&d))?;
-    }
-    m.smart_before = m.replace_before.take();
-    m.mute_on_load = false;
-    Ok(())
-}
-
 fn prepare_room_load(s: &Session, m: &mut Change) -> Result<()> {
-    if let Some(before) = m.replace_before {
-        let status = s.status.lock();
-        // Current clocks check the route and reserve the file before
-        // committing any part of the replacement.
-        if status.role == Actor::Solo
-            || status
-                .group
-                .as_ref()
-                .is_some_and(|g| g.network.minor >= selecta_room::version::GUARDED_LOAD)
-        {
-            return Ok(());
-        }
-        drop(status);
-        return prepare_old_clock(s, m, before);
+    // The clock checks the route and reserves the file before committing
+    // any part of the replacement.
+    if m.replace_before.is_some() {
+        return Ok(());
     }
     if m.mute_on_load {
         let (role, shared) = {
