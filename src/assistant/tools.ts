@@ -6,8 +6,10 @@ import type { Session } from "./rehearsals";
 import { collection, deskSummary, taste, type State, type Desk } from "./desk";
 import { markerTools } from "./markers";
 import { editList, editMetadata } from "./edits";
+import { savedMixTool } from "./mixes";
 import { settingTools } from "./settings";
-import { autoMix, control, drops, load, mix } from "./play";
+import { drops, load } from "./deck-set";
+import { autoMix, control, mix } from "./play";
 import { realign } from "./realign";
 import { account, type Account, type useAssistantSession } from "./session";
 import type { Approval, Host } from "./turn";
@@ -55,7 +57,14 @@ export function connect(
   const user = account(owner, signal);
   let recent: ReturnType<typeof recentLoads> | undefined;
   const dir = new Directory(() => collection(read().lib));
-  const desk: Desk = { dir, read, account: user, signal, record };
+  const desk: Desk = {
+    dir,
+    read,
+    account: user,
+    signal,
+    record,
+    progress,
+  };
   const markers = markerTools(desk),
     settings = settingTools(desk);
   const people = peopleTools(desk, links),
@@ -114,6 +123,7 @@ export function connect(
         return mix(desk, a, approve, tool === "bass_swap");
       case "live":
       case "schedule":
+      case "transition":
         if (!dj) throw new Guidance("Open the assistant to run Live.");
         return dj.tool(tool, a, desk, approve, setTaste);
       case "auto_mix":
@@ -157,6 +167,8 @@ export function connect(
           return editList(desk, a, approve, tool === "queue");
         case "metadata":
           return editMetadata(desk, a, approve);
+        case "mixes":
+          return savedMixTool(desk, a, approve);
         case "settings":
         case "setting":
           return settings(tool === "setting", a, approve);

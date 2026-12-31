@@ -547,6 +547,7 @@ impl Clock {
                 self.settings.annotations = Some(enabled);
                 if !enabled {
                     self.remove_marks(|_| true);
+                    self.chat.clear();
                 }
                 self.roster_changed = true;
             }

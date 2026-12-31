@@ -1,5 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import type { Snapshot } from "./api";
+import { publicListenerRoom } from "./stream-layout";
+import { useStageDjs } from "./use-stage-djs";
 import { useMonitorRate, setMonitorRate } from "./stage-live-monitor";
 import { VisualLayout } from "./visual-layout";
 import { ObsConnect, StreamAlert, useVisualsStatus } from "./obs-connect";
@@ -24,8 +27,9 @@ import { VisualEffects } from "./visuals-effects";
 import { VisualRecovery } from "./visual-recovery";
 import "./visuals.css";
 
-function useWorkspace(listenerRoom?: string) {
-  const desk = useVisuals(listenerRoom);
+function useWorkspace(s: Snapshot) {
+  const desk = useVisuals(publicListenerRoom(s));
+  useStageDjs(s, !!desk.base);
   const previewRate = useMonitorRate();
   const lighting = useLighting(desk);
   const [page, setPage] = useState<"switch" | "layout" | "dmx">("switch");
@@ -449,12 +453,12 @@ function DeckMonitor({
 
 export function Visuals({
   monitorHost,
-  listenerRoom,
+  s,
 }: {
   monitorHost?: HTMLDivElement | null;
-  listenerRoom?: string;
+  s: Snapshot;
 }) {
-  const workspace = useWorkspace(listenerRoom);
+  const workspace = useWorkspace(s);
   const { desk, previewRate, streaming, stream, showStream } = workspace;
   const { open, loaded, base, program, venue, tell } = desk;
   const output = base && (program || !loaded) && (

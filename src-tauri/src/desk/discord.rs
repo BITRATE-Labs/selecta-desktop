@@ -1,5 +1,5 @@
-//! Optional public room activity. The desktop supplies its own room and deck
-//! state. No webview-supplied URL, title, credential or private invite is sent.
+//! Discord shows that Selecta is open, and the public room this DJ plays in.
+//! The desktop supplies its own room and deck state. No webview-supplied URL, title, credential or private invite is sent.
 use super::*;
 use crossbeam_channel::{Receiver, Sender, bounded};
 use selecta_room::stage::{Access, View};
@@ -17,10 +17,18 @@ mod tests;
 const FILE: &str = "discord-activity.json";
 const INTERVAL: Duration = Duration::from_secs(1);
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 struct Preferences {
     enabled: bool,
     tracks: bool,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            tracks: false,
+        }
+    }
 }
 
 struct Control {
@@ -34,11 +42,15 @@ pub(super) struct Presence {
     status: Mutex<&'static str>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Activity {
-    room: String,
-    public_id: String,
+    room: Option<Room>,
     track: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Room {
+    name: String,
+    public_id: String,
 }
 
 // Only take the identifier from a registered build or the launcher, never a
@@ -129,32 +141,40 @@ impl Desk {
         )
     }
 
-    fn public_activity(&self, tracks: bool) -> Option<Activity> {
+    /// None while the desk is busy. What Discord shows then stays.
+    fn activity(&self, tracks: bool) -> Option<Activity> {
         let mode = self.mode.try_lock_for(Duration::from_millis(3))?;
         let Mode::Active(session) = &*mode else {
-            return None;
+            return Some(Activity::default());
         };
         // Copy only the board under the mixer lock. The pipe never touches the audio thread.
         let board = session.live.lock().mix.board;
         let status = session.status.try_lock_for(Duration::from_millis(3))?;
-        let group = listed_room(&status)?;
+        Some(
+            self.public_activity(&board, &status, tracks)
+                .unwrap_or_default(),
+        )
+    }
+
+    fn public_activity(
+        &self,
+        board: &Board,
+        status: &selecta_room::Status,
+        tracks: bool,
+    ) -> Option<Activity> {
+        let group = listed_room(status)?;
         let public_id = selecta_room::stage::public_id(&status.invite)?;
-        let index = heard(&board, group, status.role)?;
+        let index = heard(board, group, status.role)?;
         let card = &group.decks[index].as_ref()?.card;
-        let room = group.settings.listing.as_ref()?.trim().to_owned();
+        let name = group.settings.listing.as_ref()?.trim().to_owned();
         let mut activity = Activity {
-            room,
-            public_id,
+            room: Some(Room { name, public_id }),
             track: None,
         };
         let id = card.id;
         if !tracks || card.masked || card.title.trim().is_empty() {
             return Some(activity);
         }
-        let title = card.title.clone();
-        let artist = card.artist.clone();
-        drop(status);
-        drop(mode);
         // The current library lock always wins, even if the card was public
         // when it was loaded. Avoid falling back to file names or private edits.
         let tagged = self
@@ -168,7 +188,7 @@ impl Desk {
                 .try_lock()
                 .is_some_and(|d| !d.catalog.protected(id))
         {
-            activity.track = track_line(&title, &artist);
+            activity.track = track_line(&card.title, &card.artist);
         }
         Some(activity)
     }
@@ -223,12 +243,13 @@ fn run(weak: Weak<Desk>, wake: Receiver<()>) {
             }
             continue;
         }
-        let activity = desk.public_activity(prefs.tracks);
         let Some(id) = desk.discord.app.as_ref() else {
             break;
         };
-        let status = client.update(id, activity, Instant::now());
-        *desk.discord.status.lock() = status;
+        if let Some(activity) = desk.activity(prefs.tracks) {
+            let status = client.update(id, activity, Instant::now());
+            *desk.discord.status.lock() = status;
+        }
         drop(desk);
         if matches!(
             wake.recv_timeout(INTERVAL),

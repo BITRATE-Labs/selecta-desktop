@@ -91,7 +91,7 @@ export default defineConfig(({ mode, command }) => {
               (ctx.path === "/app.html" ? notes : "") + "</head>",
             )
             .replace("%SELECTA_CSP%", csp)
-            .replaceAll("%WINDOWS_RELEASE%", "0.8.7"),
+            .replaceAll("%WINDOWS_RELEASE%", "0.8.8"),
         // Cloudflare Pages and Workers static assets read this file. A
         // header can also forbid framing, which a meta policy cannot.
         generateBundle() {

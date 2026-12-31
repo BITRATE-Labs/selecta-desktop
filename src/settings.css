@@ -403,3 +403,7 @@ button.resetSetting {
 .bpmLimits [role="alert"] {
   color: var(--amber);
 }
+.settingRow[data-id="assistant.audio"] small {
+  display: block;
+  margin-top: 3px;
+}

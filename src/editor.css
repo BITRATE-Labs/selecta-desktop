@@ -241,8 +241,13 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 
 .editorStrip .editorPin {
   color: var(--amber);
-  border-left: 1px solid currentColor;
+  border-left: 1px solid transparent;
   pointer-events: auto;
+}
+.editorStrip .editorMarks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 .editorPin[data-loop] {
   background: #ffc45a20;
@@ -255,12 +260,6 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 .editorStrip[data-hit],
 .editorStrip[data-hit] :is(.audioWindow, [data-grip]) {
   cursor: pointer;
-}
-.editorPin.memory {
-  color: var(--red);
-}
-.editorPin.first {
-  color: var(--accent);
 }
 .editorNeedle {
   color: white;
@@ -308,7 +307,14 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   right: 0;
   border-radius: 4px 0 0;
 }
-.editorPin::before,
+.editorPin::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -10px;
+  width: 18px;
+  height: 11px;
+}
 .editorNeedle::before,
 .editorNeedle::after {
   content: "";
@@ -328,9 +334,6 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   top: auto;
   bottom: 0;
   transform: rotate(180deg);
-}
-.editorPin.first::before {
-  clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
 }
 .editorNeedle::before,
 .editorNeedle::after {
@@ -559,6 +562,10 @@ dialog .editorRail .tempoScale input {
   background: #09121bef;
   color: #f0f4fc;
 }
+.editorTag[data-left] {
+  right: 0;
+  left: auto;
+}
 .editorTag i {
   display: inline-flex;
   flex: none;
@@ -574,8 +581,14 @@ dialog .editorRail .tempoScale input {
 .editorTag svg {
   flex: none;
 }
-.editorPin[data-selected] {
-  box-shadow: -2px 0 white;
+.editorPin[data-selected],
+.editorStrip .sectionPin[data-selected] {
+  box-shadow:
+    -5px 0 white,
+    5px 0 white;
+}
+.editorPin[data-loop][data-selected] {
+  box-shadow: -5px 0 white;
 }
 .editorPin.place[data-loop] {
   background: #efeefe15;
@@ -583,40 +596,16 @@ dialog .editorRail .tempoScale input {
 .editorOverview .editorPin.place::before {
   display: none;
 }
-.phraseRow .editorShow:is([data-phase="start"], [data-phase="end"]) strong,
-.editorStrip .sectionPin:is([data-phase="start"], [data-phase="end"]) {
-  color: #e2baff;
-}
 .editorStrip .sectionPin {
   width: 0;
-  color: #aee6f0;
-  border-left: 1px solid currentColor;
-  box-shadow:
-    -1px 0 #070d18a6,
-    1px 0 #070d18a6;
+  border-left: 1px solid transparent;
   pointer-events: auto;
-}
-.editorStrip .sectionPin[data-phase="inside"] {
-  color: #c6cede;
-}
-.editorStrip .sectionPin:is([data-phase="start"], [data-phase="end"]) {
-  border-left-width: 2px;
 }
 .editorStrip .sectionPin::before {
   content: "";
   position: absolute;
   inset: 0 auto 0 -5px;
   width: 9px;
-}
-.editorStrip .sectionPin:is([data-phase="start"], [data-phase="end"])::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 8px;
-  border-block: 2px solid currentColor;
-}
-.editorStrip .sectionPin[data-phase="end"]::after {
-  left: -10px;
 }
 .editorStrip .sectionPin[data-phase="start"] strong {
   margin-left: 10px;
@@ -625,7 +614,6 @@ dialog .editorRail .tempoScale input {
   top: auto;
   height: 10px;
   width: 2px;
-  background: #64ffcd;
   pointer-events: auto;
 }
 .sectionPin strong {
@@ -663,12 +651,6 @@ dialog .editorRail .tempoScale input {
 .gridMarkerChoice small {
   flex-basis: 100%;
   color: var(--amber);
-}
-.editorStrip .sectionPin[data-selected] {
-  color: white;
-  box-shadow:
-    0 0 0 1px #08101a,
-    0 0 6px #fff9;
 }
 .editorWorkspace .sectionPin strong {
   pointer-events: auto;

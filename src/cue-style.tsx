@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Song } from "./api";
 import {
   cuePaths,
@@ -16,11 +16,13 @@ import { Icon } from "./icons";
 export function MarkerName({
   name,
   art,
+  pin,
   save,
   close,
 }: {
   name: string;
   art?: CueArt;
+  pin?: ReactNode;
   save?: (name: string) => Promise<void>;
   close: () => void;
 }) {
@@ -37,7 +39,7 @@ export function MarkerName({
                 <Icon name={art.icon} />
               </i>
             ) : (
-              <i className="phraseDiamond" />
+              <i>{pin}</i>
             )}
             <input
               aria-label="Name"

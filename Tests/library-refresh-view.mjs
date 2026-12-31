@@ -147,6 +147,25 @@ try {
   );
   assert.equal(await e('find(0,".trackCell").innerText'), "A new Orchard Wire");
 
+  // Both buttons start again at the top, wherever the list was and
+  // whichever track was selected.
+  for (const button of ["reset(0)", 'find(0,"[data-id=clear-filters-0]")']) {
+    await type(0, "Search", "Night Drive");
+    await until(
+      '+find(0,".rowCount").textContent<12005 && pane(0).ariaBusy==="false"',
+    );
+    await e(
+      'find(0,".songs").scrollTop=find(0,"[data-track]").offsetHeight*245',
+    );
+    await until(`!!find(0,"[data-position='250']")`);
+    await e(`find(0,"[data-position='250']").click()`);
+    await e(button + ".click()");
+    await results(12005, 0, "Clear filters", true);
+    await until(
+      `find(0,".songs").scrollTop===0 && !!find(0,"[data-position='1']")`,
+    );
+  }
+
   // Count playlist occurrences, including repeats. Missing files have a
   // separate control and stay out of the count unless explicitly shown.
   await e('find(0,"[data-source=mine-1]").click()');

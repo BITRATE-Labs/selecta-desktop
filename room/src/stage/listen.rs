@@ -560,6 +560,7 @@ impl Listener {
             "people": self.people.iter().map(|p| serde_json::json!({
                 "role": p.role, "name": p.name, "access": p.access,
                 "live": p.live, "connected": p.connected,
+                "color": p.color, "profile": p.profile,
             })).collect::<Vec<_>>(),
             "settings": self.settings,
             "requests": self.requests,
@@ -674,6 +675,7 @@ mod tests {
                 peaks: vec![[1, 2, 3, 4], [5, 6, 7, 8]],
                 audio: None,
                 grid: None,
+                match_gain: None,
             }),
             0.,
         )

@@ -301,8 +301,10 @@ mod tests {
         let same = |s: &[(f32, f32)]| s.iter().all(|&(low, high)| low >= -0.01 && high <= 0.01);
 
         let plain = compare(false)?;
-        assert!(plain[0].0 >= -0.5 && plain[0].1 <= 0.5, "{plain:?}");
-        assert!(same(&plain[1..]), "{plain:?}");
+        // Upward compression builds up with its 300 ms attack.
+        assert!(plain[0].0 >= -1. && plain[0].1 <= 0.5, "{plain:?}");
+        assert!(plain[1].0 >= -0.05 && plain[1].1 <= 0.01, "{plain:?}");
+        assert!(same(&plain[2..]), "{plain:?}");
 
         let lift = 6.;
         let auto = compare(true)?;
