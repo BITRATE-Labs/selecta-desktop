@@ -210,6 +210,16 @@ as `visuals_output`. To change it, at Full:
 
 Selecta refuses this while OBS is live. `always` works at any time.
 
+`actions` lists what `POST /visuals` can do.
+
+### `POST $A/visuals` (Play)
+
+`{"do": "visuals.next"}` or another name from `actions`, such as
+`visuals.show-tunnel`. The pad mapped to it in MIDI Learn does the same. It
+needs no open page and changes the picture the audience sees at once.
+
+    curl "$A/visuals" -d '{"do":"visuals.show-tunnel"}'
+
 ### `POST $A/scene` (Play)
 
 Use a saved layout name from the inventory. The venue is `simple` for Full

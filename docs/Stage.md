@@ -68,6 +68,24 @@ Open **Visuals** beside the display presets. [Run visuals during a set](manual.m
 
 The OBS panel adds the chosen picture with the sound, or the sound alone, and sets them right again. Verify the source preview and audio meters before switching OBS scenes. The **Live** picture shows Selecta's output and does not include OBS overlays or confirm transmission.
 
+## Scenes
+
+**Scenes** in **Visuals** and **Layout** is your own list for each destination. A new profile starts with **Main** and **Starting soon**. Rename or delete them like any other.
+
+A click loads a scene into **Preview**, and **Take** puts it on air. **Live** marks the scene that is on air exactly as you saved it.
+
+| To                    | Do this                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| Add                   | **+** keeps Preview as a new scene. Type its name.                                             |
+| Rename                | Right-click and choose **Rename**, or press F2.                                                |
+| Duplicate             | Right-click and choose **Duplicate**. The copy stands next to it.                              |
+| Reorder               | Drag it, or right-click and choose **Move left** or **Move right**.                            |
+| Delete                | Right-click and choose **Delete**, or press Delete. **Undo** brings it back to the same place. |
+| Keep what you changed | **Update** and the scene's name, shown once Preview differs. **Undo** brings the old one back. |
+| Change the message    | In **Layout**, select the **Starting soon** layer and type in **Text**.                        |
+
+Changing the list never changes what is on air.
+
 ## Are they on screen?
 
 The **Visuals** button in the title bar says so:

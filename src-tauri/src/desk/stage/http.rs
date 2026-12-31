@@ -317,6 +317,7 @@ fn read_state<S: Source>(
     if let Some(object) = state.as_object_mut() {
         object.remove("sound");
         object.insert("limit_flashing".into(), json!(desk.limit_flashing()));
+        object.insert("black".into(), json!(desk.black()));
         object.insert("logo".into(), (*desk.logo()).clone());
         object.insert("director".into(), (*desk.director()).clone());
         // A skipped mixer snapshot can reuse the last packet. Lighting

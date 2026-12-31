@@ -115,6 +115,7 @@ impl Desk {
     /// End everything the controller holds down.
     pub(crate) fn let_go(&self) {
         self.voice_keys.talk(false);
+        self.visuals.hold_black(false);
         let owners = {
             let mut p = self.pads.lock();
             p.repeats = [None; DECKS];

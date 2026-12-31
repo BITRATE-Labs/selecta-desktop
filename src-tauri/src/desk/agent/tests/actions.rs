@@ -497,7 +497,7 @@ fn app_actions_require_play_are_claimed_once_and_expire_on_stop() {
             .unwrap();
         // The desk adds what the title bar shows. Nothing was asked yet here.
         let expected = if path == "visuals" {
-            json!({"done":true,"status":null,"output":null})
+            json!({"done":true,"status":null,"output":null,"actions":visuals::actions::listed()})
         } else {
             json!({"done":true})
         };

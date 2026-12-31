@@ -572,7 +572,10 @@ export class LiveDJ {
     requireThat(epoch === this.epoch, stale);
     this.free();
     this.open();
-    return this.perform(staged, desk);
+    return this.perform({ ...staged, agreed: this.decks }, desk);
+  }
+  private get decks() {
+    return this.read().s.view.board.decks;
   }
   private open() {
     this.opening = true;
@@ -603,7 +606,8 @@ export class LiveDJ {
   startPlan = async (request: Request) => {
     if (!this.idle) return;
     const desk = this.desk();
-    const epoch = this.epoch;
+    const epoch = this.epoch,
+      agreed = this.decks;
     this.open();
     try {
       const full = this.occupied(request.shape);
@@ -611,7 +615,7 @@ export class LiveDJ {
         request.replace || !full.length,
         `There is another track on ${names(full)}. Press Replace and start to swap it.`,
       );
-      const staged = await this.transitions.stage(request, desk);
+      const staged = await this.transitions.stage({ ...request, agreed }, desk);
       requireThat(
         await desk.account.access(),
         "Access changed. Sign in to Selecta again.",
