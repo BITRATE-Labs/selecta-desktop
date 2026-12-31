@@ -29,6 +29,19 @@ try {
     if(ask.has("ending"))b.cross=0;
     if(ask.has("ending"))Object.assign(b.decks[0],{marks:{...b.decks[0].marks,grid:b.decks[0].length-400*beat},pos:b.decks[0].length-20.5*beat});
     if(ask.has("ending"))songs[2].phrases=ask.has("nodrop")?[]:[{at:16*beat,kind:"drop",origin:"manual"}];
+    if(ask.has("early")){
+      // The next line of the playing track is 11 beats on, the new drop 8 beats in.
+      songs[2].primary_drop=8*beat;
+      songs[2].phrases=[{at:8*beat,kind:"drop",origin:"manual"}];
+      b.decks[0].pos=48000*66+53*beat;
+      window.roll=()=>{b.decks[0].pos+=3.2*beat;snap.token++};
+    }
+    if(ask.has("sole")){
+      Object.assign(b.decks[1],deck(1),{owner:"solo",playing:ask.has("others"),fader:1});
+      b.cross=0;
+      if(ask.has("closed"))b.decks[0].fader=0;
+      if(ask.has("stopped"))b.decks[0].playing=false;
+    }
     if(ask.has("late"))b.decks[0].pos=b.decks[0].length-.5*beat;
     const invoke=window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
@@ -37,7 +50,7 @@ try {
       sent.push(a.req);
       const d=b.decks[c.side];
       if(c.op==="select")Object.assign(d,{id:c.id,rev:d.rev+1,length:48000*300,starts:0,pos:0,
-        has_grid:!ask.has("unmatched"),owner:"solo",fader:c.mute_on_load?0:d.fader});
+        playing:false,has_grid:!ask.has("unmatched"),owner:"solo",fader:c.mute_on_load?0:d.fader});
       else if (ask.has("refused")) throw Error("Sync refused");
       else if (!ask.has("silent")) Object.assign(d,{sync:true,leader:0});
       snap.token++;
@@ -110,6 +123,69 @@ try {
         query,
       );
     }
+  }
+
+  const open = async (query) => {
+    await call("Page.navigate", {
+      url: `http://127.0.0.1:${server.address().port}/index.html?${query}`,
+    });
+    await until('!!document.querySelector(".song[data-track]")');
+  };
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const row = `document.querySelector('.song[data-track="'+id(2)+'"]')`;
+
+  // A drop soon after the start waits for the next line, then starts once.
+  await open("empty&lead&early");
+  await read(
+    `${row}.dispatchEvent(new MouseEvent("dblclick",{bubbles:true,cancelable:true}))`,
+  );
+  await until('notices.includes("Deck 2 starts in 2 s.")');
+  await wait(400);
+  assert.equal(await read('sent.some(r=>r.change.op==="align_point")'), false);
+  await read("void roll()");
+  await until('sent.some(r=>r.change.op==="align_point")');
+  assert.equal(
+    await read("Math.round(sent.at(-1).change.value / beat)"),
+    8,
+    "the drop lands on the line",
+  );
+  await wait(400);
+  assert.deepEqual(
+    await read(
+      '[sent.filter(r=>r.change.op==="align_point").length, notices.length]',
+    ),
+    [1, 1],
+  );
+
+  // Replacing the only deck people hear goes on with the new track.
+  for (const [query, plays] of [
+    ["lead&sole", 1],
+    ["lead&sole&paused", 0],
+    ["lead&sole&closed", 0],
+    ["lead&sole&stopped", 0],
+    ["lead&sole&others", 0],
+  ]) {
+    await open(query);
+    await read(`${row}.click()`);
+    await wait(200);
+    const midi = (list) =>
+      read(
+        `void (snap.navigation=${JSON.stringify(list)}, snap.token++, window.dispatchEvent(new Event("desk-changed")))`,
+      );
+    await midi([{ op: "load", side: 0, value: 0 }]);
+    if (!query.includes("closed") && !query.includes("stopped")) {
+      await until('!!document.querySelector(".loadPrompt")');
+      await midi([
+        { op: "browse", side: 0, value: 1 },
+        { op: "browsepress", side: 0, value: 0 },
+      ]);
+    }
+    await until('sent.some(r=>r.change.op==="select")');
+    if (plays) await until('sent.some(r=>r.change.op==="play")');
+    await wait(600);
+    const played = await read('sent.filter(r=>r.change.op==="play")');
+    assert.equal(played.length, plays, query);
+    if (plays) assert.equal(played[0].change.side, 0);
   }
   assert.deepEqual(edge.logs, []);
 } finally {

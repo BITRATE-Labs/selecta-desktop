@@ -16,6 +16,8 @@ import { heard, leadingDecks, onMaster } from "./silence-rule.ts";
 import type { StartChoice } from "./start-choice.ts";
 
 type Start = StartChoice["start"];
+// Beats of music a load needs before it can start in time.
+const least = 1;
 export function loadStart(
   board: Board,
   side: Side,
@@ -39,6 +41,20 @@ export function dropLeader(board: Board, side: Side) {
 function primaryDrop(song: Song | undefined, rows: PhraseMarker[]) {
   const selected = song?.primary_drop;
   return rows.find((p) => isDrop(p) && p.at === selected) ?? rows.find(isDrop);
+}
+
+// A drop right at the start has no music before it to come in on. The next
+// one does.
+function usableDrop(
+  song: Song | undefined,
+  rows: PhraseMarker[],
+  step: number,
+) {
+  const first = primaryDrop(song, rows);
+  const early = (p: PhraseMarker) => p.at < 2 * least * step;
+  return first && early(first)
+    ? rows.find((p) => isDrop(p) && !early(p))
+    : first;
 }
 
 export function preparedPosition(
@@ -65,8 +81,6 @@ export function preparedPosition(
   );
 }
 
-// Beats of music a load needs before it can start in time.
-const least = 1;
 type Match = {
   at: number;
   targetAt: number;
@@ -294,7 +308,7 @@ function bestMatch(
   const search = searchMatches(a, b, tempo, incomingTempo, hz);
   savedMatches(search, groups);
   if (search.best) return search.best;
-  const target = primaryDrop(incoming, rows);
+  const target = usableDrop(incoming, rows, search.step);
   if (!target) {
     namedCues(search, source, incoming);
     return search.best;
@@ -397,6 +411,60 @@ export function choosePhrase(
     if (preferredMatch(best, match, cost)) best = { ...match, cost, side: i };
   }
   return best;
+}
+
+/** No line fits yet, because the drop comes too soon after the start. Says in
+ * how many seconds, up to a phrase, a line of a playing track is close enough. */
+export function nextPhrase(
+  ...[
+    decks,
+    songs,
+    side,
+    leader,
+    tempo,
+    hz,
+    groups,
+    start,
+    ok,
+    leadIn,
+  ]: Parameters<typeof choosePhrase>
+) {
+  const b = decks[side];
+  const mine = followTempo(decks, side, leader, tempo);
+  const step = (60 * hz * mine) / tempo / b.marks.bpm;
+  const target = usableDrop(songs[side], anatomy(songs[side], b, hz), step);
+  if (!target) return;
+  const speed = (i: number) =>
+    (hz * effectiveBpm(decks, i as Side)) / decks[i].marks.bpm;
+  const run = (target.at * b.marks.bpm) / mine / hz;
+  const waits = decks.flatMap((d, i) =>
+    i === side || !d.playing || (ok && !ok(i as Side))
+      ? []
+      : sections(anatomy(songs[i], d, hz), d.length, (60 * hz) / d.marks.bpm)
+          .flatMap((s) => s.lines)
+          .filter((l) => !l.half)
+          .map((l) => (l.at - d.pos) / speed(i) - run + 0.01)
+          .filter((wait) => wait > 0 && wait * tempo < 60 * phraseBeats),
+  );
+  return waits
+    .sort((x, y) => x - y)
+    .find((wait) => {
+      const later = decks.map((d, i) =>
+        i !== side && d.playing ? { ...d, pos: d.pos + wait * speed(i) } : d,
+      );
+      return choosePhrase(
+        later,
+        songs,
+        side,
+        leader,
+        tempo,
+        hz,
+        groups,
+        start,
+        ok,
+        leadIn,
+      );
+    });
 }
 
 type Ending = { side: Side; left: number };

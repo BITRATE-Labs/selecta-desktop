@@ -277,6 +277,9 @@ pub struct Pads {
     pub last_color_fx: ColorFx,
     #[serde(skip)]
     pub owners: [u8; DECKS],
+    /// The pad each deck pressed last, and when.
+    #[serde(skip)]
+    pub pressed: [Option<(usize, std::time::Instant)>; DECKS],
 }
 
 /// This computer's speaker level, ramped over 5 ms so a change never clicks.

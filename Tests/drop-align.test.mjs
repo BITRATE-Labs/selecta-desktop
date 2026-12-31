@@ -919,3 +919,70 @@ test("a load that stays paused names the time left", () => {
   assert.equal(say(undefined, drop), "No matching phrase in range");
   assert.equal(say(undefined, { phrases: [] }), "No drop marked");
 });
+
+import { nextPhrase } from "../src/drop-align.ts";
+// The first drop marker sits 8 beats in. Lines come every 64 beats.
+const early = (ahead, song, part) => {
+  const a = { ...deck(192 - ahead, 128), ...part };
+  const run = (beats) => [
+    [{ ...a, pos: a.pos + beats * beat }, deck(0, 8)],
+    [
+      { phrases: [marker(0), marker(64), marker(128, "drop"), marker(192)] },
+      song ?? { phrases: [marker(0), marker(8, "drop")] },
+    ],
+    1,
+    0,
+    120,
+    48000,
+    [],
+    "one",
+  ];
+  return { now: choosePhrase(...run(0)), wait: nextPhrase(...run(0)), run };
+};
+test("a drop soon after the start waits for the next phrase line", () => {
+  for (const ahead of [21, 11]) {
+    const { now, wait, run } = early(ahead);
+    assert.equal(now, undefined);
+    // Half a second is a beat.
+    assert.ok(Math.abs(wait - (ahead - 8) / 2) < 0.02, String(wait));
+    assert.equal(choosePhrase(...run(wait * 2 - 0.1)), undefined);
+    const pair = choosePhrase(...run(wait * 2));
+    assert.equal(pair.at, 192 * beat);
+    assert.equal(pair.targetAt, 8 * beat);
+    assert.ok(pair.destination >= 0 && pair.destination < 0.1 * beat);
+  }
+});
+test("a drop on the first beats gives way to the next drop", () => {
+  const { now } = early(21, {
+    phrases: [marker(1, "drop"), marker(65, "drop")],
+  });
+  assert.equal(now.at, 192 * beat);
+  assert.equal(now.targetAt, 65 * beat);
+  assert.equal(now.destination, 44 * beat);
+});
+test("a load does not wait for a line that never fits", () => {
+  // No drop, a loop on the playing track, or no line left.
+  assert.equal(early(21, { phrases: [marker(0)] }).wait, undefined);
+  assert.equal(
+    early(21, undefined, { loop_in: 1, loop_out: 2 }).wait,
+    undefined,
+  );
+  const end = lastBars(18.5, { phrases: [marker(8, "drop")] });
+  assert.equal(end.phrase, undefined);
+  assert.equal(end.entry.at, 496 * beat);
+  const a = deck(512 - 18.5),
+    song = { phrases: [marker(8, "drop")] };
+  assert.equal(
+    nextPhrase(
+      [a, deck(0, 8)],
+      [timeline(a), song],
+      1,
+      0,
+      120,
+      48000,
+      [],
+      "one",
+    ),
+    undefined,
+  );
+});

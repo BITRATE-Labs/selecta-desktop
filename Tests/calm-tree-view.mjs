@@ -201,6 +201,7 @@ try {
     same((await rows()).slice(3), [
       "v Crates · D:",
       ...[0, 1, 2, 3, 4, 5].map((n) => "> Style " + n),
+      "> History",
     ]);
     await fold("D:\\Crates\\Style 2");
     same((await rows()).slice(6, 12), [

@@ -1,6 +1,6 @@
 import { Empty } from "./empty";
 import { ListEdge } from "./list-edge";
-import { columnWidth, type ColumnSizes } from "./column-fit";
+import { columnWidth, rowHeight, type ColumnSizes } from "./column-fit";
 export type { ColumnSizes } from "./column-fit";
 import { useTrackSelection } from "./track-selection";
 import { Pop } from "./widgets";
@@ -297,7 +297,7 @@ export const CrateRows = memo(function CrateRows({
   const played = useContext(PlayedContext);
   const root = useRef<HTMLDivElement>(null),
     scale = useTextScale(),
-    row = Math.ceil((dense ? 22 : 28) * (1 + (scale - 1) * 0.82)),
+    row = rowHeight(dense, scale),
     head = Math.ceil((dense ? 22 : 24) * (1 + (scale - 1) * 0.75));
   const [top, scroll] = useState(0),
     [limit, setLimit] = useState(0),
@@ -347,14 +347,21 @@ export const CrateRows = memo(function CrateRows({
     return () => observer.disconnect();
   }, []);
   const selected = rows[index]?.id;
-  const geometry = useRef({ row, head, height });
+  const geometry = useRef({ row, head, height, index: NaN, selected });
   useLayoutEffect(() => {
     const n = root.current!;
     if (n.clientHeight <= head) return;
     const prior = geometry.current;
     const resized =
       prior.row !== row || prior.height !== height || prior.head !== head;
-    geometry.current = { row, head, height };
+    const moved = prior.index !== index || prior.selected !== selected;
+    geometry.current = { row, head, height, index, selected };
+    // A hidden pane comes back as it was.
+    if (!resized && !moved) return;
+    // The DJ had scrolled away from the selection. Stay there.
+    const at = index * prior.row - n.scrollTop;
+    const away =
+      !moved && (at <= -prior.row || at >= prior.height - prior.head);
     // A partial row at both edges can cost a whole track after a resize.
     // Reveal the selection in whole rows. Scrolling stays pixel-precise.
     const top = resized
@@ -362,7 +369,9 @@ export const CrateRows = memo(function CrateRows({
       : n.scrollTop;
     const available = Math.max(1, Math.floor((n.clientHeight - head) / row));
     const start = Math.max(0, index - available + 1) * row;
-    const next = Math.max(start, Math.min(top, Math.max(0, index) * row));
+    const next = away
+      ? top
+      : Math.max(start, Math.min(top, Math.max(0, index) * row));
     if (next !== n.scrollTop) n.scrollTop = next;
     scroll(n.scrollTop);
   }, [index, row, head, height, selected]);

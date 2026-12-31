@@ -45,6 +45,18 @@ export function onMaster(
   );
 }
 
+/** Whether this deck is all the room hears, or will be once it plays. */
+export function onlySound(b: Board, side: Side, line: (i: Side) => boolean) {
+  const decks = b.decks.map((d, i) =>
+    i === side ? { ...d, playing: true, holding: false } : d,
+  );
+  return decks.every((d, i) =>
+    i === side
+      ? onMaster({ ...b, decks }, i, line)
+      : !heard(b, d, line(i as Side)),
+  );
+}
+
 /**
  * The decks `side` can line up with. While the room hears any deck, one that
  * plays unheard counts as stopped, so nothing lines up with it. With no deck

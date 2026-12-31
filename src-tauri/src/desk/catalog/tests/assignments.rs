@@ -385,3 +385,25 @@ fn a_new_session_takes_over_where_the_controller_stands_only_while_it_is_silent(
     assert!(!desk.midi.ask_again(&desk), "Never later, in a pause");
     Ok(())
 }
+
+#[test]
+fn one_press_a_worn_pad_reports_twice_jumps_once() -> Result<()> {
+    let desk = eight()?;
+    // Jump pads one and two go a beat back and a beat ahead.
+    let press = |notes: &[u8]| {
+        let packets = notes.iter().flat_map(|&n| [[0x97, n, 127], [0x97, n, 0]]);
+        desk.midi
+            .test_message(&desk, "lab-flx", packets.collect())?;
+        thread::sleep(Duration::from_millis(100));
+        anyhow::Ok(desk.mode.lock().session()?.planned().decks[0].pos.round())
+    };
+    let start = press(&[])?;
+    let jump = press(&[0x21])? - start;
+    let beats = |pos: f64| ((pos - start) / jump).round();
+    assert!(jump > 0., "The pad jumps");
+    assert_eq!(beats(press(&[0x21, 0x21])?), 2., "Reported twice");
+    assert_eq!(beats(press(&[0x21])?), 3., "A roll by hand counts");
+    let last = beats(press(&[0x20, 0x21, 0x20])?);
+    assert_eq!(last, 2., "Other pads in between always count");
+    Ok(())
+}

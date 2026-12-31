@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { crossGain, silence, watchSilence } from "../src/silence-rule.ts";
+import {
+  crossGain,
+  onlySound,
+  silence,
+  watchSilence,
+} from "../src/silence-rule.ts";
 
 const deck = (part = {}) => ({
   playing: true,
@@ -191,5 +196,25 @@ test("while other music is heard, the notice keeps its two seconds", () => {
       1900,
     ),
     [],
+  );
+});
+
+test("a deck is the only sound when it is open and no other one is", () => {
+  const none = () => false;
+  const one = deck({ length: 1 }),
+    two = deck({ length: 1, assign: 1 });
+  const only = (cross, decks, line = none) =>
+    onlySound(board(cross, decks), 0, line);
+  assert.equal(only(0, [one, { ...two, fader: 0 }]), true);
+  assert.equal(only(0, [one, { ...two, playing: false }]), true);
+  // Its replacement is parked before it plays.
+  assert.equal(only(0, [{ ...one, playing: false }]), true);
+  assert.equal(only(0, [one, two]), false);
+  assert.equal(only(-1, [one, two]), true);
+  assert.equal(only(1, [one]), false);
+  assert.equal(only(0, [{ ...one, fader: 0 }]), false);
+  assert.equal(
+    only(0, [one, { ...two, playing: false }], (i) => i === 1),
+    false,
   );
 });

@@ -312,7 +312,7 @@ function libraryMenu(
       unavailable: !!review || (!!browserMusic.selectaService && !!busy),
       run: () => show("selecta"),
     },
-    ...splits.map((n) => ({
+    ...([...splits, "fit"] as const).map((n) => ({
       name: splitNames[n],
       separate: n === splits[0],
       icon: n,

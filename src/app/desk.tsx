@@ -627,6 +627,7 @@ export function App({
           browser={{
             libraryHost: setLibraryHost,
             layoutSlot,
+            latest,
             slide,
             bridge: browser,
             lib,

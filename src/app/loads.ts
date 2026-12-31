@@ -389,7 +389,15 @@ function startLoad(
 ) {
   dropped.current.delete(i);
   const pending = align
-    ? armDrop(dropped.current, i, t, now, smartMute)
+    ? armDrop(
+        dropped.current,
+        i,
+        t,
+        now,
+        smartMute,
+        // Off Master or loaded muted, nobody hears it start.
+        !!replacement && !replacement.offMasterOnly && !replacement.mute,
+      )
     : undefined;
   const track = trackLoad(i, t, now, midi, swap);
   load(
