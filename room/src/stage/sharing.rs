@@ -28,6 +28,7 @@ struct Asked {
     id: Id,
     rev: u64,
     replace: Option<LibraryReplacement>,
+    match_loudness: bool,
 }
 
 #[derive(Default)]
@@ -106,7 +107,7 @@ impl Session {
     }
 
     pub fn request_library_load(&self, owner: Actor, side: usize, id: Id) -> Result<()> {
-        self.request_library_track(owner, side, id, None)
+        self.request_library_track(owner, side, id, None, false)
     }
 
     pub fn request_library_track(
@@ -115,6 +116,7 @@ impl Session {
         side: usize,
         id: Id,
         replace: Option<LibraryReplacement>,
+        match_loudness: bool,
     ) -> Result<()> {
         ensure!(
             side < DECKS && id != Id::default(),
@@ -137,8 +139,12 @@ impl Session {
             id,
             rev,
             replace,
+            match_loudness,
         });
-        self.library_action(owner, Local::LibraryRequest(owner, side, id, rev, replace))
+        self.library_action(
+            owner,
+            Local::LibraryRequest(owner, side, id, rev, replace, match_loudness),
+        )
     }
 
     /// The owner had to read this track first. Ask again for the file it is,
@@ -156,7 +162,14 @@ impl Session {
             {
                 self.library_action(
                     owner,
-                    Local::LibraryRequest(owner, side, file, item.rev, item.replace),
+                    Local::LibraryRequest(
+                        owner,
+                        side,
+                        file,
+                        item.rev,
+                        item.replace,
+                        item.match_loudness,
+                    ),
                 )?;
             }
         }

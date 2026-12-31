@@ -22,6 +22,7 @@ fn selecta_account(op: &str) -> bool {
         "connect"
             | "sign_in"
             | "open_page"
+            | "allow"
             | "poll"
             | "session"
             | "account"
@@ -143,9 +144,6 @@ pub(super) fn never(cmd: &str, v: &Value) -> Option<&'static str> {
     Some(match cmd {
         "agent" => "an agent never raises its own access. Lower it with POST /access",
         "profiles" => "only the DJ manages Selecta profiles",
-        "updates" if !v["endSession"].is_null() => {
-            "only the DJ can end a session to update Selecta"
-        }
         // Engine changes go through the checked path: {op, side, value}.
         "control" => "send engine changes as {\"op\", \"side\", \"value\"}",
         c if c.starts_with("qa_") => "it is for tests only",

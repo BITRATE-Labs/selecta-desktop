@@ -18,6 +18,8 @@ const widths: Partial<Record<Field, number>> = {
   playlistNote: 180,
   info: 230,
 };
+export const rowHeight = (dense: boolean, scale: number) =>
+  Math.ceil((dense ? 22 : 28) * (1 + (scale - 1) * 0.82));
 export type ColumnSizes = Partial<Record<Field, number>>;
 
 export function columnWidth(key: Field, scale: number, sizes: ColumnSizes) {

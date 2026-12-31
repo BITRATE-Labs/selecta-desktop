@@ -6,12 +6,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { measure } from "./room-audio.mjs";
+import { logText } from "./take-log.mjs";
 
 const json = (p) =>
   JSON.parse(fs.readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
 const lines = (p) =>
-  fs
-    .readFileSync(p, "utf8")
+  logText(p)
     .trim()
     .split(/\r?\n/)
     .map((l) => JSON.parse(l));

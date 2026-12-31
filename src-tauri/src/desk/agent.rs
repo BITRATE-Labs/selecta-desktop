@@ -368,7 +368,7 @@ impl Agent {
         if !NOTED.contains(&cmd)
             || (cmd == "updates" && matches!(v["action"].as_str(), None | Some("status")))
             || (cmd == "sharing" && !matches!(v["action"].as_str(), Some("save" | "room_share")))
-            || (cmd == "room" && v["startupCheck"] == true)
+            || (cmd == "room" && (v["startupCheck"] == true || v["decksBack"] == true))
             || (cmd == "agent" && v.get("level").is_none() && v["stop"] != true)
         {
             return;
@@ -464,7 +464,7 @@ fn now_ms() -> u64 {
 /// Full by key. `/access` only lowers the level.
 fn route_level(method: &str, path: &str) -> Option<(Level, bool)> {
     Some(match path {
-        "settings" if method == "POST" => (Level::Play, true),
+        "settings" | "visuals" if method == "POST" => (Level::Play, true),
         "sharing" | "playlists" | "dialog" if method == "POST" => (Level::Full, true),
         "state" | "controls" | "library" | "events" | "ui" | "visuals" | "room" | "settings"
         | "playlists" | "dialog" => (Level::Watch, false),

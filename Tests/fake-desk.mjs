@@ -38,6 +38,7 @@ if(ask.has("fresh"))localStorage.clear();else {
  localStorage.setItem("selecta-setup-v1","done");
  if(!ask.has("features"))localStorage.setItem("selecta.feature.vault-sync-v1","done");
 }
+if(ask.has("firstset"))localStorage.removeItem("selecta-performance-setup-v1");else if(window===top)localStorage.setItem("selecta-performance-setup-v1","done");
 if(ask.has("name"))localStorage.setItem("selecta-room-name",ask.get("name"));
 if(ask.has("startroom"))localStorage.setItem("selecta-startup-room-v1",JSON.stringify({version:1,dj:"BASIC",name:"BASIC",listed:false,requests:true,autoApprove:false,openControl:false,reactions:true}));
 localStorage.setItem("selecta.text.v1",ask.get("text")??"100");
@@ -165,7 +166,7 @@ const reply=(req)=>{
    const events=pages>0?lent.splice(0,1):[];pages-=events.length;
    return {room:1,people:ask.has("people")?crew.map(({role,name})=>({role,name})):[{role:"host",name:"Alex"},{role:"dj-2",name:"Friend"}],events,active:!!events.length,roomShare:false};}
   case "log": return req.action==="crashed"&&ask.has("crash");
-  case "room": return "previous";
+  case "room": return ask.has("startroom")?"previous":"skip";
   case "agent": return {level:"off"};
   case "agent_bridge": if(req.claim)return window.agentAsks; window.agentSays=req; return null;
   case "stage": if(ask.has("visuals"))return {enabled:true,url:location.origin+"/",clients:1};
@@ -185,7 +186,7 @@ const reply=(req)=>{
   case "audio_devices": return [];
   case "takes": return [];
   case "asio_drivers": return new Promise(r=>setTimeout(r,+(ask.get("slow")??0),["DDJ-FLX10 ASIO"]));
-  case "features": case "flags": case "labs": return {kind:"release",on:{...(ask.has("flx")?{flx:true,asio:true}:{}),...(ask.has("visuals")?{stage:true}:{})},list:[]};
+  case "features": case "flags": case "labs": return {kind:"release",development:ask.has("dev"),on:{...(ask.has("flx")?{flx:true,asio:true}:{}),...(ask.has("stems")?{stems:true}:{}),...(ask.has("visuals")?{stage:true}:{})},list:[]};
   case "midi": return {profile:{},ports:[],settings:{},mapping:{controls:{}},check:null};
  }
  return null;

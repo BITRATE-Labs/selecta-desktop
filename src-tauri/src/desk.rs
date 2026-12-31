@@ -2,13 +2,16 @@ mod agent;
 pub(crate) use agent::handoff as agent_handoff;
 pub(crate) mod camera;
 mod catalog;
+mod changes;
 mod clips;
+mod comeback;
 mod commands;
 mod computers;
 mod cuts;
 mod diagnostics;
 mod direct;
 mod discord;
+pub(crate) use discord::built_in as discord_built_in;
 mod hardware;
 mod health;
 mod loopback;
@@ -39,6 +42,7 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use catalog::{Catalog, Importing, Plays};
+use changes::Named;
 use parking_lot::{Mutex, MutexGuard};
 pub(crate) use selecta_desk::motion;
 use selecta_desk::{
@@ -59,6 +63,7 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+pub(crate) use takes::packing::run as pack_recordings;
 
 fn stop_worker(stop: &AtomicBool, task: &mut Option<std::thread::JoinHandle<()>>) {
     stop.store(true, Ordering::Release);
@@ -192,6 +197,8 @@ pub struct Desk {
     discord: discord::Presence,
     /// For a press that finishes on another thread. The tray has none.
     me: std::sync::OnceLock<std::sync::Weak<Self>>,
+    /// Tells the window of a controller's Play or Pause at once.
+    pub on_transport: std::sync::OnceLock<Box<dyn Fn(Value) + Send + Sync>>,
     core: Core,
     computers: computers::Computers,
     sharing: Mutex<sharing::Sharing>,
@@ -210,6 +217,8 @@ pub struct Desk {
     data: Mutex<Data>,
     room_attempt: AtomicU64,
     startup_claimed: AtomicBool,
+    /// What was on the decks when Selecta last ended, until they are back.
+    left_behind: Mutex<Option<Board>>,
     files: Mutex<()>,
     review_read: Mutex<()>,
     unsaved: AtomicBool,
@@ -219,6 +228,7 @@ pub struct Desk {
     _writer: fs::File,
     stems: stems::Jobs,
     recordings: takes::Recordings,
+    packing: Arc<takes::packing::Packing>,
     preload: preload::Queue,
     health: health::Health,
     obs: Mutex<Option<obs::Link>>,
@@ -252,13 +262,12 @@ pub struct Desk {
     account_work: parking_lot::RwLock<()>,
     sounds: catalog::sounds::Sounds,
     alike: catalog::alike::Alike,
-    generation: AtomicU64,
+    generation: changes::Changes,
     profile_revision: AtomicU64,
     /// The window's phrase and section starts for each loaded deck.
     phrase_lines: Mutex<[selecta_desk::catalog::PhraseLines; DECKS]>,
     /// Those that only gave a linked row the identity of its file.
     opened: AtomicU64,
-    last_placement: Mutex<Option<catalog::Placement>>,
 }
 // QueryPerformanceCounter spans processes. The isolated recorder reads the
 // same counter via Python's perf_counter_ns on Windows.
@@ -329,6 +338,14 @@ impl Desk {
     /// Save an edit made on the MIDI thread, which must never wait for a disk.
     fn save_soon(&self) {
         self.generation.fetch_add(1, Ordering::Relaxed);
+        self.queue_save();
+    }
+    /// The same for a change that says what it was.
+    fn save_named(&self, held: &Data, what: Named) {
+        self.named(held, what);
+        self.queue_save();
+    }
+    fn queue_save(&self) {
         self.unsaved.store(true, Ordering::Release);
         // A full queue already holds a save that will include this edit.
         let _ = self.saver.try_send(());
@@ -435,7 +452,7 @@ impl Desk {
             .try_lock_for(std::time::Duration::from_millis(100));
         room |= mode.is_none();
         if let Some(Ok(s)) = mode.as_ref().map(|m| m.session()) {
-            room |= s.status.lock().role != Actor::Solo;
+            room |= s.status.lock().with_people();
             let live = s.live.lock();
             if live.mix.board.decks.iter().any(|d| d.playing) {
                 found.push("a deck is playing");
@@ -452,7 +469,7 @@ impl Desk {
             found.push("you are in a room");
         }
         if self.direct.try_lock().is_none_or(|o| o.is_some()) {
-            found.push("a VRCDN stream is running");
+            found.push("a stream is running");
         } else if self.obs.try_lock().is_none_or(|o| o.is_some())
             || self.stage.try_lock().is_none_or(|s| s.is_some())
         {
@@ -479,7 +496,7 @@ impl Desk {
             mode.check_review(consent.as_ref(), &root)?;
             ensure!(
                 self.direct.lock().is_none(),
-                "Stop the VRCDN stream before opening a recording."
+                "Stop the stream before opening a recording."
             );
             let live = mode.session().ok().map(|s| &s.live);
             (
@@ -506,7 +523,7 @@ impl Desk {
             mode.check_review(consent.as_ref(), &root)?;
             ensure!(
                 self.direct.lock().is_none(),
-                "Stop the VRCDN stream before opening a recording."
+                "Stop the stream before opening a recording."
             );
             if let Some(old) = previous {
                 ensure!(
@@ -700,26 +717,34 @@ impl Desk {
             }
             return Err(error);
         }
-        self.generation.fetch_add(1, Ordering::Relaxed);
+        // Another name moves the track in every list and can match other files.
+        // Linked cues belong to their source, not to the file.
+        let renamed = (self.lib.entries.read().get(&id))
+            .is_none_or(|e| (&e.title, &e.artist) != (&before.title, &before.artist));
+        if aligned || renamed {
+            self.generation.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.named(&data, Named::Tracks(vec![id]));
+        }
         Ok(())
     }
     /// A cue or drop mark set from the controller.
     fn mark_soon(&self, v: &Value) -> Result<()> {
         let edit = self.regrid(v)?;
+        let id = edit.id;
+        let mut data = self.data.lock();
         {
-            let mut data = self.data.lock();
             let mut entries = self.lib.entries.write();
-            let id = edit.id;
             let e = entries.get_mut(&id).context("Missing file")?;
             edit.apply(e, data.catalog.local.entry(id).or_default(), v);
         }
-        self.save_soon();
+        self.save_named(&data, Named::Tracks(vec![id]));
         Ok(())
     }
     pub fn dispatch(self: &Arc<Self>, v: Value) -> Result<Value> {
         // Setting and room changes, kept for agents' `/events`.
         let noted = agent::noted(&v).then(|| v.clone());
-        let result = self.dispatch_input(v);
+        let result = changes::asked(|| self.dispatch_input(v));
         if result.is_ok()
             && let Some(v) = noted
         {
@@ -743,8 +768,8 @@ impl std::ops::Deref for Desk {
     }
 }
 impl Platform for Desk {
-    fn has_channel_fader(&self) -> bool {
-        self.midi.has_channel_fader()
+    fn has_channel_fader(&self, side: usize) -> bool {
+        self.midi.has_channel_fader(side)
     }
     fn copying(&self, side: usize) -> bool {
         self.native.pending.lock()[side].is_none() && self.awaits_copy(side)
@@ -784,6 +809,14 @@ impl Platform for Desk {
     }
     fn noted(&self, m: &Change) {
         self.pickup_noted(m);
+        if m.input == InputSource::Midi
+            && matches!(m.op, Op::Play | Op::Pause)
+            && let Some(tell) = self.on_transport.get()
+        {
+            let partner = m.partner.map(|_| m.partner_side());
+            let sides: Vec<_> = std::iter::once(m.side).chain(partner).collect();
+            tell(json!({"sides":sides,"playing":m.op == Op::Play,"quantize":m.next_beat}));
+        }
         self.agent.note(m);
     }
 }

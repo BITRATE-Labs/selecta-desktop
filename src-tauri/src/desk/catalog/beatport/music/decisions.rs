@@ -1,12 +1,29 @@
 use super::*;
 use matching::{Candidate, Evidence, Group, Lookup, Pick, References, quality};
 use recording::Signature;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use worker::{Cache, Decisions};
 
 struct Checked {
     file: Entry,
     strength: Evidence,
     stamp: String,
+}
+
+/// How long a finished matching stands for the same library. A drive that
+/// came back changes nothing in the library itself.
+const STANDS: Duration = Duration::from_secs(300);
+
+fn digest(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+/// The same sum in any order. These come from hash maps.
+fn unordered<T: Hash>(items: impl IntoIterator<Item = T>) -> u64 {
+    items
+        .into_iter()
+        .fold(0, |sum, item| sum.wrapping_add(digest(item)))
 }
 
 impl Pass<'_> {
@@ -242,6 +259,29 @@ impl Pass<'_> {
             return Ok(());
         }
         let rt = self.runtime();
+        let files = desk.lib.list();
+        // Most library changes do not touch a recording: a playlist edit, a
+        // play, a finished upload. Matching everything again costs seconds.
+        let inputs = digest((
+            self.epoch,
+            native.as_ref().map(Arc::as_ptr),
+            &refs,
+            unordered(files.iter().map(|f| (f.id, beatport::local_fields(f)))),
+            (
+                &bp.automatic,
+                &bp.pinned,
+                unordered(&bp.review),
+                unordered(&bp.unavailable),
+                unordered(&bp.stamps),
+                bp.original_only,
+            ),
+        ));
+        if cache
+            .matched
+            .is_some_and(|(prior, at)| prior == inputs && at.elapsed() < STANDS)
+        {
+            return Ok(());
+        }
         rt.phase("comparing");
         let mut lookup = Lookup::new(&refs, &bp);
         if let Some(edition) = &native {
@@ -257,7 +297,7 @@ impl Pass<'_> {
                 }
             }
         }
-        for (n, file) in desk.lib.list().iter().enumerate() {
+        for (n, file) in files.iter().enumerate() {
             if n.is_multiple_of(256) {
                 self.check()?;
             }
@@ -348,6 +388,8 @@ impl Pass<'_> {
         if dirty {
             self.commit(rows, Some(choices), None, Some(generation))?;
             cache.rebind = true;
+        } else if !focused_only {
+            cache.matched = Some((inputs, Instant::now()));
         }
         Ok(())
     }

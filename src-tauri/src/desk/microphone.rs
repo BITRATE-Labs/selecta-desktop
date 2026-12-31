@@ -1,13 +1,13 @@
 //! The audience mic: when it may open, what going on air does to a recording,
 //! and what this computer remembers. The device itself is `audio::microphone`.
 use super::*;
-use crate::audio::SavedMic;
 use std::path::Path;
 
-const FILE: &str = "microphone.json";
+pub(super) const FILE: &str = "microphone.json";
+pub(super) const OUTPUTS: &str = "outputs.json";
 
-pub(super) fn saved(root: &Path) -> SavedMic {
-    fs::read(root.join(FILE))
+pub(super) fn saved<T: serde::de::DeserializeOwned + Default>(root: &Path, file: &str) -> T {
+    fs::read(root.join(file))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
@@ -26,14 +26,17 @@ fn split_solo_replay(live: &mut selecta_engine::take::Live, saving: &mut takes::
 
 impl Desk {
     fn remember_mic(&self) {
-        let path = self.root.join(FILE);
+        self.remember(FILE, &self.audio.saved_mic(), "your microphone");
+    }
+    pub(super) fn remember(&self, file: &str, value: &impl serde::Serialize, what: &str) {
+        let path = self.root.join(file);
         let temp = path.with_extension("tmp");
-        let result = serde_json::to_vec(&self.audio.saved_mic())
+        let result = serde_json::to_vec(value)
             .map_err(anyhow::Error::from)
             .and_then(|b| Ok(fs::write(&temp, b)?))
             .and_then(|()| Ok(fs::rename(&temp, &path)?));
         if let Err(e) = result {
-            self.warn(format!("Could not remember your microphone. {e}"));
+            self.warn(format!("Could not remember {what}. {e}"));
         }
     }
     /// For whoever plays. In a room the clock decides who has it.
@@ -266,7 +269,25 @@ mod tests {
         assert_eq!(lab.mic(), (true, 2, false));
         lab.choose("").unwrap();
         assert_eq!(lab.mic(), (false, 0, false));
-        assert_eq!(saved(&lab.desk.root).device, "");
+        let kept: crate::audio::SavedMic = saved(&lab.desk.root, FILE);
+        assert_eq!(kept.device, "");
+    }
+
+    #[test]
+    fn the_chosen_outputs_are_remembered_after_a_restart() {
+        let lab = lab();
+        lab.send(json!({"cmd": "audio", "choice":
+            {"main": "Mixer", "phones": "Headset", "pair": 0}}))
+            .unwrap();
+        let kept = lab.desk.audio.outputs();
+        let dir = lab.dir;
+        drop(lab.desk);
+        let desk = open(dir.path());
+        assert_eq!(desk.audio.outputs(), kept);
+        assert_eq!(
+            serde_json::to_value(kept).unwrap(),
+            json!({"main": "Mixer", "phones": "Headset", "pair": 0, "speaker_cue": false})
+        );
     }
 
     #[test]

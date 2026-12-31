@@ -23,7 +23,7 @@ import { TitleLogo } from "./title-logo";
 import { request } from "./window-tools";
 import { useUpdates } from "./updates";
 import { useUnseenNotes } from "./whats-new";
-import { PlayRequests } from "./audience";
+import { JoinAttention, JoinRequests } from "./join-requests";
 import { keys, withKey } from "./shortcuts";
 import { useBarFit } from "./fit-bar";
 import "./caption.css";
@@ -80,17 +80,39 @@ function WindowMenu() {
 // What the bar does without when it is full, first to last. caption.css says
 // what each one is. The window buttons do not depend on this.
 const spare =
-  "names words menus clip panels visuals modes clock labels signs icons".split(
+  "names words menus clip panels visuals modes clock labels signs icons reactions".split(
     " ",
   );
 // Renders nothing until a newer version is known. Never forces a restart.
-function UpdateButton({ open }: { open: () => void }) {
-  const { state, restarting } = useUpdates();
+function UpdateButton({
+  open,
+  notes,
+}: {
+  open: () => void;
+  /** Set after an update, until the notes have been open. */
+  notes?: () => void;
+}) {
+  const { state, flow, restarting } = useUpdates();
   const button = updateButton(state, restarting);
-  if (!button) return null;
-  const hint = button.label.includes(button.version)
-    ? button.label
-    : "Selecta " + button.version + " · " + button.label;
+  if (!button)
+    return notes ? (
+      <button
+        type="button"
+        className="updateButton bare"
+        data-id="title-updated"
+        aria-haspopup="dialog"
+        data-hint="What’s new"
+        onClick={notes}
+      >
+        <Icon name="check" size={15} />
+        Updated to {appVersion}
+      </button>
+    ) : null;
+  const hint =
+    flow?.hold ||
+    (button.label.includes(button.version)
+      ? button.label
+      : "Selecta " + button.version + " · " + button.label);
   return (
     <button
       type="button"
@@ -206,8 +228,9 @@ export function Caption({
         </button>
       </div>
       {children}
-      <PlayRequests />
-      <UpdateButton open={openUpdate} />
+      <JoinRequests bar />
+      <JoinAttention />
+      <UpdateButton open={openUpdate} notes={unread ? openNotes : undefined} />
     </header>
   );
 }

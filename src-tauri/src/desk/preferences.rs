@@ -11,6 +11,8 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub(super) const FILE: &str = "decks.json";
+
 struct File {
     latest: Arc<Mutex<Saved>>,
     pending: Sender<Option<Sender<()>>>,
@@ -65,7 +67,7 @@ fn save(path: &Path, value: &Saved) -> Result<()> {
 }
 
 pub(crate) fn open(root: &Path) -> Result<Profile> {
-    let path = root.join("decks.json");
+    let path = root.join(FILE);
     let fault = Arc::new(Mutex::new(None));
     let mut value = read(&path, &mut fault.lock())?;
     Midi::import_preferences(root, &mut value);
@@ -209,9 +211,9 @@ mod tests {
         let p = open(root.path()).unwrap();
         let out = p.get().offline().mix.board.output;
         assert!(out.compressor && out.ceiling <= -1.);
-        assert_eq!((out.headroom, out.makeup, out.threshold), (4., 0., -1.));
+        assert_eq!((out.headroom, out.makeup, out.threshold), (4., 0., -6.));
         assert!(out.upward && out.multiband && out.rider);
-        assert_eq!((out.rider_max, out.lift_max), (1., 1.));
+        assert_eq!((out.rider_max, out.lift_max), (2., 2.));
         p.output(MasterBus {
             compressor: false,
             upward: false,

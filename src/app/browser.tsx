@@ -1,3 +1,4 @@
+import { Empty } from "../empty";
 import { useAnalysis } from "../use-phrases";
 import {
   type Song,
@@ -9,6 +10,7 @@ import {
 import { OpenBeatport, type EntryPoint } from "../beatport";
 import { Browser } from "../library";
 import { Timeline } from "../review";
+import { withDjs } from "../room-control";
 import { RoomProfiles } from "../source-row";
 import { DropPreviewProvider } from "../drop-preview";
 
@@ -31,12 +33,14 @@ type LibraryProps = {
     BrowserProps,
     | "libraryHost"
     | "layoutSlot"
+    | "latest"
     | "slide"
     | "bridge"
     | "lib"
     | "layout"
     | "put"
     | "xml"
+    | "libraries"
     | "music"
     | "demo"
   >;
@@ -59,6 +63,8 @@ export function LibraryPane({
     lib = browser.lib;
   const live = !!room && room.role !== "solo" && !review;
   const session = live ? room.group : undefined;
+  // Tracks are sent ahead to other DJs only. Without them this computer reads.
+  const shared = live && withDjs(room);
   return (
     <OpenBeatport.Provider value={openBeatport}>
       <DropPreviewProvider
@@ -77,8 +83,8 @@ export function LibraryPane({
             {...browser}
             ids={b.decks.map((d) => d.id).join("|")}
             allowed={sides.map((i) => +(shown.includes(i) && can(i))).join("")}
-            shared={live}
-            preview={!!room?.online && !!room.group?.prefetch}
+            shared={shared}
+            preview={shared && !!room.online && !!room.group?.prefetch}
           />
         </RoomProfiles>
       </DropPreviewProvider>
@@ -100,6 +106,6 @@ export function TimelinePane({
   return meta && meta.name === s.review?.key ? (
     <Timeline key={meta.name} s={s} meta={meta} songs={byId} layout={layout} />
   ) : (
-    <div className="loading">Opening timeline…</div>
+    <Empty state="busy" name="Opening timeline…" />
   );
 }

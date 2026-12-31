@@ -17,7 +17,9 @@ export type SetDraft = {
   /** Original passage indices accepted by a DJ for this exact trim. */
   verified?: number[];
   automatic?: boolean;
-  suggested?: boolean;
+  /** In Sets, or "possible" when Selecta offers it. Entries from before Sets
+   * had this mark don't count, whatever mode they were recorded in. */
+  set?: boolean | "possible";
 };
 export type Saved = SetDraft & {
   name: string;
@@ -60,7 +62,7 @@ export function readSets(db: Pick<Storage, "getItem"> = localStorage): Saved[] {
               (i: unknown) => Number.isSafeInteger(i) && (i as number) >= 0,
             ))) &&
         (r.automatic === undefined || typeof r.automatic === "boolean") &&
-        (r.suggested === undefined || typeof r.suggested === "boolean") &&
+        [undefined, true, false, "possible"].includes(r.set) &&
         (r.tracks === undefined ||
           (Array.isArray(r.tracks) &&
             r.tracks.every((id: unknown) => typeof id === "string"))) &&
@@ -241,17 +243,28 @@ export function saveSet(
     name,
     tracks,
     verified,
-    suggested:
-      draft.automatic && draft.mode === "Practice" && entries
-        ? sustainedMix(entries)
-        : undefined,
     pairs: verified
       ? pairs.filter(([a, b]) => ids.has(a) && ids.has(b))
       : pairs,
   };
   rows.push(next);
+  store(rows, db);
+  return next;
+}
+function store(rows: Saved[], db: Pick<Storage, "setItem">) {
   db.setItem(storage, JSON.stringify(rows));
   cached = undefined;
   notifyRecordingChange();
-  return next;
+}
+/** Change only the mark. The saved range and tracks stay as they are. */
+export function markSet(
+  name: string,
+  set: boolean,
+  db: Pick<Storage, "getItem" | "setItem"> = localStorage,
+) {
+  const mode = set ? "Performance" : "Practice";
+  store(
+    readSets(db).map((r) => (r.name === name ? { ...r, mode, set } : r)),
+    db,
+  );
 }

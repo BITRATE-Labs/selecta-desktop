@@ -78,7 +78,7 @@ For 0.8.0 and later, open **Help → What’s new** in Selecta. It shows every u
 ## What's new in 0.7.0
 
 - Download Selecta and its updates from the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases). Each release is signed, and the app checks that signature before it installs anything.
-- When an update is ready, a button in the title bar shows it. **Restart to update** closes Selecta and opens the new version. If the new version fails to start, opening Selecta again returns to the previous one.
+- When an update is ready, a button in the title bar shows it. **Update and restart** there closes Selecta and opens the new version. If the new version fails to start, opening Selecta again returns to the previous one.
 - Selecta keeps a log file and saves a crash report in **Data/Logs**. **Help → Open logs folder** shows them, and the next launch tells you when a report was saved.
 - Release builds hide features that are not yet confirmed: the Pioneer DDJ-FLX4, FLX6 and FLX10 profiles, ASIO output, the SteamVR headset display and Beatport sign-in. MIDI Learn and WASAPI output work as before.
 - **B2B** opens a welcome page. Enter your DJ name once, then start a set or join a friend's.
@@ -99,26 +99,38 @@ flowchart TD
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
+**Room 2.26** matches track loudness. The gain of each track is part of the shared deck, so every computer mixes it at the same level. Everyone needs 2.26, including browser listeners.
+
 **Room 2.22** ships with Selecta 0.8.2. A playing deck can take over as tempo master with its fader down when the previous master is paused. Hot cues can start playback, waveform drags can carry their final position, and each DJ chooses whether jogging releases Sync. Rooms can assign decks on join and share master processing and a history of arrivals and departures. DJs on Windows can grant separate permissions to add tracks or reorganize a playlist for the current room. Use 2.22 on the clock, desktop and browser together. Older recordings keep their original gesture timing.
 
 **Room 2.20** came with Selecta 0.8.1. Every computer in a room mixes the audio itself, so everyone must follow the same Sync rules. Shared playlists list tracks their owner has not opened yet, with new messages. A DJ joining from a browser gets earlier moves from the room clock to reproduce the same mix. The clock also sends the audience mic to everyone at the same point in the music. Everyone needs 2.20, including browser listeners. An older copy is told that the room needs a newer version, and a 2.20 copy says so when the host’s Selecta is older.
 
 
-New recordings use replay format 9. Older recordings keep their original rules for Master, Key Lock and Sync. Opening a recording leaves the original files untouched.
+New recordings use replay format 11, which compresses the replay files as they are written. Format 10 added the loudness gain each track played with. Older recordings play without one and keep their original rules for Master, Key Lock and Sync. Opening a recording leaves its files untouched. Selecta packs only recordings of format 11 and later by itself.
 
 The app checks the code, both connections, reconnects and leadership changes. A room declares its minimum compatible version, which goes up whenever the mix changes. App patches and room versions move independently.
 
 ## How do updates work?
 
-Selecta checks for updates when it opens and every 30 minutes while it runs. If the launch check finds a new version, a window opens as soon as the decks are available. **Update** restarts Selecta when the download is ready. **Not now** closes the window and lets an automatic download finish. **Don’t ask again** hides the window on future launches. You can untick it in the same window later.
+Selecta checks for updates when it opens and every 30 minutes while it runs. If the launch check finds a new version, a window opens as soon as the decks are available. **Not now** closes it and lets an automatic download finish. **Don’t ask again** hides the window on future launches. You can untick it in the same window later.
 
-An update found later appears only in the top right. The same goes for a first run, starting a room, playing music or recording. The button shows the version, download progress and when the update is ready. It always opens the update window. Press **Restart** there to use a ready update now.
+An update found later appears only in the top right. The same goes for a first run, starting a room, playing music or recording. The button shows the version, download progress and when the update is ready. It always opens the update window.
+
+**Update and restart** goes all the way to the new version. The window shows the download with its size, the check and the install, then counts down from 5 and restarts. **Restart now** skips the rest of the countdown. **Cancel** ends it at any step and keeps a finished download for the next time. You can close the window meanwhile; it comes back for the countdown.
+
+Selecta never restarts while a deck plays, a stream is live, sound goes to OBS, a recording runs or somebody else is in your room. The window then says what it waits for, such as **Restarts when the music stops**, and the countdown starts when that ends. It stops again if something starts. While a stream is live or others are in your room the download waits too. A recording in the background ends five minutes after the music.
+
+If a step fails, the window names it and offers **Try again**. The version you have keeps running.
+
+The new version opens in the same place, with [the same decks](manual.md#after-a-crash-or-a-restart). If you start a room when Selecta opens, that room opens first. **Updated to** and the version stay in the title bar until you open **What’s new**.
 
 Choose your policy in **Help → About Selecta**.
 
 - **Automatic** is the default on builds with a signed update channel. Downloads wait until playback and recording have stopped and you’re outside a room. Compatible updates take effect on the next launch. If an update changes which rooms you can join, Selecta downloads it but waits for you to choose **Update**.
 - **Notify me** checks for updates and leaves the download to you.
 - **Off** cancels the pending update and leaves checks to you.
+
+To update from **About Selecta**, choose **Update and restart**. **Update on next launch** downloads the update without restarting, and **Restart** appears once it’s ready. Cloud transfers continue after the restart.
 
 Use **Cancel update** to keep the current version on your next launch.
 

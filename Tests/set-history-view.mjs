@@ -68,7 +68,8 @@ try {
   assert.equal(await e("finishCalls.length"), 0);
   await press("end-set");
   await press("end-confirm");
-  await until('!!item("review-now")');
+  // The same window saves the set and leads to its summary.
+  await until("!!q('.reviewTracks li')");
   assert.equal(await e("finishCalls.length"), 1);
   assert.equal(
     await e(
@@ -76,8 +77,6 @@ try {
     ),
     true,
   );
-  await press("review-now");
-  await until("!!q('.reviewTracks li')");
   const count = () => e("document.querySelectorAll('.reviewTracks li').length");
   assert.equal(await count(), 2);
   await e("q('.reviewTracks .tracklistHeading button').click()");
@@ -116,10 +115,10 @@ try {
   await until(
     "!!q('.recordingList')&&q('.recordingList').innerText.includes('Summer set')",
   );
+  await press("takes-Sets");
+  await until("!!q('.recordingRow')");
+  await press("takes-All");
   await press("mark-take-1770000000000-1234");
-  await e(
-    "Array.from(document.querySelectorAll('.recordingList .joined button')).find(b=>b.textContent.includes('Practice')).click()",
-  );
   await until(
     "!!item('mark-take-1770000000000-1234')&&item('mark-take-1770000000000-1234').getAttribute('aria-pressed')==='false'",
   );

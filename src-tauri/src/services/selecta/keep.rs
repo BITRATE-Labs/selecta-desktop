@@ -2,7 +2,7 @@
 //! Nothing here starts by itself or chooses a track.
 use super::*;
 use selecta_engine::{Entry, Id, audio_id::AudioFacts, scan};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     io::{Seek, SeekFrom},
@@ -29,6 +29,9 @@ pub(crate) struct Stored {
     /// The exact edit, and the website's file for it.
     pub id: Id,
     pub file: String,
+    /// Shared with this member on its own, who can take it off their list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share: Option<String>,
     /// Kept as a private track, or somebody else's.
     #[serde(skip)]
     pub private: bool,
@@ -135,12 +138,20 @@ pub(crate) struct Folder {
 pub(crate) struct Listing {
     pub folders: Vec<Folder>,
     pub complete: bool,
+    pub usage: Option<Usage>,
+}
+/// What the member stores and may store. The website counts uploads under way.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Usage {
+    pub used_bytes: u64,
+    pub limit_bytes: u64,
 }
 /// An interrupted download. It continues only for the same stored object.
 #[derive(Default)]
 pub(crate) struct Partial(Option<(String, fs::File)>);
 impl Partial {
-    fn download(
+    pub(super) fn download(
         &mut self,
         site: &Site,
         access: &vault::Access,
@@ -148,7 +159,6 @@ impl Partial {
         step: &dyn Fn(usize) -> bool,
     ) -> Result<&mut fs::File> {
         let size = access.size_bytes;
-        let url = access.storage(&site.cloud)?;
         fs::create_dir_all(dir)?;
         if self
             .0
@@ -158,28 +168,30 @@ impl Partial {
             self.0 = Some((access.ciphertext_sha.clone(), tempfile::tempfile_in(dir)?));
         }
         let (_, file) = self.0.as_mut().expect("just set");
-        let mut have = file.seek(SeekFrom::End(0))?;
-        if have < size as u64 {
+        let mut have = usize::try_from(file.seek(SeekFrom::End(0))?)?;
+        while have < size {
+            let (url, piece) = access.piece(&site.cloud, have)?;
             let fetch = site.fetch;
-            let read = |from: u64, file: &mut fs::File| {
-                let left = size - usize::try_from(from)?;
-                fetch(&url, from, left, &mut vault::Flow { file, step })
+            let read = |at: usize, file: &mut fs::File| {
+                let from = (at - piece.start) as u64;
+                fetch(&url, from, piece.end - at, &mut vault::Flow { file, step })
             };
             let mut status = read(have, file)?;
-            if have > 0 && status != 206 {
-                // This storage won't continue a file. Start it again.
-                file.set_len(0)?;
-                have = file.seek(SeekFrom::Start(0))?;
-                status = read(have, file)?;
+            if have > piece.start && status != 206 {
+                // This storage won't continue an object. Start it again.
+                file.set_len(piece.start as u64)?;
+                file.seek(SeekFrom::End(0))?;
+                status = read(piece.start, file)?;
             }
             ensure!(
                 matches!(status, 200 | 206),
                 "The download was interrupted or expired"
             );
             ensure!(
-                file.metadata()?.len() == size as u64,
+                file.metadata()?.len() == piece.end as u64,
                 crate::https::CONNECTION_ERROR
             );
+            have = piece.end;
         }
         Ok(file)
     }
@@ -190,6 +202,33 @@ impl Partial {
             .map_or(0, |m| m.len())
     }
 }
+
+/// What an upload asks the queue it belongs to.
+pub(crate) trait Transit {
+    /// Count bytes on their way. False ends the transfer.
+    fn step(&self, bytes: usize) -> bool;
+    /// False when this track may no longer leave this computer.
+    fn allowed(&self) -> bool {
+        true
+    }
+    /// So much of the file is stored and stays there if this try fails.
+    fn stored(&self, _bytes: u64) {}
+    /// Seal it when this computer has time for that.
+    fn prepare(&self, work: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+        work()
+    }
+    /// Post this much when the line has room for it.
+    fn send(&self, _bytes: u64, post: &mut dyn FnMut() -> Result<String>) -> Result<String> {
+        post()
+    }
+}
+impl<F: Fn(usize) -> bool> Transit for F {
+    fn step(&self, bytes: usize) -> bool {
+        self(bytes)
+    }
+}
+/// The note on a track that was marked private.
+pub(crate) const STAYS: &str = "Private tracks stay on this computer";
 
 /// Every step may be repeated with the same arguments, so an answer lost on
 /// the way back costs one more request and not the whole file.
@@ -216,12 +255,31 @@ fn named(v: &Value) -> String {
         .take(255)
         .collect()
 }
+/// The encrypted copy of one edit, which goes when the transfer ends.
+fn seal_copy(
+    path: &Path,
+    dir: &Path,
+    pin: [u8; 32],
+    recipe: &vault::Recipe,
+    way: &dyn Transit,
+) -> Result<(fs::File, vault::Sealed)> {
+    fs::create_dir_all(dir)?;
+    let mut copy = tempfile::tempfile_in(dir)?;
+    let mut made = None;
+    way.prepare(&mut || {
+        let mut plain = fs::File::open(path)?;
+        let sealed = vault::seal(&mut plain, &mut copy, pin, recipe, &|| way.step(0))?;
+        made = Some(sealed);
+        Ok(())
+    })?;
+    Ok((copy, made.context("Couldn’t encrypt this file")?))
+}
 impl Site {
     fn upload_sealed(
         &self,
         url: &Url,
-        sealed: fs::File,
-        size: u64,
+        sealed: &mut dyn Read,
+        size: usize,
         step: &dyn Fn(usize) -> bool,
     ) -> Result<String> {
         let incomplete = "Selecta returned an incomplete upload";
@@ -295,6 +353,7 @@ fn find_files(
                 },
                 purchase,
                 size: row["sizeBytes"].as_u64().unwrap_or(0),
+                share: given(&row["shareId"]),
                 id,
                 file,
                 private,
@@ -399,6 +458,7 @@ impl Services {
         let mut out = Listing {
             folders: vec![],
             complete: true,
+            usage: None,
         };
         // The root lists folders only, so it stays out of the result.
         let mut waiting = vec![(None, String::new(), None)];
@@ -421,6 +481,8 @@ impl Services {
                         .get_mut("sharedTracks")
                         .map(Value::take)
                         .unwrap_or_default();
+                    // Missing while the website counts an older Vault.
+                    out.usage = Usage::deserialize(&page["usage"]).ok();
                 }
                 let rows = |key: &str| {
                     page[key]
@@ -454,8 +516,9 @@ impl Services {
         Ok(out)
     }
 
-    /// Encrypt one edit here, then send it. `step` counts bytes sent and ends
-    /// the transfer when it returns false.
+    /// Encrypt one edit here, then send it. The service takes a large file in
+    /// parts and keeps the finished ones for the next try. Answers with the
+    /// website's file for it.
     pub fn vault_put(
         &self,
         path: &Path,
@@ -463,66 +526,111 @@ impl Services {
         name: &str,
         private: bool,
         dir: &Path,
-        step: &dyn Fn(usize) -> bool,
-    ) -> Result<()> {
+        way: &dyn Transit,
+    ) -> Result<Option<String>> {
         let post = |body: &Value| again(|| self.selecta_post(PRIVATE, body));
         let incomplete = "Selecta returned an incomplete upload";
         let pin = vault::digest(&facts.file_sha)?;
-        let size = path.metadata()?.len();
+        let size = usize::try_from(path.metadata()?.len())?;
         let shelf = if private { PRIVATE_FOLDER } else { FOLDER };
         let folder = post(&json!({"operation":"ensureFolder","name":shelf}))?;
         let folder = given(&folder).context(incomplete)?;
         // Say which folder is shared.
         let named = |e: anyhow::Error| match e.downcast_ref::<Refusal>() {
             Some(r) if r.folder_shared() => e.context(format!(
-                "Your vault folder “{shelf}” is shared, but this app keeps files for you alone"
+                "Can’t upload to your shared Vault folder “{shelf}”"
             )),
             _ => e,
         };
         let session =
-            post(&json!({"operation":"start","folderId":folder,"track":facts})).map_err(named)?;
+            post(&json!({"operation":"start","folderId":folder,"track":facts,"sizeBytes":size}))
+                .map_err(named)?;
         let key = given(&session["sessionId"]).context(incomplete)?;
-        let send = || -> Result<()> {
+        let count =
+            |v: &Value| usize::try_from(v.as_u64().context(incomplete)?).context(incomplete);
+        let part = match &session["partSizeBytes"] {
+            Value::Null => None,
+            bytes => Some(vault::part_size(count(bytes)?)?),
+        };
+        // A lock can change at any time, even while the last bytes travel.
+        let allowed = || {
+            ensure!(way.allowed(), STAYS);
+            ensure!(way.step(0), "Transfer stopped");
+            Ok(())
+        };
+        let send = || -> Result<Option<String>> {
             ensure!(
                 session["fileSha"] == facts.file_sha.as_str()
                     && session["chunkSizeBytes"] == vault::CHUNK,
                 "Selecta stores files in a newer way. Update this app."
             );
-            let site = &self.selecta.site;
-            let url = vault::storage(session["uploadUrl"].as_str(), &site.cloud)?;
-            fs::create_dir_all(dir)?;
-            let mut sealed = tempfile::tempfile_in(dir)?;
-            let made = vault::seal(
-                &mut fs::File::open(path)?,
-                &mut sealed,
-                pin,
-                usize::try_from(size)?,
-                text(&session, "blobSecret")?,
-                u32::try_from(session["keyVersion"].as_u64().context(incomplete)?)?,
-                &|| step(0),
-            )?;
-            let stored = site.upload_sealed(&url, sealed, size, step)?;
-            for body in [
-                json!({"operation":"attach","sessionId":key,"stored":stored}),
-                json!({
-                    "operation":"commit","sessionId":key,"filename":name,
-                    "ciphertextSha":made.ciphertext_sha,"chunkSizeBytes":vault::CHUNK,
-                    "chunkTags":made.chunk_tags,
-                }),
-            ] {
-                // Attach the object first so discard can clean it up if
-                // cancellation or privacy now prevents the commit.
-                if body["operation"] == "commit" {
-                    ensure!(step(0), "Transfer stopped");
-                }
+            let secret = text(&session, "blobSecret")?;
+            let version = u32::try_from(session["keyVersion"].as_u64().context(incomplete)?)?;
+            let recipe = vault::Recipe {
+                size,
+                part,
+                secret,
+                version,
+            };
+            let (mut sealed, made) = seal_copy(path, dir, pin, &recipe, way)?;
+            let accept = |body: &Value| {
+                let answer = post(body)?;
                 ensure!(
-                    post(&body)?["ok"] == true,
+                    answer["ok"] == true,
                     "The upload was damaged on the way. Try again."
                 );
+                Ok(answer)
+            };
+            // A file that isn't stored in parts is a single one.
+            let piece = part.unwrap_or(size);
+            let bytes = |n: usize| (size - n * piece).min(piece);
+            let mut missing: Vec<_> = (0..size.div_ceil(piece)).collect();
+            let mut next = session["uploadUrl"].clone();
+            let mut done = 0;
+            if part.is_some() {
+                for n in session["partsDone"].as_array().context(incomplete)? {
+                    let n = count(n)?;
+                    missing.retain(|m| *m != n);
+                }
+                done = size - missing.iter().map(|n| bytes(*n)).sum::<usize>();
+                way.stored(done as u64);
             }
-            Ok(())
+            for n in missing {
+                let site = &self.selecta.site;
+                let url = vault::storage(next.as_str(), &site.cloud)?;
+                sealed.seek(SeekFrom::Start((n * piece) as u64))?;
+                let mut slice = Read::by_ref(&mut sealed).take(bytes(n) as u64);
+                let object = way.send(bytes(n) as u64, &mut || {
+                    allowed()?;
+                    site.upload_sealed(&url, &mut slice, bytes(n), &|b| way.step(b))
+                })?;
+                // Attach the object first so discard can clean it up if
+                // cancellation or privacy now prevents the commit.
+                let mut body = json!({"operation":"attach","sessionId":key,"stored":object});
+                if part.is_some() {
+                    body["index"] = json!(n);
+                    body["sha"] = json!(made.parts[n]);
+                }
+                next = accept(&body)?["uploadUrl"].take();
+                if part.is_some() {
+                    done += bytes(n);
+                    way.stored(done as u64);
+                }
+            }
+            allowed()?;
+            let entry = accept(&json!({
+                "operation":"commit","sessionId":key,"filename":name,
+                "ciphertextSha":made.ciphertext_sha,"chunkSizeBytes":vault::CHUNK,
+                "chunkTags":made.chunk_tags,
+            }))?;
+            Ok(given(&entry["fileId"]))
         };
         send().or_else(|failed| {
+            // The next try goes on from the parts that arrived, unless the
+            // track became private meanwhile.
+            if part.is_some() && way.allowed() {
+                return Err(named(failed));
+            }
             // Leave no stored bytes behind.
             match self.selecta_post(PRIVATE, &json!({"operation":"discard","sessionId":key})) {
                 // It had landed after all, and only the answer was lost.
@@ -530,7 +638,7 @@ impl Services {
                     if e.downcast_ref::<Refusal>()
                         .is_some_and(|r| r.code.as_deref() == Some("alreadyCommitted")) =>
                 {
-                    Ok(())
+                    Ok(None)
                 }
                 _ => Err(named(failed)),
             }

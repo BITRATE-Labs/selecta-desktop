@@ -2,6 +2,7 @@ import { isDrop } from "./drop-timing.ts";
 import { anatomy, phraseStart, sectionAt, sections } from "./anatomy.ts";
 import type { Group } from "./mix-marks";
 import type { Deck, Song, Side, Board, PhraseMarker } from "./api";
+import { phraseBeats } from "./call-positions.ts";
 import {
   busy,
   compatibleClock,
@@ -11,9 +12,12 @@ import {
   smartSnap,
 } from "./smart-snap.ts";
 
+import { heard, leadingDecks, onMaster } from "./silence-rule.ts";
 import type { StartChoice } from "./start-choice.ts";
 
 type Start = StartChoice["start"];
+// Beats of music a load needs before it can start in time.
+const least = 1;
 export function loadStart(
   board: Board,
   side: Side,
@@ -28,17 +32,29 @@ export function dropLeader(board: Board, side: Side) {
   const master = board.tempo_master;
   if (master != null && master !== side && board.decks[master]?.playing)
     return master;
-  const playing = board.decks.flatMap((d, i) =>
-    i !== side && d.playing && d.length && !d.sync && !busy(d)
-      ? [i as Side]
-      : [],
-  );
-  return playing.find((i) => board.decks[i].fader !== 0) ?? playing[0];
+  const free = (d: Deck, i: number) =>
+    i !== side && d.playing && d.length > 0 && !d.sync && !busy(d);
+  const found = leadingDecks(board, side).findIndex(free);
+  return found < 0 ? undefined : (found as Side);
 }
 
 function primaryDrop(song: Song | undefined, rows: PhraseMarker[]) {
   const selected = song?.primary_drop;
   return rows.find((p) => isDrop(p) && p.at === selected) ?? rows.find(isDrop);
+}
+
+// A drop right at the start has no music before it to come in on. The next
+// one does.
+function usableDrop(
+  song: Song | undefined,
+  rows: PhraseMarker[],
+  step: number,
+) {
+  const first = primaryDrop(song, rows);
+  const early = (p: PhraseMarker) => p.at < 2 * least * step;
+  return first && early(first)
+    ? rows.find((p) => isDrop(p) && !early(p))
+    : first;
 }
 
 export function preparedPosition(
@@ -65,8 +81,6 @@ export function preparedPosition(
   );
 }
 
-// Beats of music a load needs before it can start in time.
-const least = 1;
 type Match = {
   at: number;
   targetAt: number;
@@ -294,7 +308,7 @@ function bestMatch(
   const search = searchMatches(a, b, tempo, incomingTempo, hz);
   savedMatches(search, groups);
   if (search.best) return search.best;
-  const target = primaryDrop(incoming, rows);
+  const target = usableDrop(incoming, rows, search.step);
   if (!target) {
     namedCues(search, source, incoming);
     return search.best;
@@ -350,6 +364,13 @@ function preferredMatch(best: Match | undefined, match: Match, cost: number) {
   return match.saved !== best.saved ? match.saved : cost < best.cost;
 }
 
+function followTempo(decks: Deck[], side: Side, leader: Side, tempo: number) {
+  const b = decks[side];
+  return b.sync && b.leader === leader
+    ? effectiveBpm(decks, side)
+    : tempo * 2 ** doubling(b.marks.bpm, tempo);
+}
+
 // Sync follows the tempo source. A different deck can supply the musical
 // reference only when its beat clock agrees with that source.
 export function choosePhrase(
@@ -366,10 +387,7 @@ export function choosePhrase(
 ) {
   const b = decks[side];
   const rows = anatomy(songs[side], b, hz);
-  const mine =
-    b.sync && b.leader === leader
-      ? effectiveBpm(decks, side)
-      : tempo * 2 ** doubling(b.marks.bpm, tempo);
+  const mine = followTempo(decks, side, leader, tempo);
   let best: (Match & { side: Side }) | undefined;
   for (const [n, d] of decks.entries()) {
     const i = n as Side;
@@ -389,17 +407,142 @@ export function choosePhrase(
       leadIn,
     );
     if (!match) continue;
-    // What nobody hears yet only counts when nothing else fits.
-    const cost =
-      match.cost + (d.fader === 0 ? 1000 : 0) + (i === leader ? 0 : 0.25);
+    const cost = match.cost + (i === leader ? 0 : 0.25);
     if (preferredMatch(best, match, cost)) best = { ...match, cost, side: i };
   }
   return best;
 }
 
+/** No line fits yet, because the drop comes too soon after the start. Says in
+ * how many seconds, up to a phrase, a line of a playing track is close enough. */
+export function nextPhrase(
+  ...[
+    decks,
+    songs,
+    side,
+    leader,
+    tempo,
+    hz,
+    groups,
+    start,
+    ok,
+    leadIn,
+  ]: Parameters<typeof choosePhrase>
+) {
+  const b = decks[side];
+  const mine = followTempo(decks, side, leader, tempo);
+  const step = (60 * hz * mine) / tempo / b.marks.bpm;
+  const target = usableDrop(songs[side], anatomy(songs[side], b, hz), step);
+  if (!target) return;
+  const speed = (i: number) =>
+    (hz * effectiveBpm(decks, i as Side)) / decks[i].marks.bpm;
+  const run = (target.at * b.marks.bpm) / mine / hz;
+  const waits = decks.flatMap((d, i) =>
+    i === side || !d.playing || (ok && !ok(i as Side))
+      ? []
+      : sections(anatomy(songs[i], d, hz), d.length, (60 * hz) / d.marks.bpm)
+          .flatMap((s) => s.lines)
+          .filter((l) => !l.half)
+          .map((l) => (l.at - d.pos) / speed(i) - run + 0.01)
+          .filter((wait) => wait > 0 && wait * tempo < 60 * phraseBeats),
+  );
+  return waits
+    .sort((x, y) => x - y)
+    .find((wait) => {
+      const later = decks.map((d, i) =>
+        i !== side && d.playing ? { ...d, pos: d.pos + wait * speed(i) } : d,
+      );
+      return choosePhrase(
+        later,
+        songs,
+        side,
+        leader,
+        tempo,
+        hz,
+        groups,
+        start,
+        ok,
+        leadIn,
+      );
+    });
+}
+
+type Ending = { side: Side; left: number };
+
+/** The last deck people hear, once less than a phrase of it is left. `left` is
+ * in seconds. A loop or a line input goes on. */
+export function ending(
+  board: Board,
+  side: Side,
+  hz: number,
+  line: (i: Side) => boolean = () => false,
+): Ending | undefined {
+  let last: Ending | undefined;
+  for (const [n, d] of board.decks.entries()) {
+    const i = n as Side;
+    if (i === side) continue;
+    if (line(i) && heard(board, d, true)) return;
+    if (!onMaster(board, i, line)) continue;
+    if (d.loop_out > d.loop_in) return;
+    const tempo = effectiveBpm(board.decks, i);
+    const left = ((d.length - d.pos) * d.marks.bpm) / tempo / hz;
+    if (!last || left > last.left) last = { side: i, left };
+  }
+  if (!last) return;
+  const beats = (last.left * effectiveBpm(board.decks, last.side)) / 60;
+  return beats < phraseBeats ? last : undefined;
+}
+
+// No phrase line is left before the music stops. Bring the first bar from the
+// usual start in on the next bar line, or on the next beat after the last bar.
+export function lastEntry(
+  decks: Deck[],
+  songs: (Song | undefined)[],
+  side: Side,
+  leader: Side,
+  last: Side,
+  tempo: number,
+  hz: number,
+  start: Start,
+) {
+  const a = decks[last],
+    b = decks[side];
+  const own = effectiveBpm(decks, last);
+  if (
+    !compatibleClock(decks, last, leader, tempo, hz) ||
+    !canAlign(a, b, songs[last], songs[side], own)
+  )
+    return;
+  const search = searchMatches(
+    a,
+    b,
+    own,
+    followTempo(decks, side, leader, tempo),
+    hz,
+  );
+  const { beat, step, ahead } = search;
+  const from = preparedPosition(b, songs[side], start, hz) ?? b.pos;
+  const bar = (4 * 60 * hz) / b.marks.bpm;
+  for (const line of [4 * beat, beat]) {
+    const soonest = a.pos + (least + 0.01) * beat - a.marks.grid;
+    const at = a.marks.grid + (Math.floor(soonest / line) + 1) * line;
+    // It starts right away, so the beats up to that line have to exist.
+    const first = Math.max(from, ahead(at) * step) - b.marks.grid;
+    search.consider(at, b.marks.grid + Math.ceil(first / bar - 1e-6) * bar, 0);
+    if (search.best) return { ...search.best, side: last };
+  }
+}
+
 // Why a load stays paused, in a few words.
-export function noMatch(a: Deck, b: Deck, song: Song | undefined) {
+export function noMatch(
+  a: Deck,
+  b: Deck,
+  song: Song | undefined,
+  last?: Ending,
+) {
   if ([a, b, song].some((x) => x?.has_grid === false)) return "No beat grid";
+  if (last)
+    return `Deck ${last.side + 1} ends in ${Math.max(1, Math.round(last.left))} s`;
   if (song?.phrases?.some(isDrop) === false) return "No drop marked";
   if (a.loop_out > a.loop_in) return "The playing track is in a loop";
   return "No matching phrase in range";
