@@ -177,7 +177,8 @@ impl Server {
     }
     #[track_caller]
     fn next_video(&mut self) -> Vec<u8> {
-        for _ in 0..100 {
+        // Six seconds of sound, as in wait().
+        for _ in 0..300 {
             let (kind, data) = self.reader.message().unwrap();
             if kind == 9 {
                 return data;
@@ -228,6 +229,29 @@ fn an_owned_frame_reaches_the_queue_without_a_second_allocation() {
         .unwrap();
     assert_eq!(*sent.data, KEY);
     assert_eq!(sent.data.as_ptr(), original);
+}
+
+#[test]
+fn a_stall_of_the_sound_worker_costs_no_picture() {
+    let stream = unsent();
+    let shared = &stream.outputs[0];
+    assert!(stream.video_config(CONFIG));
+    shared.inner.lock().queue.open = true;
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let [key, delta] = [KEY, DELTA].map(|data| Arc::new(data.to_vec()));
+    shared.inner.lock().clock.audio(start);
+    assert!(shared.video(at(0), 0., true, Some(&key)));
+    // The sound stands still for half a second, then catches up at once.
+    assert!(shared.video(at(500), 500., false, Some(&delta)));
+    for _ in 0..50 {
+        shared.inner.lock().clock.audio(at(510));
+    }
+    assert!(shared.video(at(533), 533., false, Some(&delta)));
+    assert!(!stream.need_keyframe());
+    let state = shared.inner.lock();
+    assert_eq!(state.status.video_dropped, 0);
+    assert!(state.queue.duration() > 0);
 }
 
 #[test]

@@ -26,7 +26,7 @@ pub(super) struct Clock {
     offset: f64,
 }
 impl Clock {
-    fn audio(&mut self, now: Instant) {
+    pub fn audio(&mut self, now: Instant) {
         if let Some(at) = self.at
             && now - at >= TICK
         {
@@ -59,8 +59,6 @@ impl Clock {
         let reset = self
             .last
             .is_none_or(|(page, _)| page_ms < page || error.abs() > 100.);
-        #[cfg(test)]
-        eprintln!("probe video {page_ms:.1} stream {stream:.1} error {error:.1} offset {:.1} reset {reset} frames {} since {:?}", self.offset, self.frames, self.at.map(|at| now - at));
         if reset {
             self.offset = stream - page_ms;
         } else {
@@ -233,10 +231,6 @@ impl TapClock {
     // Once the tap has stopped, feed the encoder at its normal cadence.
     fn poll(&mut self, now: Instant, available: usize, disconnected: bool) -> usize {
         let elapsed = now - self.through;
-        #[cfg(test)]
-        if elapsed.as_millis() > 60 {
-            eprintln!("probe tap {elapsed:?} available {available} padding {}", self.padding);
-        }
         let silent = if !disconnected && !self.padding && elapsed < TAP_GRACE {
             0
         } else {

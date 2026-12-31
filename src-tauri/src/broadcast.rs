@@ -213,10 +213,9 @@ impl Shared {
             state.queue.need_key = true;
             return false;
         };
-        let (ts, reset) = state.clock.video(now, page_ms);
-        if reset {
-            state.queue.need_key = true;
-        }
+        // A stall moves the clock but breaks no picture. A new page or encoder
+        // sends its setup first, and that is what asks for a keyframe.
+        let (ts, _) = state.clock.video(now, page_ms);
         if state.queue.open {
             let header = if key { state.config.clone() } else { None };
             state.push(Packet {
