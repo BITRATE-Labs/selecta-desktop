@@ -10,6 +10,7 @@ mod health;
 mod marks;
 mod members;
 mod mic;
+mod pace;
 pub(super) use mic::{keep, prune};
 mod samples;
 mod split;
@@ -220,6 +221,7 @@ struct Peer {
     /// The usual round trip, in ms. A shorter one counts at once. A lasting
     /// change of path becomes the new usual within seconds.
     rtt_usual: Option<u32>,
+    pace: pace::Pace,
     transfer: Option<(Key, usize, Instant)>,
     reacted: Option<u64>,
     annotated: Option<u64>,
@@ -234,7 +236,7 @@ struct Peer {
     listens: bool,
 }
 /// Frames between two pings.
-const PING: u64 = 24_000;
+const PING: u64 = 4_800;
 /// Keep the person's place while a fresh pair of sockets arrives.
 const RECONNECT: Duration = Duration::from_secs(4);
 /// Within the least reserve a guest keeps (`Playout::transit`, 56 ms).
@@ -256,7 +258,12 @@ impl Peer {
                 // The latest answer, or the next one, which is overdue.
                 self.person.rtt_ms > limit || now > self.rtt_seen + PING + u64::from(limit) * 48
             });
-        if late { 0 } else { transfer::SPARE_WINDOW }
+        if late {
+            0
+        } else {
+            let pages = self.pace.pages(self.rtt_usual.unwrap_or(0));
+            pages.clamp(1, transfer::SPARE_WINDOW)
+        }
     }
     fn has(&self, key: Key, i: usize) -> bool {
         self.has
@@ -803,6 +810,18 @@ impl Bench {
     pub fn step(&mut self, now: u64) -> Result<()> {
         self.0.tick(now)?;
         self.0.beat(now, &mut self.1).map(drop)
+    }
+    pub fn path(&self, who: Actor) -> String {
+        let p = &self.0.participants[&who];
+        format!(
+            "{:.0} kB/s, answers {} ms usually {:?}, {} pages under way, window {}, {} kB arrived",
+            p.pace.speed() / 1000.,
+            p.person.rtt_ms,
+            p.rtt_usual,
+            p.receiving.len(),
+            p.window(true, self.0.now),
+            p.receiving.total.1 / 1000,
+        )
     }
     pub fn board(&self) -> &Board {
         &self.0.board

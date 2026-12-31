@@ -35,15 +35,22 @@ impl Dice {
         (self.0 >> 11) as f64 / (1u64 << 53) as f64
     }
 }
+impl Path {
+    fn wander(self, dice: &mut Dice) -> f64 {
+        self.one_way + self.jitter[0] + dice.roll() * (self.jitter[1] - self.jitter[0])
+    }
+}
 /// One direction of one TCP connection. It keeps order: a lost segment holds
 /// up what came after it.
 struct Lane {
     bulk: bool,
     paced: bool,
+    gap: Arc<std::sync::atomic::AtomicU32>,
     outbox: Arc<socket::Outbox>,
     squeeze: socket::Squeeze,
     slices: VecDeque<(usize, Option<socket::Bytes>)>,
     send_after: f64,
+    sent: f64,
     /// Written to the socket and not yet sent.
     buffer: VecDeque<(usize, Option<socket::Bytes>)>,
     waiting: usize,
@@ -60,14 +67,16 @@ struct Lane {
 /// What a socket takes before it says it would block.
 const SEND_BUFFER: usize = 64 << 10;
 impl Lane {
-    fn new(outbox: Arc<socket::Outbox>, bulk: bool, paced: bool) -> Self {
+    fn new(port: &Port, outbox: Arc<socket::Outbox>, bulk: bool, paced: bool) -> Self {
         Self {
             bulk,
             paced,
+            gap: port.gap(),
             outbox,
             squeeze: socket::Squeeze::new(),
             slices: VecDeque::new(),
             send_after: 0.,
+            sent: 0.,
             buffer: VecDeque::new(),
             waiting: 0,
             flying: BinaryHeap::new(),
@@ -93,10 +102,7 @@ impl Lane {
                 let Some(b) = self.outbox.pop(open) else {
                     return;
                 };
-                // The test tracks are 16 bit. Most real ones take twice that.
-                let size = if self.bulk && b.len() > 100 {
-                    b.len() * 2
-                } else {
+                let size = {
                     let packed = if self.bulk {
                         None
                     } else {
@@ -117,8 +123,10 @@ impl Lane {
             let Some(slice) = self.slices.pop_front() else {
                 return;
             };
-            let gap = media::SLICE_GAP.as_secs_f64() * 1000.;
+            let part = slice.0.min(media::SLICE) as f64 / media::SLICE as f64;
+            let gap = f64::from(self.gap.load(Ordering::Relaxed)) * part / 1000.;
             self.send_after = (self.send_after + gap).max(now);
+            self.sent = now;
             self.waiting += slice.0;
             self.buffer.push_back(slice);
         }
@@ -155,8 +163,7 @@ impl Lane {
                 if !full {
                     up.free = up.free.max(now) + wire / up.speed;
                 }
-                let jitter = path.jitter[0] + dice.roll() * (path.jitter[1] - path.jitter[0]);
-                let mut at = up.free.max(now) + path.one_way + jitter;
+                let mut at = up.free.max(now) + path.wander(dice);
                 if lost {
                     // Three later segments, and it is sent again.
                     at += trip + 10.;
@@ -238,19 +245,25 @@ pub(super) enum Guest {
     PageDesk,
     PageListener,
 }
-const SECONDS: usize = 100;
+const SECONDS: usize = 60;
 fn tone(id: u8, hz: f32) -> Arc<Clip> {
     let n = SECONDS * RATE as usize;
     let one: Vec<Stereo> = (0..RATE as usize)
         .map(|i| {
             let v = (i as f32 * hz * std::f32::consts::TAU / RATE as f32).sin();
-            [((v * 0.3 + 0.0001) * 32768.).round() / 32768.; 2]
+            [v * 0.3 + 0.0001; 2]
         })
         .collect();
     Arc::new(Clip::new(
         Id([id; 32]),
         (0..n).map(|i| one[i % RATE as usize]).collect(),
     ))
+}
+fn tones() -> Vec<Arc<Clip>> {
+    static ALL: std::sync::OnceLock<Vec<Arc<Clip>>> = std::sync::OnceLock::new();
+    let hz = [60., 90., 120., 150., 180.];
+    let make = || (1..).zip(hz).map(|(i, hz)| tone(i, hz)).collect();
+    ALL.get_or_init(make).clone()
 }
 impl Shaped {
     pub fn new(path: Path, seed: u64) -> Result<Self> {
@@ -266,11 +279,7 @@ impl Shaped {
             path,
             dice: Dice(seed * 2 + 1),
             ms: 0,
-            clips: [60., 90., 120., 150., 180.]
-                .iter()
-                .enumerate()
-                .map(|(i, hz)| tone(i as u8 + 1, *hz))
-                .collect(),
+            clips: tones(),
             shaping: false,
         })
     }
@@ -281,9 +290,12 @@ impl Shaped {
         for bulk in [false, true] {
             let (mut port, out) = Port::queued(bulk, Build::default(), 0)?;
             port.listener = matches!(guest, Guest::Listener | Guest::PageListener);
+            if remote {
+                port.relay();
+            }
             port.skip = matches!(guest, Guest::PageDesk | Guest::PageListener);
             port.backfill = guest == Guest::Desk;
-            down.push(Lane::new(out, bulk, remote && bulk));
+            down.push(Lane::new(&port, out, bulk, remote && bulk));
             self.clock.input(Input::Open {
                 pair,
                 cookie: cookie[..size_of::<Cookie>()].try_into()?,
@@ -296,7 +308,10 @@ impl Shaped {
         c.polled = guest == Guest::PageDesk;
         let (control, a) = Port::queued(false, Build::default(), 0)?;
         let (bulk, b) = Port::queued(true, Build::default(), 0)?;
-        let up = [Lane::new(a, false, false), Lane::new(b, true, remote)];
+        let up = [
+            Lane::new(&control, a, false, false),
+            Lane::new(&bulk, b, true, remote),
+        ];
         let ear = if guest == Guest::PageListener {
             let code = format!("listen/{}/{}", "ab".repeat(32), "cd".repeat(32));
             let mut ear = listen::Listener::new(&code, "Page", RATE)?;
@@ -415,31 +430,36 @@ impl Shaped {
         self.ms += 1;
         let now = self.ms as f64;
         self.clock.step(self.ms * 48)?;
-        let path = if self.shaping {
-            self.path
-        } else {
-            Path {
-                mbit: 0.,
-                one_way: 0.,
-                jitter: [0.; 2],
-                loss: 0.,
-            }
-        };
+        let path = self.path;
         for p in &mut self.people {
             for (dir, lanes) in [&mut p.down, &mut p.up].into_iter().enumerate() {
                 for lane in lanes {
+                    if p.remote && now - lane.sent > 500. && lane.outbox.is_empty() {
+                        lane.outbox
+                            .push(socket::Packet::from(socket::Bytes::from([])));
+                    }
                     if self.shaping && p.remote {
                         lane.write(now);
                         lane.send(now, &mut self.uplinks[dir], path, &mut self.dice);
                     } else {
+                        let trip = if p.remote {
+                            path.wander(&mut self.dice)
+                        } else {
+                            0.
+                        };
                         while let Some(b) = lane.outbox.pop(true) {
-                            lane.arrivals.push_back((lane.last.max(now), b));
+                            lane.sent = now;
+                            lane.last = lane.last.max(now + trip);
+                            lane.arrivals.push_back((lane.last, b));
                         }
                     }
                 }
             }
             for lane in 0..2 {
                 while let Some(b) = p.up[lane].arrived(now) {
+                    if b.is_empty() {
+                        continue;
+                    }
                     let m = if lane == 0 {
                         Input::Json(p.pair, Box::new(serde_json::from_slice(&b)?))
                     } else {
@@ -455,7 +475,8 @@ impl Shaped {
                     c.given = now;
                     for (lane, down) in p.down.iter_mut().enumerate() {
                         while let Some(b) = down.arrived(now) {
-                            if lane == 0 {
+                            if b.is_empty() {
+                            } else if lane == 0 {
                                 c.message(link, serde_json::from_slice(&b)?)?;
                             } else {
                                 let digest = media::digest(&b);
@@ -564,9 +585,10 @@ pub(super) fn evening(
     r.load(0, 0);
     r.run(200)?;
     r.load(1, 1);
-    r.run(15_000)?;
-    for i in 1..=guests.len() {
-        assert_eq!((r.has(i, 0), r.has(i, 1)), (1., 1.), "guest {i}");
+    let whole = |r: &Shaped| (1..=guests.len()).all(|i| r.has(i, 0) + r.has(i, 1) == 2.);
+    while !whole(&r) {
+        r.run(500)?;
+        ensure!(r.ms < 120_000, "The first two tracks never arrived");
     }
     for side in 0..2 {
         r.act(side, Op::Fader, 0.8);
@@ -616,7 +638,37 @@ pub(super) const fn internet(mbit: f64, loss: f64) -> Path {
     }
 }
 
+struct Turn(Receiver<()>);
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let _ = self.0.try_recv();
+    }
+}
 /// SHAPED=all runs every kind of guest, which takes minutes.
+#[test]
+#[ignore = "one path, second by second"]
+fn how_a_track_leaves() -> Result<()> {
+    let mut r = Shaped::new(internet(10., 0.0005), 1)?;
+    r.join(Guest::Desk, false)?;
+    r.join(Guest::Desk, true)?;
+    r.run(100)?;
+    for ms in 0..60 {
+        if ms == 5 || ms == 20 {
+            r.load(usize::from(ms == 20), usize::from(ms == 20));
+        }
+        r.shaping = ms >= 10;
+        r.run(500)?;
+        println!(
+            "{:>5}: {}, {:.2} {:.2}",
+            r.ms,
+            r.clock.path(Actor::Dj(2)),
+            r.has(1, 0),
+            r.has(1, 1)
+        );
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "prints how guests hear a room, for the log of a change"]
 fn how_a_guest_hears_tracks_leave_the_host() -> Result<()> {
@@ -636,10 +688,14 @@ fn how_a_guest_hears_tracks_leave_the_host() -> Result<()> {
                 .iter()
                 .map(move |g| (w, path, *g))
         });
-    // One thread each: they share nothing.
+    let (tell, told) = bounded(6);
     let runs: Vec<_> = cases
         .map(|(wheel, path, g)| {
+            // Six at a time.
+            tell.send(()).unwrap();
+            let told = told.clone();
             thread::spawn(move || {
+                let _done = Turn(told);
                 let wheel_text = if wheel { "wheel" } else { "still" };
                 let (mbit, loss) = (path.mbit, path.loss * 100.);
                 match evening(path, &[g], wheel, 1) {
@@ -662,5 +718,74 @@ fn how_a_guest_hears_tracks_leave_the_host() -> Result<()> {
     for run in runs {
         println!("{}", run.join().unwrap());
     }
+    Ok(())
+}
+
+/// What a guest hears of a wheel under a hand, while a track leaves the host.
+/// One count every `gap` ms on average, unevenly as an FLX4 reports them.
+/// Returns the milliseconds in which the guest's record stood still, and how
+/// far it ended from the host's.
+fn slow_turn(gap: u64, glides: bool) -> Result<(Heard, u64, f64)> {
+    let mut r = Shaped::new(internet(10., 0.0005), 1)?;
+    r.join(Guest::Desk, false)?;
+    r.join(Guest::Desk, true)?;
+    r.run(100)?;
+    r.load(0, 0);
+    r.run(200)?;
+    r.load(1, 1);
+    r.run(15_000)?;
+    for side in 0..2 {
+        r.act(side, Op::Range, 16.);
+        r.act(side, Op::Lock, 1.);
+        r.act(side, Op::Pitch, 12.);
+        r.act(side, Op::Fader, 0.8);
+        r.act(side, Op::Play, 0.);
+    }
+    r.shaping = true;
+    r.run(6000)?;
+    r.load(2, 2);
+    r.run(1000)?;
+    r.act(0, Op::Touch, 1.);
+    r.run(500)?;
+    r.heard(1);
+    let at = |r: &mut Shaped, i: usize| r.desk(i).0.live.lock().mix.board.decks[0].pos;
+    let (mut next, mut n, mut still) = (0, 0, 0);
+    for ms in 0..4000 {
+        if ms == next {
+            let wait = gap * [3, 1, 4, 4][n % 4] / 3;
+            n += 1;
+            next += wait.max(1);
+            let mut m = Change::new(0, Op::Wheel, 24.).on(&r.clock.board().decks[0]);
+            m.jog_breaks_sync = Some(false);
+            // As `selecta_desk::jog` sets it for the longest of these gaps.
+            let glide = (600 + gap * 4 / 3 * 96).clamp(1200, 19200) as u16;
+            m.glide = glides.then_some(glide);
+            let (c, link) = r.desk(0);
+            c.local(link, Local::Change(Box::new(m), Delivery::Once));
+        }
+        let before = at(&mut r, 1);
+        r.step()?;
+        // The device takes its sound every 10 ms.
+        if ms > 1000 && r.ms.is_multiple_of(10) && at(&mut r, 1) == before {
+            still += 10;
+        }
+    }
+    let heard = r.heard(1);
+    r.run(1500)?;
+    let missed = at(&mut r, 1) - at(&mut r, 0);
+    Ok((heard, still, missed))
+}
+#[test]
+fn a_slow_wheel_moves_a_guests_record_without_stops() -> Result<()> {
+    for gap in [6, 60] {
+        let (_, still, missed) = slow_turn(gap, true)?;
+        assert!(
+            still <= 30,
+            "one count every {gap} ms: still for {still} ms"
+        );
+        assert!(missed.abs() < 0.01, "{missed}");
+    }
+    let (_, still, _) = slow_turn(60, false)?;
+    assert!(still > 1000, "The wheel has to be slow enough to show it");
     Ok(())
 }

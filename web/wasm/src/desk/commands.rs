@@ -127,7 +127,7 @@ impl Desk {
             if m.op != Op::Wheel {
                 *filter = Default::default();
             } else if let Some(now) = v["turn_ms"].as_f64() {
-                let Some(distance) = filter.motion_at(
+                let Some((distance, glide)) = filter.motion_at(
                     std::time::Duration::try_from_secs_f64(now / 1000.)?,
                     self.jog,
                     v["platter"] == true,
@@ -136,6 +136,7 @@ impl Desk {
                     return Ok(Value::Null);
                 };
                 m.value = distance;
+                m.glide = Some(glide);
             }
         }
         core.control_in(self, m, selecta_desk::ShareOnce::requested(v)?)?;

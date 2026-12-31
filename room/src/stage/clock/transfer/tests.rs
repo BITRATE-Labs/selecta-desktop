@@ -292,7 +292,7 @@ fn late_timing_holds_background_pages_and_never_urgent_ones() -> Result<()> {
     c.now += 50 * 48;
     assert_eq!(sent(&mut c), [0; 0], "an overdue answer holds them");
     // A path that stays longer becomes the usual one within ten seconds.
-    for _ in 0..20 {
+    for _ in 0..100 {
         answer(&mut c, 250);
     }
     assert!(!sent(&mut c).is_empty(), "never held for good");

@@ -194,7 +194,7 @@ impl Mixer {
         let mut active = [0; DECKS];
         let mut count = 0;
         for (i, d) in self.board.decks.iter().enumerate() {
-            if self.line_on[i] || d.playing || !d.jog.empty() {
+            if self.line_on[i] || d.playing || !d.jog.empty() || self.settle[i].waits() {
                 active[count] = i;
                 count += 1;
             } else {
@@ -261,6 +261,9 @@ impl Mixer {
         }
         let (mut sample, processed) =
             feed.beat_effect(&mut self.beat_delays[i], b.beat_fx, routing, i, routed);
+        if !line && !self.hard_stops {
+            self.settle[i].smooth(d, &mut sample);
+        }
         let scratch_gain = if d.jog.pointer {
             let gain = d.jog.pointer_gain();
             sample = sample.map(|x| x * gain);

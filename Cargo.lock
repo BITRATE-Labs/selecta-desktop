@@ -3522,6 +3522,7 @@ name = "selecta-desk"
 version = "0.8.8"
 dependencies = [
  "anyhow",
+ "hound",
  "parking_lot",
  "quick-xml 0.42.0",
  "rand 0.8.8",
