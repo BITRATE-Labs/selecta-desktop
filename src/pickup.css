@@ -64,6 +64,16 @@ dialog .pickupSettings label:not(.check) {
   box-shadow: none;
   z-index: 1;
 }
+/* The tempo in effect, where the fader itself is parked elsewhere. */
+.rail .railBase .cap.effectiveCap {
+  background: color-mix(in srgb, var(--amber) 24%, transparent);
+  border-color: var(--amber);
+  box-shadow: none;
+  pointer-events: none;
+}
+.rail .railBase .cap.effectiveCap:after {
+  background: var(--amber);
+}
 .rail .railBase .cap.ghostCap:after,
 .rotor > b.ghostPointer:after {
   background: var(--pickup);

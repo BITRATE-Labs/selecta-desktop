@@ -2,7 +2,7 @@
 //! automatic. All other controllers require Learn or a remembered binding.
 use super::{Desk, Midi, Model, Port, feedback, profile, sweep};
 use anyhow::{Context, Result, ensure};
-use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+use midir::{MidiInput, MidiOutput};
 use selecta_desk::jog::{JogChange, JogSettings, Turn};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -73,14 +73,19 @@ pub struct Nav {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub track: Option<(selecta_engine::Id, u64)>,
 }
+mod hid;
 mod input;
+mod link;
+use link::{Lamps, Sink, Source};
 #[cfg(windows)]
 mod screens;
 /// How long a controller screen may go without asking for news.
 const QUIET: Duration = Duration::from_secs(10);
 type Wire = (Instant, Arc<str>, u64, [u8; 3]);
 struct Input {
-    _connection: MidiInputConnection<()>,
+    _connection: Box<dyn Send>,
+    /// A HID controller stopped answering. MIDI only drops out of the list.
+    lost: Arc<AtomicBool>,
     generation: u64,
     profile: Option<Model>,
 }
@@ -93,7 +98,7 @@ pub(super) struct Links {
 }
 #[derive(Default)]
 pub(super) struct Output {
-    connection: Option<(String, MidiOutputConnection)>,
+    connection: Option<(String, Sink)>,
     pub(super) lights: profile::Lights,
     pub(super) sweep: sweep::Runner,
     external: [bool; selecta_engine::DECKS],
@@ -118,7 +123,7 @@ impl Output {
         }
         self.sweep.cancel(self.external, |p| {
             if let Some((_, conn)) = self.connection.as_mut() {
-                conn.send(&p).map_err(|e| anyhow::anyhow!("{e}"))?;
+                conn.send(&p)?;
             }
             Ok(())
         });
@@ -134,6 +139,7 @@ impl Output {
                     break;
                 }
             }
+            let _ = conn.show();
         }
         self.lights.invalidate();
     }
@@ -154,9 +160,9 @@ impl Output {
             return Ok(normal);
         };
         if self.sweep.active()
-            && let Some(delay) = self.sweep.tick(Instant::now(), |packet| {
-                conn.send(&packet).map_err(|e| anyhow::anyhow!("{e}"))
-            })?
+            && let Some(delay) = self
+                .sweep
+                .tick(Instant::now(), |packet| conn.send(&packet))?
         {
             if !self.sweep.active() {
                 self.lights.invalidate();
@@ -169,8 +175,9 @@ impl Output {
             self.lights.dark()
         }
         for packet in self.lights.packets() {
-            conn.send(packet).map_err(|e| anyhow::anyhow!("{e}"))?;
+            conn.send(packet)?;
         }
+        conn.show()?;
         Ok(normal)
     }
 }
@@ -223,6 +230,14 @@ impl Status {
             _ => Link::Absent,
         }
     }
+}
+/// HID controllers as the port list shows them.
+pub(super) fn kontrols() -> Vec<Port> {
+    let port = |(id, kind): (String, super::kontrol::Kind)| Port {
+        id,
+        label: kind.label().into(),
+    };
+    hid::devices().into_iter().map(port).collect()
 }
 /// Two supported controllers: the one in use keeps its profile, so a second one
 /// can be plugged in and mapped mid-set. False if neither is in use yet.
@@ -703,12 +718,17 @@ impl Midi {
         let mut matches = 0;
         let mut seen = vec![];
         let mut busy = None;
+        let kontrols = if enabled { hid::devices() } else { vec![] };
         if enabled {
             let scan = MidiInput::new("Selecta inputs")?;
-            for p in scan.ports() {
-                let Ok(name) = scan.port_name(&p) else {
-                    continue;
-                };
+            let midi = scan.ports().into_iter().filter_map(|p| {
+                let name = scan.port_name(&p).ok()?;
+                Some((Source::Midi(p), name))
+            });
+            let hid = kontrols
+                .iter()
+                .map(|(path, kind)| (Source::Hid(path.clone(), *kind), kind.label().to_owned()));
+            for (p, name) in midi.chain(hid) {
                 seen.push(name.clone());
                 let native = if pref.automatic {
                     patch.input_model(&p.id(), &name)
@@ -754,9 +774,10 @@ impl Midi {
             let mut links = self.open.lock();
             let (mut gone, mut main) = (vec![], false);
             links.ins.retain(|id, open| {
-                let keep = wanted
-                    .iter()
-                    .any(|(p, _, pro)| p.id() == *id && open.profile == *pro);
+                let keep = !open.lost.load(Ordering::Acquire)
+                    && wanted
+                        .iter()
+                        .any(|(p, _, pro)| p.id() == *id && open.profile == *pro);
                 if !keep {
                     gone.push(id.clone());
                     main |= open.profile.is_some();
@@ -782,25 +803,19 @@ impl Midi {
                 if !links.ins.contains_key(&id) {
                     let tx = links.sender.clone().context("MIDI unavailable")?;
                     let overflow = links.overflow.clone();
-                    let mut input = MidiInput::new("Selecta")?;
-                    input.ignore(Ignore::TimeAndActiveSense);
                     let source: Arc<str> = Arc::from(id.as_str());
                     links.sequence += 1;
                     let epoch = links.sequence;
-                    let connection = input.connect(
-                        &port,
-                        "Selecta",
-                        move |_, msg, _| {
-                            if let Some(data) = super::trace::channel(msg)
-                                && tx
-                                    .try_send((Instant::now(), source.clone(), epoch, data))
-                                    .is_err()
-                            {
-                                overflow.store(true, Ordering::Release);
-                            }
-                        },
-                        (),
-                    );
+                    let lost = Arc::new(AtomicBool::new(false));
+                    let connection = port.open(lost.clone(), move |msg| {
+                        if let Some(data) = super::trace::channel(msg)
+                            && tx
+                                .try_send((Instant::now(), source.clone(), epoch, data))
+                                .is_err()
+                        {
+                            overflow.store(true, Ordering::Release);
+                        }
+                    });
                     match connection {
                         Ok(conn) => {
                             if let Some(model) = profile {
@@ -813,6 +828,7 @@ impl Midi {
                                 id.clone(),
                                 Input {
                                     _connection: conn,
+                                    lost,
                                     generation: epoch,
                                     profile,
                                 },
@@ -844,14 +860,17 @@ impl Midi {
             && patch.has_output()
         {
             let scan = MidiOutput::new("Selecta lights")?;
-            let mut endpoints = scan.ports().into_iter().filter(|p| {
+            let mut ports = scan.ports();
+            ports.retain(|p| {
                 scan.port_name(p)
                     .is_ok_and(|n| patch.accepts_lights(&p.id(), &n, model))
             });
-            if let Some(p) = endpoints.next()
-                && endpoints.next().is_none()
-            {
-                desired = Some((scan, p, model))
+            let mut hid = kontrols;
+            hid.retain(|(path, kind)| patch.accepts_lights(path, kind.label(), model));
+            if ports.len() + hid.len() == 1 {
+                let midi = ports.pop().map(|p| Lamps::Midi(scan, p));
+                let lamps = midi.or_else(|| hid.pop().map(|(path, kind)| Lamps::Hid(path, kind)));
+                desired = lamps.map(|p| (p, model));
             } else if pref.feedback {
                 notice = "Choose the controller’s light output in MIDI ports.".into()
             }
@@ -861,16 +880,17 @@ impl Midi {
             .connection
             .as_ref()
             .map(|(id, _)| (id.clone(), out.lights.model()))
-            != lights.map(|(_, p, model)| (p.id(), *model))
+            != lights.map(|(p, model)| (p.id(), *model))
         {
             out.close();
             if pref.feedback
-                && let Some((scan, port, model)) = desired.take()
+                && let Some((port, model)) = desired.take()
             {
                 out.lights = model.lights();
-                match scan.connect(&port, "Selecta lights") {
+                let id = port.id();
+                match port.open("Selecta lights") {
                     Ok(conn) => {
-                        out.connection = Some((port.id(), conn));
+                        out.connection = Some((id, conn));
                         fresh = true;
                     }
                     Err(_) => notice = "Light output busy.".into(),
@@ -879,14 +899,15 @@ impl Midi {
         }
         // A new input or output: adopt the hardware's switch and fader positions.
         // The reply is ordinary input and goes through the usual mapping.
-        if fresh && let Some(request) = active_model.and_then(Model::state_request) {
+        let requests = active_model.map_or(&[][..], Model::state_request);
+        if fresh && !requests.is_empty() {
             self.pickup.lock().begin_dump();
             let sent = if let Some((_, conn)) = out.connection.as_mut() {
-                conn.send(request).is_ok()
-            } else if let Some((scan, port, _)) = desired
-                && let Ok(mut conn) = scan.connect(&port, "Selecta positions")
+                requests.iter().all(|r| conn.send(r).is_ok())
+            } else if let Some((port, _)) = desired
+                && let Ok(mut conn) = port.open("Selecta positions")
             {
-                conn.send(request).is_ok()
+                requests.iter().all(|r| conn.send(r).is_ok())
             } else {
                 false
             };

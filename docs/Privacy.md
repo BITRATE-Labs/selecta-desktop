@@ -5,7 +5,7 @@ You can use Selecta without an account. This page lists what leaves your compute
 ## What stays on your computer
 
 - Your library includes folders, playlists, cues, tags and settings. You can send selected details through the features below.
-- Your music files. Selecta reads them where they are. Sharing and sync can send copies. The assistant can send excerpts with your approval.
+- Your music files. Selecta reads them where they are. Sharing and sync can send copies. When you ask the assistant to listen to a track, it sends short excerpts to OpenAI.
 - Recordings and replays. You can send a selected stereo mix to your own SoundCloud account as described below.
 - History. This profile keeps dated sessions, loaded track IDs, recording names and confirmed set lists. A WAV-only recording can have a separate local file with track IDs, deck numbers, times and bar counts. In a browser, recordings and session history use site storage. Clearing site data removes them.
 - Logs and crash reports.
@@ -23,7 +23,7 @@ Turning on **Live** lets Ask request track suggestions even while the panel is c
 
 When you ask for a set, the desk can check recent sessions and a temporary, read-only copy of a linked Rekordbox library. It keeps the load lists and dates local. The model can see how many days you loaded a suggested track and whether you loaded it near a theme track or saved it in a matching playlist.
 
-Ordinary requests use the saved beatgrid and markers without sending audio. For a listening review, check the track and time ranges, then choose **Send once** or **Always allow**. The **Audio** button controls this saved permission for your account on this device. Turn it off to ask again. A review can send up to two groups of four excerpts to OpenAI, each excerpt up to 12 seconds. The assistant cannot open your microphone.
+Ask sends audio only when you ask it to listen to a track or review it by ear. It then sends up to two groups of four excerpts to OpenAI, each up to 12 seconds, without asking again. To check the track and time ranges first, turn off **Let Ask listen without confirming** in **Settings > Privacy**. That choice is saved for your account on this device. **Off** in the same place stops Ask from sending audio at all. Every other request uses the saved beatgrid and markers. The assistant cannot open your microphone.
 
 The desk keeps the last 80 exchanges and your feedback in this profile for your signed-in account. **Clear chat** removes them here. Signing out hides the conversation until you sign back in. **Copy eval** puts a single exchange, its track IDs and its feedback on your clipboard. The service records the time, account and sign-in key identifier for each model request to enforce usage limits. Its usage log contains no chat text or audio.
 
@@ -42,9 +42,9 @@ Selecta opens a camera only after you click **Webcam**, **Turn on**, **Go live**
 
 ## Direct streaming
 
-**Visuals → VRCDN** saves named profiles and stream keys on this computer. Windows encrypts each profile for your sign-in. Choose **Remove** and confirm **Remove profile** to delete a saved profile and its key.
+**Visuals → Stream** saves named profiles, server addresses and stream keys on this computer. Windows encrypts each profile for your sign-in. Choose **Remove** and confirm **Remove profile** to delete a saved profile and its keys. Keys and addresses are never logged, sent to a room, included in usage reports or shown to an agent.
 
-When you confirm **Go live**, Selecta sends the master mix and live picture to VRCDN, including any webcam, titles or window capture in that picture. VRCDN receives your network address. The RTMP connection carries your key and media without encryption. **Stop VRCDN** ends this connection. OBS or another app receiving Spout can continue to stream or record independently.
+When you confirm **Go live**, Selecta sends the master mix and live picture to each service in the profile, including any webcam, titles or window capture in that picture. Each service receives your network address. RTMPS encrypts your key and media on the way. VRCDN and any `rtmp://` address receive them without encryption. **Stop** ends every connection. OBS or another app receiving Spout can continue to stream or record independently.
 
 ## Rooms
 
@@ -66,9 +66,9 @@ Room previews are on by default and skip locked tracks. **Share once and load** 
 
 ## Discord activity
 
-Discord activity is off by default. On Windows, choose **Room** in **Settings > Privacy** to show when you're playing in a listed public room. The Join button opens the public listener in a browser. Discord controls who sees your activity.
+While Selecta is open on Windows, Discord on the same computer shows **Selecta** as your activity. When you play in a listed public room, it adds the room's name and a Join button that opens the public listener in a browser. Discord shows that button to other people, not on your own profile. A private room stays unnamed. With **On + track** it also shows the track you play, alone and in any room, except private tracks, hidden titles and another DJ's tracks. **Settings > Privacy** shows what Discord has accepted. Choose **Off** there to stop it. Discord controls who sees your activity.
 
-**Room + track** also shows the title and artist of a track you're playing through the master output. Selecta leaves out private tracks and hidden titles. When you stop playing, leave, make the room private or turn activity off, Selecta clears its status. People may already have seen it.
+**On + track** also shows the title and artist of a track you're playing through the master output. Selecta leaves out private tracks and hidden titles. When you stop playing, leave, make the room private or turn activity off, Selecta removes the room or track at once. People may already have seen it.
 
 ## Voice chat
 
@@ -98,7 +98,7 @@ Sharing a playlist or folder doesn’t give other DJs access to the audio you up
 
 **Sync** can transfer music added to a linked playlist. It sends the playlist name, order and website track references. Local comments, cues, grids and folder names stay here. The app remembers which local playlists you chose for each account, including interrupted transfers. Signing out leaves any music and playlists already saved on this computer.
 
-**Sync to Vault** can also follow a selection of playlists or your entire eligible library, including new additions and linked libraries. This requires your choice and confirmation. Selecta skips tracks that are private or inherit privacy from a folder or playlist. You can pause the queue and change what you follow. Removing a local file leaves the Vault copy intact. Downloads start private on this computer.
+**Sync to Vault** can also follow a selection of playlists or your entire eligible library, including new additions and linked libraries. This requires your choice and confirmation. Selecta skips tracks that are private or inherit privacy from a folder or playlist. You can pause the queue and change what you follow. If you mark a track private while it uploads, Selecta stops and deletes what has arrived. If you do that after an interrupted upload of a large file, the parts already stored stay encrypted, appear in no list and are deleted after a day. Removing a local file leaves the Vault copy intact. Downloads start private on this computer.
 
 **Check release** opens a review on the website. Starting an optional catalogue check sends the displayed artist, title and available recording details such as duration or ISRC for lookup. The search excludes file paths, audio, playlist memberships, cues and personal annotations. It can suggest corrections. Saving is a separate step.
 
@@ -171,3 +171,5 @@ Nothing is uploaded. **Help → Diagnostics → Review report** builds a report 
 ## Optional services
 
 Some library features talk to a service only when you use them, for example a Selecta playlist you open or a VRDex lookup. Those services see the requests you make to them.
+
+**DJ pictures and logos.** While **Show profile pictures** is on, opening **People**, running the Stage or listening in a room asks VRDex for the public profile and picture of the DJs there who share one. VRDex sees your IP address and which profile you asked for. The listening page on the website fetches them through the website, so VRDex does not see a listener's address. If you are signed in to Selecta, **People** and the Stage also ask Selecta which VRDex profile belongs to each DJ who allows friend requests in the room. A profile you connected but did not make public on VRDex is never sent to a room.

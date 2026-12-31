@@ -20,6 +20,7 @@ import {
 import { browserMusic } from "./browser-music";
 import { DiscordActivity } from "./discord-activity";
 import { AgentControl } from "./agent-control";
+import { AssistantOptions } from "./assistant/options";
 import { minutesLeft } from "./recording-space";
 import { modes, updateStatus } from "./updates";
 import { EnrichmentSettings } from "./enrichment";
@@ -286,6 +287,14 @@ function DeckOptions({ s, show }: Pick<Props, "s" | "show">) {
         change={(on) => setSetting("load.offMaster", on)}
       />
       <Switch
+        k="match_loudness"
+        id="match-loudness"
+        checked={s.deck_settings.match_loudness ?? true}
+        change={(on) =>
+          issue("deck_setting", { setting: "match_loudness", on })
+        }
+      />
+      <Switch
         k="snap_cue"
         id="snap-cue"
         checked={s.deck_settings.snap_cue ?? false}
@@ -535,6 +544,7 @@ function PrivacyOptions({
       {(desktopSetup || analyticsConfigured) && (
         <Line k="usage_analytics" onClick={() => show("usage")} />
       )}
+      <AssistantOptions />
       {has("agent") && (
         <>
           <Row id="agent">

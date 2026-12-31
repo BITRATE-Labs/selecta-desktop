@@ -110,6 +110,13 @@ main.directory {
   padding-bottom: 1.7rem;
   border-bottom: 1px solid var(--line);
 }
+.directory header strong a {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  color: inherit;
+  text-decoration: none;
+}
 .directory header strong {
   color: var(--ink);
   font-weight: 750;

@@ -24,6 +24,10 @@ const source =
   b.beat_fx={effect:1,target:1,step:3,depth:0.4,on:true,elapsed:2000,parts:1};
   snap.view.levels.b=0.25;
   window.mark=()=>document.querySelector('[data-id=mark-mix]').click();
+  // Leave the phrase until the button is Mark mix again, then come back.
+  window.offered=()=>document.querySelector('[data-id=mark-mix]').ariaLabel==="Favorite mix";
+  window.leave=()=>{window.places=b.decks.map(d=>d.pos);for(const d of b.decks)d.pos=95*hz;route(b.cross)};
+  window.back=()=>{b.decks.forEach((d,i)=>{d.pos=places[i]});route(b.cross)};
   window.undoMark=()=>document.querySelector('.undoToast [data-id=undo]').click();
   window.saved=()=>JSON.parse(localStorage.getItem("selecta-mix-marks-v1")??"[]");
   window.route=cross=>{b.cross=cross;snap.token++;window.dispatchEvent(new Event("desk-changed"))};
@@ -36,6 +40,12 @@ const source =
   };
 }
 `;
+async function again() {
+  await e("leave()");
+  await until("!offered()");
+  await e("back()");
+  await delay(200);
+}
 try {
   await install(source);
   await navigate("decks=2&playing");
@@ -48,11 +58,11 @@ try {
   assert.deepEqual(at, [66, 66]);
   assert.deepEqual(await e("saved()[0].map(p=>!!p.offMaster)"), [true, false]);
   await until("document.body.innerText.includes('1 on master · 1 off master')");
-  const original = await e("saved()[0]");
   await e("undoMark()");
   await until("!saved().length && !document.querySelector('.undoToast')");
   await e("mark()");
   await until("saved().length === 1");
+  const original = await e("saved()[0]");
   const state = await e("saved()[0][1].mix");
   assert.deepEqual(
     [
@@ -72,7 +82,7 @@ try {
   await e(
     "void (snap.view.board.decks[1].pos+=4800, snap.view.levels.b=0.1, snap.view.board.beat_fx.elapsed+=4800, route(1))",
   );
-  await delay(300);
+  await again();
   await e("mark()");
   await until("document.body.innerText.includes('Mix already marked')");
   assert.equal(await e("saved().length"), 1);
@@ -90,7 +100,7 @@ try {
     );
     assert.equal(
       await e("document.querySelector('.mixMarkHeader time').textContent"),
-      "Phrase 01:06.000",
+      "Phrase 01:06",
     );
     assert.ok(
       await e(`(() => {
@@ -102,7 +112,7 @@ try {
     if (i === 0) await shot("off-master");
   }
   for (const part of [
-    "Deck 2 · 01:12.000",
+    "Deck 2 · 01:12",
     "Fader 75%",
     "Trim +1.9 dB",
     "Channel peak -12.0 dBFS",
@@ -115,6 +125,7 @@ try {
   ])
     assert.ok((await e("hint()")).includes(part), part);
   await shot("marked");
+  await again();
   await e("mark()");
   await until("saved().length===2");
   assert.deepEqual(await e("saved()[0].map(p=>!!p.offMaster)"), [false, true]);

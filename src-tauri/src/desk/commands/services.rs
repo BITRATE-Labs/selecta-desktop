@@ -81,6 +81,7 @@ impl Desk {
         let name = format!("Friend.{ext}");
         let mut row = scan_bytes(std::path::Path::new(&name), bytes.clone())?;
         let clip = decode_bytes(&row, bytes, &|| true)?;
+        clip.find_loudness(None);
         if let Some(marks) = self.lib.measure(&clip).and_then(|m| m.grid_on(&row)) {
             row.marks = marks;
             row.has_grid = true;

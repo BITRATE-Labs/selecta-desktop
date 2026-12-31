@@ -17,17 +17,8 @@ import { displayKey } from "../music";
 import { collection, observe, type State } from "./desk";
 import { Changes } from "./events";
 import { showReviews } from "./review-state";
-import {
-  account,
-  previous,
-  retain,
-  save,
-  controlMode,
-  saveControl,
-  allowsAudio,
-  saveAudio,
-} from "./session";
-import { permission } from "./permissions";
+import { account, previous, retain, save } from "./session";
+import { choices, choose, useChoices, watchChoices } from "./choices";
 import { connect, type Owner } from "./tools";
 import {
   Declined,
@@ -50,28 +41,25 @@ type Pending = {
   choice: Consent;
   answer: (yes: boolean, rememberAudio?: boolean) => void;
 };
-const modes = [
-  ["off", "Off", "Search and answers only"],
-  ["ask", "Ask every time", "Review each action"],
-  [
-    "auto",
-    "Auto-allow",
-    "Run actions immediately. Confirm removals, sharing and sensitive changes.",
-  ],
-] as const;
 type Context = {
   owner: Owner;
   live: RefObject<State>;
   changes: Changes;
   lib: State["lib"];
   load?: (song: Song) => void;
+  settings: () => void;
+  reveal?: boolean;
 };
 export default function Panel({
   owner,
   state,
+  settings,
+  reveal,
 }: {
   owner: Owner;
   state: State;
+  settings: () => void;
+  reveal?: boolean;
 }) {
   const live = useRef(state);
   const [changes] = useState(() => new Changes());
@@ -82,8 +70,15 @@ export default function Panel({
   const load = useCallback((song: Song) => {
     live.current.put(undefined, song, "double");
   }, []);
+  const latest = useRef(settings);
+  useLayoutEffect(() => {
+    latest.current = settings;
+  });
+  const openSettings = useCallback(() => latest.current(), []);
   return (
     <Gate
+      settings={openSettings}
+      reveal={reveal}
       owner={owner}
       live={live}
       changes={changes}
@@ -95,7 +90,7 @@ export default function Panel({
 const Gate = memo(function Gate(props: Context) {
   const { owner } = props;
   const [allowed, allow] = useState(false);
-  const [open, show] = useState(false);
+  const [open, show] = useState(!!props.reveal);
   const request = useRef<AbortController | null>(null);
   const verify = useCallback(
     async (reveal = false) => {
@@ -351,6 +346,7 @@ function Chat({
   lib,
   load,
   changes,
+  settings,
   open,
   toggle,
 }: Context & { open: boolean; toggle: () => void }) {
@@ -369,11 +365,8 @@ function Chat({
   }, [rows]);
   const [draft, type] = useState("");
   const [saved, savedHere] = useState(true);
-  const [mode, setMode] = useState(() => controlMode(owner.member));
-  const [modeSaved, savedMode] = useState(true);
-  const [audio, setAudio] = useState(() => allowsAudio(owner.member));
-  const [audioSaved, savedAudio] = useState(true);
-  const audioAllowed = useRef(audio);
+  const { member } = owner;
+  const { mode } = useChoices(member);
   const [clearing, clear] = useState<false | "confirm" | "failed">(false);
   const clearButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -390,6 +383,22 @@ function Chat({
       running.current = null;
     },
     [],
+  );
+  const stop = useCallback(() => {
+    running.current?.abort();
+    confirm(undefined);
+  }, []);
+  // A new choice applies to future requests. It can never approve a pending
+  // prompt or let a previous model reply through. Runs inside the click.
+  useLayoutEffect(
+    () =>
+      watchChoices((next, last) => {
+        if (next.mode !== last.mode) {
+          stop();
+          void dj.stop();
+        } else if (last.audio && !next.audio) stop();
+      }),
+    [stop, dj],
   );
   useLayoutEffect(() => {
     if (!open) return;
@@ -424,25 +433,6 @@ function Chat({
     toggle();
     button.current?.focus();
   }
-  function stop() {
-    running.current?.abort();
-    confirm(undefined);
-  }
-  function changeMode(value: string) {
-    const next = permission(value);
-    if (mode === next) return;
-    // A new setting applies to future requests. Changing it can never approve
-    // a pending prompt or let a previous model reply through.
-    stop();
-    dj.stop();
-    setMode(next);
-    savedMode(saveControl(owner, next));
-  }
-  function changeAudio(allow: boolean) {
-    audioAllowed.current = allow;
-    setAudio(allow);
-    savedAudio(saveAudio(owner, allow));
-  }
   async function ask() {
     const text = draft.trim();
     if (!text || running.current) return;
@@ -457,13 +447,14 @@ function Chat({
       },
     );
     const row = exchange(clean);
+    dj.forget();
     setQuestion(clean);
     type("");
     clear(false);
     progress("Thinking");
     const propose = (choice: Consent) =>
       new Promise<void>((resolve, reject) => {
-        if (choice.kind === "audio" && audioAllowed.current) {
+        if (choice.kind === "audio" && choices(member).audio) {
           resolve();
           return;
         }
@@ -475,7 +466,8 @@ function Chat({
             signal.removeEventListener("abort", abort);
             confirm(undefined);
             if (yes && !signal.aborted) {
-              if (rememberAudio && choice.kind === "audio") changeAudio(true);
+              if (rememberAudio && choice.kind === "audio")
+                choose(member, { audio: true });
               progress(
                 choice.kind === "audio" ? "Preparing audio" : "Applying change",
               );
@@ -493,13 +485,14 @@ function Chat({
         propose,
         (action) => row.actions.push(action),
         links,
-        mode,
+        choices(member).mode,
         dj,
         changes,
       );
       await runTurn(host, row, rows, changes.take());
     } catch (error) {
       row.answer = problem(error, signal.aborted);
+      row.failed = !(error instanceof Declined);
     } finally {
       if (running.current === controller) {
         running.current = null;
@@ -510,52 +503,9 @@ function Chat({
       }
     }
   }
-  function permissionButtons() {
+  function deskButtons() {
     return (
       <>
-        {" "}
-        <div
-          className="askModes"
-          role="group"
-          aria-label="Assistant control"
-          data-id="assistant-control"
-        >
-          {modes.map(([key, name, hint]) => (
-            <button
-              key={key}
-              type="button"
-              className={mode === key ? "primary" : "bare"}
-              data-id={"assistant-mode-" + key}
-              data-hint={hint}
-              aria-pressed={mode === key}
-              onClick={() => changeMode(key)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="bare askAudio"
-          data-id="assistant-audio"
-          disabled={mode === "off" || !!pending}
-          aria-pressed={audio && mode !== "off"}
-          aria-label="Always allow audio excerpts"
-          data-hint={
-            mode === "off"
-              ? "Audio is off"
-              : audio
-                ? "Ask before sending excerpts to Astra"
-                : "Allow Astra to hear track excerpts without asking"
-          }
-          onClick={() => {
-            if (audio) stop();
-            changeAudio(!audio);
-          }}
-        >
-          <Icon name="waves" size={14} />
-          <span>Audio</span>
-        </button>
         <button
           type="button"
           className="bare askLiveToggle"
@@ -576,6 +526,21 @@ function Chat({
         >
           <Icon name="clock" size={14} />
           Live
+        </button>
+        <button
+          type="button"
+          className="bare askAction askSettings"
+          data-id="assistant-settings"
+          aria-label={
+            mode === "off" ? "Ask is off. Open its settings" : "Ask settings"
+          }
+          data-hint={
+            mode === "off" ? "Off · search and answers only" : "What Ask may do"
+          }
+          onClick={settings}
+        >
+          <Icon name="settings" size={16} />
+          {mode === "off" && <span>Off</span>}
         </button>
       </>
     );
@@ -619,7 +584,7 @@ function Chat({
         }}
       >
         <div className="askHeader">
-          {permissionButtons()}
+          {deskButtons()}
           <button
             ref={clearButton}
             type="button"
@@ -646,6 +611,7 @@ function Chat({
           dj={dj}
           library={collection(lib)}
           load={load}
+          locked={mode === "off" || !!busy}
           stop={() => {
             stop();
             dj.stop();
@@ -727,9 +693,6 @@ function Chat({
               </button>
             </div>
           )
-        )}
-        {(!modeSaved || !audioSaved) && (
-          <p role="alert">Permission changed for this session only.</p>
         )}
         {!saved && (
           <p role="alert">

@@ -2,6 +2,7 @@ mod agent;
 pub(crate) use agent::handoff as agent_handoff;
 pub(crate) mod camera;
 mod catalog;
+mod changes;
 mod clips;
 mod commands;
 mod computers;
@@ -192,6 +193,8 @@ pub struct Desk {
     discord: discord::Presence,
     /// For a press that finishes on another thread. The tray has none.
     me: std::sync::OnceLock<std::sync::Weak<Self>>,
+    /// Tells the window of a controller's Play or Pause at once.
+    pub on_transport: std::sync::OnceLock<Box<dyn Fn(Value) + Send + Sync>>,
     core: Core,
     computers: computers::Computers,
     sharing: Mutex<sharing::Sharing>,
@@ -252,7 +255,7 @@ pub struct Desk {
     account_work: parking_lot::RwLock<()>,
     sounds: catalog::sounds::Sounds,
     alike: catalog::alike::Alike,
-    generation: AtomicU64,
+    generation: changes::Changes,
     profile_revision: AtomicU64,
     /// The window's phrase and section starts for each loaded deck.
     phrase_lines: Mutex<[selecta_desk::catalog::PhraseLines; DECKS]>,
@@ -452,7 +455,7 @@ impl Desk {
             found.push("you are in a room");
         }
         if self.direct.try_lock().is_none_or(|o| o.is_some()) {
-            found.push("a VRCDN stream is running");
+            found.push("a stream is running");
         } else if self.obs.try_lock().is_none_or(|o| o.is_some())
             || self.stage.try_lock().is_none_or(|s| s.is_some())
         {
@@ -479,7 +482,7 @@ impl Desk {
             mode.check_review(consent.as_ref(), &root)?;
             ensure!(
                 self.direct.lock().is_none(),
-                "Stop the VRCDN stream before opening a recording."
+                "Stop the stream before opening a recording."
             );
             let live = mode.session().ok().map(|s| &s.live);
             (
@@ -506,7 +509,7 @@ impl Desk {
             mode.check_review(consent.as_ref(), &root)?;
             ensure!(
                 self.direct.lock().is_none(),
-                "Stop the VRCDN stream before opening a recording."
+                "Stop the stream before opening a recording."
             );
             if let Some(old) = previous {
                 ensure!(
@@ -719,7 +722,7 @@ impl Desk {
     pub fn dispatch(self: &Arc<Self>, v: Value) -> Result<Value> {
         // Setting and room changes, kept for agents' `/events`.
         let noted = agent::noted(&v).then(|| v.clone());
-        let result = self.dispatch_input(v);
+        let result = changes::asked(|| self.dispatch_input(v));
         if result.is_ok()
             && let Some(v) = noted
         {
@@ -784,6 +787,14 @@ impl Platform for Desk {
     }
     fn noted(&self, m: &Change) {
         self.pickup_noted(m);
+        if m.input == InputSource::Midi
+            && matches!(m.op, Op::Play | Op::Pause)
+            && let Some(tell) = self.on_transport.get()
+        {
+            let partner = m.partner.map(|_| m.partner_side());
+            let sides: Vec<_> = std::iter::once(m.side).chain(partner).collect();
+            tell(json!({"sides":sides,"playing":m.op == Op::Play,"quantize":m.next_beat}));
+        }
         self.agent.note(m);
     }
 }

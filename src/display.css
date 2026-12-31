@@ -289,7 +289,7 @@ footer {
   .monitor .dialTitle span {
     font-size: min(0.95rem, 10px);
   }
-  .monitor .master > output:not(.bad) {
+  .monitor .masterReadout:not(.bad) {
     visibility: hidden;
   }
   .channel .assign button {

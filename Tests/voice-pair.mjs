@@ -198,7 +198,6 @@ try {
     await desk.press("menu-Session");
     await desk.press("vrdex-open");
     await desk.press("vrdex-person");
-    await desk.press("vrdex-pictures");
     await desk.until(
       "picture consent",
       `document.querySelector('[data-id="vrdex-pictures"]').checked`,

@@ -6,17 +6,26 @@ use aes_gcm::{Aes256Gcm, KeyInit, aead::AeadInPlace};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::io::{self, Read, Seek, Write};
+use std::{
+    io::{self, Read, Seek, Write},
+    ops::Range,
+};
 use tempfile::NamedTempFile;
 use zeroize::Zeroize;
 
 pub(super) const CHUNK: usize = 1_048_576;
-pub(super) const MAX_TRACK: usize = 1024 * 1024 * 1024;
+pub(super) const MAX_TRACK: usize = 4 * 1024 * 1024 * 1024;
+/// The most one request to storage may hold.
+const MAX_PART: usize = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Access {
     url: Option<String>,
+    /// A large file is stored in parts of this size, in this order.
+    part_size_bytes: Option<usize>,
+    #[serde(default)]
+    part_urls: Vec<String>,
     pub(super) filename: String,
     pub(super) file_sha: String,
     blob_secret: String,
@@ -30,6 +39,7 @@ impl Drop for Access {
     fn drop(&mut self) {
         self.blob_secret.zeroize();
         self.url.zeroize();
+        self.part_urls.zeroize();
     }
 }
 pub(super) fn digest(s: &str) -> Result<[u8; 32]> {
@@ -77,10 +87,75 @@ fn label(purpose: &str, version: u32) -> Vec<u8> {
     format!("selecta/blob-{purpose}/v{version}").into_bytes()
 }
 
+/// The size of the parts the service stores a file in.
+pub(super) fn part_size(bytes: usize) -> Result<usize> {
+    ensure!(
+        (CHUNK..=MAX_PART).contains(&bytes) && bytes.is_multiple_of(CHUNK),
+        "Selecta stores files in a newer way. Update this app."
+    );
+    Ok(bytes)
+}
+/// Names a sealed file: the hash of its bytes, or of its parts' hashes. The
+/// service gets those from its storage and never has to read the parts back.
+struct Whole {
+    part: Option<usize>,
+    size: usize,
+    hash: Sha256,
+    filled: usize,
+    parts: Vec<[u8; 32]>,
+}
+impl Whole {
+    fn new(size: usize, part: Option<usize>) -> Self {
+        Self {
+            part,
+            size,
+            hash: Sha256::new(),
+            filled: 0,
+            parts: vec![],
+        }
+    }
+    /// `chunk` never crosses the end of a part.
+    fn add(&mut self, chunk: &[u8]) {
+        self.hash.update(chunk);
+        self.filled += chunk.len();
+        if self.part == Some(self.filled) {
+            self.end_part();
+        }
+    }
+    fn end_part(&mut self) {
+        self.parts.push(self.hash.finalize_reset().into());
+        self.filled = 0;
+    }
+    fn finish(mut self) -> ([u8; 32], Vec<[u8; 32]>) {
+        let Some(part) = self.part else {
+            return (self.hash.finalize().into(), vec![]);
+        };
+        if self.filled > 0 {
+            self.end_part();
+        }
+        let mut all = Sha256::new_with_prefix(b"selecta/parts/v1");
+        all.update((part as u64).to_be_bytes());
+        all.update((self.size as u64).to_be_bytes());
+        for hash in &self.parts {
+            all.update(hash);
+        }
+        (all.finalize().into(), self.parts)
+    }
+}
+
+/// How the service wants one file sealed.
+pub(super) struct Recipe<'a> {
+    pub size: usize,
+    pub part: Option<usize>,
+    pub secret: &'a str,
+    pub version: u32,
+}
 /// What the service has to be told about a sealed file.
 pub(super) struct Sealed {
     pub ciphertext_sha: String,
     pub chunk_tags: Vec<String>,
+    /// The hash of each part. Empty for a file stored whole.
+    pub parts: Vec<String>,
 }
 /// Encrypt one exact edit into `out`. The key belongs to these bytes alone, so
 /// nothing sealed may be sent unless the whole file still has that identity.
@@ -88,17 +163,16 @@ pub(super) fn seal(
     source: &mut dyn Read,
     out: &mut fs::File,
     expected: [u8; 32],
-    size: usize,
-    secret: &str,
-    version: u32,
+    recipe: &Recipe,
     current: &dyn Fn() -> bool,
 ) -> Result<Sealed> {
+    let size = recipe.size;
     ensure!(
-        version > 0 && (1..=MAX_TRACK).contains(&size),
-        "Choose a track up to 1 GiB"
+        recipe.version > 0 && (1..=MAX_TRACK).contains(&size),
+        "Choose a track up to 4 GiB"
     );
-    let chunks = Chunks::new(secret, version, size.div_ceil(CHUNK))?;
-    let (mut plain, mut ciphertext) = (Sha256::new(), Sha256::new());
+    let chunks = Chunks::new(recipe.secret, recipe.version, size.div_ceil(CHUNK))?;
+    let (mut plain, mut ciphertext) = (Sha256::new(), Whole::new(size, recipe.part));
     let mut buf = Zeroizing::new(vec![0u8; CHUNK]);
     let mut chunk_tags = Vec::with_capacity(chunks.count);
     for n in 0..chunks.count {
@@ -112,7 +186,7 @@ pub(super) fn seal(
             .encrypt_in_place_detached(&iv.into(), &aad, chunk)
             .map_err(|_| anyhow::anyhow!("Couldn’t encrypt this file"))?;
         chunk_tags.push(hex::encode(tag));
-        ciphertext.update(&*chunk);
+        ciphertext.add(chunk);
         out.write_all(chunk)?;
     }
     ensure!(
@@ -120,9 +194,11 @@ pub(super) fn seal(
         "This file changed on disk"
     );
     out.rewind()?;
+    let (whole, parts) = ciphertext.finish();
     Ok(Sealed {
-        ciphertext_sha: hex::encode(ciphertext.finalize()),
+        ciphertext_sha: hex::encode(whole),
         chunk_tags,
+        parts: parts.iter().map(hex::encode).collect(),
     })
 }
 
@@ -195,6 +271,14 @@ impl Access {
                 .all(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())),
             "Incomplete file verification data"
         );
+        if let Some(part) = self.part_size_bytes {
+            // None at all means that the file is unavailable.
+            ensure!(
+                self.part_urls.is_empty()
+                    || self.part_urls.len() == bytes.div_ceil(part_size(part)?),
+                "Incomplete file verification data"
+            );
+        }
         let ext = Path::new(&self.filename)
             .extension()
             .and_then(|s| s.to_str())
@@ -208,8 +292,17 @@ impl Access {
         );
         Ok(ext)
     }
-    pub fn storage(&self, cloud: &str) -> Result<Url> {
-        storage(self.url.as_deref(), cloud)
+    /// The object that holds the byte `at`, and which bytes it holds.
+    pub fn piece(&self, cloud: &str, at: usize) -> Result<(Url, Range<usize>)> {
+        let Some(part) = self.part_size_bytes else {
+            return Ok((storage(self.url.as_deref(), cloud)?, 0..self.size_bytes));
+        };
+        let start = at / part * part;
+        let url = self.part_urls.get(at / part).map(String::as_str);
+        Ok((
+            storage(url, cloud)?,
+            start..(start + part).min(self.size_bytes),
+        ))
     }
     pub fn open(
         &self,
@@ -225,16 +318,16 @@ impl Access {
             "Incomplete audio download"
         );
         source.rewind()?;
-        let mut ciphertext = Sha256::new();
+        let mut ciphertext = Whole::new(size, self.part_size_bytes);
         let mut buf = Zeroizing::new(vec![0u8; CHUNK]);
         for n in 0..self.chunk_tags.len() {
             ensure!(current(), "Transfer stopped");
             let part = &mut buf[..(size - n * CHUNK).min(CHUNK)];
             source.read_exact(part)?;
-            ciphertext.update(&*part);
+            ciphertext.add(part);
         }
         ensure!(
-            <[u8; 32]>::from(ciphertext.finalize()) == digest(&self.ciphertext_sha)?,
+            ciphertext.finish().0 == digest(&self.ciphertext_sha)?,
             "The downloaded file is damaged"
         );
         source.rewind()?;
