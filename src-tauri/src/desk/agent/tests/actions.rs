@@ -621,10 +621,16 @@ fn a_batch_ejects_a_deck_whose_pause_is_still_on_its_way() -> Result<()> {
     let moves = |actions: Value| desk.assistant_moves(&json!({"actions":actions}));
     assert_eq!(moves(json!([act("play", false)]))?["ok"], true);
     // Moves that are accepted and still queue in front of the pause.
-    for n in 0..900 {
+    {
         let mode = desk.mode.lock();
         let s = mode.session()?;
-        s.request(s.change(1, Op::Fader, f64::from(n) / 900.))?;
+        let first = s.change(1, Op::Fader, 0.);
+        for n in 0..1000 {
+            s.request(Change {
+                value: f64::from(n) / 1000.,
+                ..first
+            })?;
+        }
     }
     let answer = moves(json!([act("pause", true), act("unload", false)]))?;
     assert_eq!(answer["ok"], true, "{answer}");
