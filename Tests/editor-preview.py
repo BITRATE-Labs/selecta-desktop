@@ -56,12 +56,21 @@ loader:{".svg":"dataurl",".vert":"text",".frag":"text"},bundle:true,outfile:proc
     try:
         wave=control("editor-wave")
         wave.press("ArrowRight")
-        assert control("pin-cue").is_visible() and control("store-cue").is_visible()
         assert wave.get_attribute("aria-valuenow")=="48000"
-        field=page.get_by_label("Cue name",exact=True)
+        control("new-marker").click()
+        field=page.get_by_label("Marker name",exact=True)
+        field.press_sequentially("a b")
+        assert field.input_value()=="a b" and not page.evaluate("calls.length")
+        field.fill("")
         field.press("Space")
-        assert field.input_value()==" " and not page.evaluate("calls.length")
-        wave.press("Space")
+        page.wait_for_selector('[data-id="editor-preview"][aria-pressed=true]')
+        assert field.input_value()=="" and wave.get_attribute("aria-valuenow")=="48000"
+        field.press("Space")
+        page.wait_for_selector('[data-id="editor-preview"][aria-pressed=false]')
+        assert wave.get_attribute("aria-valuenow")=="48000"
+        field.press("Escape")
+        page.evaluate("calls.length=0")
+        page.keyboard.press("Space")
         page.wait_for_selector('[data-id="editor-preview"][aria-pressed=true]')
         preview=page.evaluate("calls[0].preview")
         assert preview["from_cursor"] and preview["at"]==48000 and preview["separate"]

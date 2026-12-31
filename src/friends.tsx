@@ -1,3 +1,4 @@
+import { SignOut } from "./sign-out";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { periodicCheck } from "./activity";
 import { createPortal } from "react-dom";
@@ -104,6 +105,7 @@ export function Friends({
                       setAvailableFor(value ? id : undefined)
                     }
                     offline={offline}
+                    close={() => show(false)}
                   />
                 ) : (
                   <SignIn />
@@ -210,6 +212,7 @@ type Props = {
   available: boolean;
   setAvailable: (on: boolean) => void;
   offline: boolean;
+  close: () => void;
 };
 function Directory({
   state,
@@ -218,6 +221,7 @@ function Directory({
   available,
   setAvailable,
   offline,
+  close,
 }: Props) {
   const { me, contacts, invites } = state;
   const [display, edit] = useState(me.name || name);
@@ -262,15 +266,14 @@ function Directory({
               {changing ? "Cancel" : "Edit name"}
             </button>
           )}
-          <button
-            className="bare"
-            onClick={() => {
+          <SignOut
+            id="friends-sign-out"
+            name={me.handle ? "@" + me.handle : undefined}
+            signOut={() => {
               setAvailable(false);
               void perform(signOut);
             }}
-          >
-            Sign out
-          </button>
+          />
         </div>
         {offline && <p role="alert">Friends offline. Retrying…</p>}
         {changing ? (
@@ -407,13 +410,12 @@ function Directory({
             {radio &&
               (native ? (
                 <button
-                  onClick={() =>
-                    void perform(() =>
-                      send("open_friends", { action: "listen", code: radio }),
-                    )
-                  }
+                  onClick={() => {
+                    close();
+                    location.hash = "join=" + radio;
+                  }}
                 >
-                  Open radio · {radio}
+                  Listen · {radio}
                 </button>
               ) : (
                 <a
@@ -421,7 +423,7 @@ function Directory({
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Listen in a new tab · {radio}
+                  Watch in a new tab · {radio}
                 </a>
               ))}
             {contacts.map((c) => {

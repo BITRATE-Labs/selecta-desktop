@@ -524,3 +524,126 @@ fn studio_bass_and_other_recombine_and_hardware_operates_the_pair() {
     act(&mut live, Op::TogglePart, 16.);
     assert_eq!(live.mix.board.decks[0].parts, 4);
 }
+
+/// Deck A plays a track that this computer has no Studio stems of. The DJs
+/// may have them.
+fn unprepared(remote: bool, studio: bool, mask: f64) -> anyhow::Result<Live> {
+    let mut live = source(2 * PAGE);
+    if remote {
+        let clip = Clip::paged(Id([33; 32]), 2 * PAGE, vec![])?;
+        for i in 0..2 {
+            clip.publish(i, (i * PAGE..(i + 1) * PAGE).map(signal).collect())?;
+        }
+        live.mix.clips[0] = Some(Arc::new(clip));
+    }
+    act(&mut live, Op::Parts, mask);
+    act(&mut live, Op::Play, 0.);
+    if studio {
+        let deck = &live.mix.board.decks[0];
+        let mut change = Change::new(0, Op::DetailedParts, 0.).on(deck);
+        change.detail = Some(detail::Span { from: 0, until: 1 });
+        let (at, seq, mut board, clips) = live.mix.forecast();
+        board.apply(Actor::System, change)?;
+        let event = Event {
+            at,
+            seq: seq + 1,
+            who: Actor::System,
+            change,
+            board,
+        };
+        live.mix.queue(Prepared { event, clips })?;
+        live.at_boundary();
+    }
+    Ok(live)
+}
+
+/// Only a room track can lack a section that the DJs prepared.
+#[test]
+fn a_listener_hears_instant_where_the_djs_have_studio() {
+    let render = |remote: bool, studio: bool, mask: f64| -> anyhow::Result<Vec<Output>> {
+        Ok(play(&mut unprepared(remote, studio, mask)?, 12000))
+    };
+    assert!(
+        render(false, true, 3.).is_err(),
+        "a local copy still needs it"
+    );
+    // Drums and vocal, then everything but the bass.
+    for mask in [3., 19.] {
+        let instant = render(true, false, mask).unwrap();
+        let listener = render(true, true, mask).unwrap();
+        assert!(instant.iter().any(|x| x.master[0].abs() > 0.01));
+        for (a, b) in instant.iter().zip(&listener) {
+            assert!((a.master[0] - b.master[0]).abs() < 0.00001);
+        }
+    }
+    // They have no bass of its own, so it comes with the instruments.
+    let instruments = render(true, false, 4.).unwrap();
+    let solo = render(true, true, 8.).unwrap();
+    assert!(solo.iter().any(|x| x.master[0].abs() > 0.01));
+    for (a, b) in instruments.iter().zip(&solo) {
+        assert!((a.master[0] - b.master[0]).abs() < 0.00001);
+    }
+}
+
+#[test]
+fn a_listener_hears_a_track_split_over_two_decks_once() {
+    // Move the bass, then the instruments without it.
+    for part in [8., 16.] {
+        let mut whole = unprepared(true, true, 7.).unwrap();
+        let mut split = unprepared(true, true, 7.).unwrap();
+        split.mix.board.decks[2].fader = 1.;
+        let mut board = split.mix.board;
+        let change = Change::new(0, Op::Split, part)
+            .on(&board.decks[0])
+            .paired(&board.decks[2]);
+        board.apply(Actor::Solo, change).unwrap();
+        let mut clips = split.mix.clips.clone();
+        clips[2] = clips[0].clone();
+        let event = Event {
+            at: split.mix.frame,
+            seq: split.mix.seq + 1,
+            who: Actor::Solo,
+            change,
+            board,
+        };
+        split.mix.queue(Prepared { event, clips }).unwrap();
+        let expected = play(&mut whole, 12000);
+        assert!(expected.iter().any(|x| x.master[0].abs() > 0.01));
+        for (a, b) in expected.iter().zip(play(&mut split, 12000)) {
+            assert!((a.master[0] - b.master[0]).abs() < 0.00001);
+        }
+        if part == 8. {
+            // Fading out the instruments leaves the bass deck to be heard.
+            split.mix.board.decks[0].fader = 0.;
+            let alone = play(&mut split, 6000);
+            assert!(alone[3000..].iter().any(|x| x.master[0].abs() > 0.01));
+        }
+    }
+}
+
+#[test]
+fn a_listeners_recording_replays_what_they_heard() {
+    let mut live = unprepared(true, true, 8.).unwrap();
+    let root = replay_root();
+    live.recorder =
+        Some(Recorder::start(root.clone(), true, false, Actor::Solo, &live.mix).unwrap());
+    let mut original = play(&mut live, 12000);
+    act(&mut live, Op::Parts, 9.);
+    original.extend(play(&mut live, 6000));
+    assert!(live.mix.board.decks[0].detail.is_some());
+    live.recorder.take().unwrap().close().unwrap();
+    let history = Arc::new(History::open(&root).unwrap());
+    let clip = source(2 * PAGE).mix.clips[0].clone().unwrap();
+    let mut player = Player::new(history, HashMap::from([(clip.id, clip)]));
+    assert!(player.complete());
+    for start in [0, 7000, 14000] {
+        player.seek(start as u64);
+        player.playing = true;
+        let mut samples = vec![Output::default(); 3000];
+        player.render(&mut samples);
+        assert!(samples.iter().any(|x| x.master[0].abs() > 0.01));
+        for (a, b) in samples.iter().zip(&original[start..]) {
+            assert!((a.master[0] - b.master[0]).abs() < 0.00001);
+        }
+    }
+}

@@ -20,7 +20,7 @@ fn verify(path: &Path, digest: &str) -> Result<()> {
     );
     Ok(())
 }
-fn open(root: &Path, automatic: bool) -> Result<Session> {
+fn open(root: &Path) -> Result<Session> {
     let dll = root.join("onnxruntime.dll");
     let model = root.join("htdemucs_fixed.onnx");
     verify(
@@ -34,24 +34,24 @@ fn open(root: &Path, automatic: bool) -> Result<Session> {
     ort::init_from(dll)?
         .with_name("Selecta local separation")
         .commit();
-    session(&model, automatic)
+    session(&model)
 }
-fn thread_count(logical: usize, automatic: bool) -> usize {
-    (logical / 3).clamp(1, if automatic { 2 } else { 4 })
+fn thread_count(logical: usize) -> usize {
+    (logical / 3).clamp(1, 4)
 }
-fn session(model: &Path, automatic: bool) -> Result<Session> {
+fn session(model: &Path) -> Result<Session> {
     let logical = std::thread::available_parallelism().map_or(1, usize::from);
-    let threads = thread_count(logical, automatic);
+    let threads = thread_count(logical);
     // On this fixed graph, the default runtime optimizer uses several GiB
     // more working memory than direct evaluation. The expensive constant
     // window sum is already baked into the artifact at packaging time.
     let session = Session::builder()?
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Disable)
         .map_err(|e| anyhow::anyhow!("{e}"))?
-        // A long-lived arena or memory-pattern plan keeps the model's
-        // largest intermediate tensors committed between windows. Let
-        // the OS reuse that space for the decks and graphics instead.
-        .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+        // Asking Windows for fresh pages for every tensor costs more time
+        // than the model. An arena reuses them, for about 150 MiB more. A
+        // memory-pattern plan would double that memory and gain nothing.
+        .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(true).build()])
         .map_err(|e| anyhow::anyhow!("{e}"))?
         .with_memory_pattern(false)
         .map_err(|e| anyhow::anyhow!("{e}"))?
@@ -121,10 +121,10 @@ fn prepared_model_matches_original_at_the_first_drop() -> Result<()> {
         Ok(())
     })?;
     let before = Instant::now();
-    let packaged = estimate(&mut open(&root, false)?, &input)?;
+    let packaged = estimate(&mut open(&root)?, &input)?;
     let faster = before.elapsed();
     let reference = Instant::now();
-    let original = estimate(&mut session(&source, false)?, &input)?;
+    let original = estimate(&mut session(&source)?, &input)?;
     assert_eq!(original.len(), BYTES);
     ensure!(
         packaged == original,
@@ -139,10 +139,9 @@ fn prepared_model_matches_original_at_the_first_drop() -> Result<()> {
     Ok(())
 }
 #[test]
-fn automatic_stems_leave_room_for_live_playback() {
-    for (logical, background, full) in [(1, 1, 1), (4, 1, 1), (8, 2, 2), (9, 2, 3), (32, 2, 4)] {
-        assert_eq!(thread_count(logical, true), background);
-        assert_eq!(thread_count(logical, false), full);
+fn one_helper_leaves_room_for_live_playback() {
+    for (logical, threads) in [(1, 1), (4, 1), (8, 2), (9, 3), (32, 4)] {
+        assert_eq!(thread_count(logical), threads);
     }
 }
 
@@ -152,8 +151,7 @@ fn main() -> Result<()> {
         "Start from the deck's Stems menu"
     );
     let exe = std::env::current_exe()?;
-    let automatic = std::env::args().nth(2).as_deref() == Some("--automatic");
-    let mut session = open(exe.parent().context("Missing directory")?, automatic)?;
+    let mut session = open(exe.parent().context("Missing directory")?)?;
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
     let mut bytes = vec![0; WINDOW * 8];

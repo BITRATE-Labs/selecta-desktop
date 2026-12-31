@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 from room_lab import digest, pcm, read, run_desktops, same_audio, source
+from take_log import log_rows
 
 
 def chord_levels(samples):
@@ -37,7 +38,7 @@ def inspect(profile, r, side):
     assert not (folder / "output-holds.json").exists(), "Physical-output hold"
     master = pcm(folder / "master.wav")
     origin = read(folder / "room.json")["origin"]
-    moves = [json.loads(s) for s in (folder / "moves.jsonl").read_text().splitlines()]
+    moves = log_rows(folder / "moves.jsonl")
 
     def event(i, action):
         hits = [m["at"] for m in moves if m["change"]["op"] == action and m["change"]["side"] == i

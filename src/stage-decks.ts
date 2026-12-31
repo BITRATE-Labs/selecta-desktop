@@ -19,16 +19,15 @@ import {
 } from "./stage-canvas";
 import type { DeckView, Scene } from "./stage-draw";
 import type { Layout, Zone } from "./stage-layout";
-import { DeckWave, waveBackdrop } from "./stage-wave";
-import { inlineDecks, streamWave } from "./stage-stream-wave";
+import { DeckWave, sharpness, waveBackdrop } from "./stage-wave";
+import { streamWave } from "./stage-stream-wave";
 
 const painters = new Map<string, DeckWave>();
-/** A scrolling strip `beats` long with a thick white playhead at its centre. */
+/** A scrolling strip `beats` long with the playhead at its centre. */
 export function wave(
   ctx: Ctx,
   key: string,
   d: DeckView,
-  s: Scene,
   x: number,
   y: number,
   w: number,
@@ -36,26 +35,14 @@ export function wave(
   beats: number,
   color: string,
   background = 1,
-  playheadWidth?: number,
 ) {
   w = Math.floor(w);
   h = Math.floor(h);
   if (w < 8 || h < 8) return;
   let slot = painters.get(key);
-  if (!slot) {
-    slot = new DeckWave();
-    painters.set(key, slot);
-  }
-  const canvas = slot.draw(d, s, w, h, beats, color);
+  if (!slot) painters.set(key, (slot = new DeckWave()));
   waveBackdrop(ctx, background, "#0b1118", x, y, w, h);
-  ctx.drawImage(canvas, x, y, w, h);
-  // Dark keylines keep the playhead apart from bright music.
-  const bar = playheadWidth ?? Math.max(6, Math.round(w / 160));
-  const keyline = Math.min(3, bar / 2);
-  ctx.fillStyle = dark;
-  ctx.fillRect(x + w / 2 - bar / 2 - keyline, y, bar + keyline * 2, h);
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(x + w / 2 - bar / 2, y, bar, h);
+  slot.draw(ctx, d, beats, color, x, y, w, h, Math.min(1, sharpness(ctx)));
 }
 
 function ring(
@@ -147,8 +134,7 @@ export function deckTitle(d: DeckView, zone: Zone) {
   return { text: d.title, color: ink };
 }
 
-function playingTracks(zone: Zone, s: Scene, layout: Layout) {
-  const inline = zone.id === "Playing1" ? inlineDecks(layout, s) : [];
+function playingTracks(zone: Zone, s: Scene) {
   const tracks: DeckView[] = [];
   const query = { ...zone };
   for (let i = 0; i < s.count; i++) {
@@ -159,7 +145,6 @@ function playingTracks(zone: Zone, s: Scene, layout: Layout) {
       d.id &&
       d.length > 0 &&
       d.privateTrack === false &&
-      !inline.some((track) => track.index === i) &&
       d.title?.trim() &&
       (zone.titles === "always" || (d.heard && d.onAir))
     )
@@ -178,14 +163,14 @@ export function drawDeck(
 ) {
   if (zone.display === "playing") {
     if (zone.titles === "never") return;
-    return nowPlaying(ctx, playingTracks(zone, s, layout), w, h, layout);
+    return nowPlaying(ctx, playingTracks(zone, s), w, h, layout);
   }
   const ref = zone.deck;
   const d = s.deck(zone);
   const index = d?.index ?? (typeof ref === "number" ? ref : 0);
   if (zone.display === "track") {
     if (zone.overlay && (!d?.id || !visible(d, zone))) return;
-    return trackCard(ctx, zone, s, d, index, w, h, layout, false);
+    return trackCard(ctx, zone, d, index, w, h, layout, false);
   }
   const color = colorOf(layout, index);
   const band = Math.max(8, Math.round(h * 0.04));
@@ -221,7 +206,7 @@ export function drawDeck(
       zone,
       visible(d, zone) ? d.title : undefined,
     );
-  deckDetails(ctx, zone, s, d, index, color, w, h, band, pad);
+  deckDetails(ctx, zone, d, index, color, w, h, band, pad);
 }
 
 function drawTitle(
@@ -257,7 +242,6 @@ function drawTitle(
 function deckDetails(
   ctx: Ctx,
   zone: Zone,
-  s: Scene,
   d: DeckView,
   index: number,
   color: string,
@@ -322,8 +306,7 @@ function deckDetails(
     }
     progress(ctx, d, color, px, y + ph / 2 - 8, x0 + cw - px, 16);
     y += ph + pad;
-    if (d.id)
-      wave(ctx, zone.id, d, s, x0, y, cw, top + H - y, zone.beats, color);
+    if (d.id) wave(ctx, zone.id, d, x0, y, cw, top + H - y, zone.beats, color);
     return;
   }
 
@@ -361,18 +344,7 @@ function deckDetails(
   progress(ctx, d, color, pad, y, w - pad * 2, 12);
   y += 12 + pad;
   if (d.id)
-    wave(
-      ctx,
-      zone.id,
-      d,
-      s,
-      pad,
-      y,
-      w - pad * 2,
-      top + H - y,
-      zone.beats,
-      color,
-    );
+    wave(ctx, zone.id, d, pad, y, w - pad * 2, top + H - y, zone.beats, color);
 }
 
 function progress(
@@ -401,7 +373,6 @@ function progress(
 function trackCard(
   ctx: Ctx,
   zone: Zone,
-  s: Scene,
   d: DeckView | undefined,
   index: number,
   w: number,
@@ -438,15 +409,12 @@ function trackCard(
         ctx,
         zone.id + "-card-" + index,
         d,
-        s,
         area,
         pad,
         w - area - pad,
         h - 2 * pad,
         zone.beats,
         color,
-        1,
-        2,
       );
   }
   ctx.restore();
@@ -468,7 +436,6 @@ export function mirrorTracks(
     trackCard(
       ctx,
       zone,
-      s,
       s.deck({ ...zone, deck: i }),
       i,
       w,
@@ -499,9 +466,9 @@ export function drawWaveform(
   }
   const color = colorOf(layout, d.index);
   if (zone.scroll === "left")
-    return wave(ctx, zone.id, d, s, 0, 0, w, h, zone.beats, color, background);
+    return wave(ctx, zone.id, d, 0, 0, w, h, zone.beats, color, background);
   // Upright zone, music moving down: the future enters at the top.
   ctx.translate(0, h);
   ctx.rotate(-Math.PI / 2);
-  return wave(ctx, zone.id, d, s, 0, 0, h, w, zone.beats, color, background);
+  return wave(ctx, zone.id, d, 0, 0, h, w, zone.beats, color, background);
 }

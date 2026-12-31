@@ -3,9 +3,11 @@ use super::*;
 use std::{
     io::{Read, Seek},
     path::Path,
+    time::{Duration, Instant},
 };
 use tempfile::NamedTempFile;
 
+pub(super) mod actions;
 mod layouts;
 mod lighting;
 mod links;
@@ -16,11 +18,43 @@ pub(super) struct Store {
     limit: std::sync::atomic::AtomicBool,
     logo: Mutex<Arc<Value>>,
     director: Mutex<Arc<Value>>,
+    /// Whether a pad holds the picture black, and since when.
+    black: Mutex<(bool, Option<Instant>)>,
     lighting: lighting::Link,
     // Present only while the desk requests DJ credits. Never save this in a layout.
     solo_dj: Mutex<String>,
+    /// Decks the DJ has in view, or 0 until the desk says. Never saved.
+    lanes: std::sync::atomic::AtomicU8,
+    /// Who is on stage, as the desk last said. Never saved.
+    djs: Mutex<Vec<StageDj>>,
     // A single confirmed public listing. Never store the grant in Program.
     listener: Mutex<links::Links>,
+}
+
+/// One tile. `logo` is a public VRDex profile, as `handle/id`.
+#[derive(Clone, Serialize, Deserialize)]
+struct StageDj {
+    name: String,
+    color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    logo: Option<String>,
+}
+impl StageDj {
+    fn valid(&self) -> bool {
+        self.name.chars().count() <= 28
+            && !self.name.chars().any(char::is_control)
+            && self.color.len() == 7
+            && self.logo.as_deref().is_none_or(|s| profile_of(s).is_some())
+    }
+}
+/// `handle/id` as the public profile it names.
+pub(super) fn profile_of(logo: &str) -> Option<selecta_room::stage::Profile> {
+    let (slug, id) = logo.split_once('/')?;
+    let who = selecta_room::stage::Profile {
+        slug: slug.into(),
+        id: id.into(),
+    };
+    who.valid().then_some(who)
 }
 
 pub(super) fn read(root: &Path, name: &str) -> Result<Value> {
@@ -106,6 +140,12 @@ fn director_of(root: &Path) -> Value {
     direction
 }
 
+fn ask(direction: &mut Value, scene: &str) {
+    direction["scene"] = json!(scene);
+    // Asking for the same one again counts too.
+    direction["asked"] = json!(direction["asked"].as_u64().unwrap_or(0) + 1);
+}
+
 /// Who draws the picture that OBS and others show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -151,8 +191,11 @@ impl Store {
         Self {
             logo: Mutex::new(Arc::new(logo_of(root))),
             director: Mutex::new(Arc::new(director_of(root))),
+            black: Mutex::default(),
             lighting: lighting::Link::default(),
             solo_dj: Mutex::default(),
+            lanes: std::sync::atomic::AtomicU8::new(0),
+            djs: Mutex::default(),
             listener: Mutex::default(),
             published: read(root, PROGRAM)
                 .map(|mut shows| {
@@ -205,6 +248,20 @@ impl Store {
             .map(|name| name.clone())
             .unwrap_or_default()
     }
+    pub(super) fn write_lanes(&self, state: &mut Value) {
+        let lanes = self.lanes.load(Ordering::Relaxed);
+        if lanes > 0 {
+            state["lanes"] = json!(lanes);
+        }
+    }
+    /// A replay shows nobody. A busy lock keeps the last frame's tiles.
+    pub(super) fn write_djs(&self, state: &mut Value) {
+        if !state["review"].is_null() {
+            state["djs"] = json!([]);
+        } else if let Some(djs) = self.djs.try_lock() {
+            state["djs"] = json!(*djs);
+        }
+    }
     /// One output setting. The others stay as they are.
     fn keep(&self, root: &Path, key: &str, value: Value) -> Result<()> {
         let _writer = self.writer.lock();
@@ -234,6 +291,21 @@ impl Store {
                 "Invalid DJ name"
             );
             *self.solo_dj.lock() = name.to_owned();
+            return Ok(Value::Null);
+        }
+        if v["action"] == "lanes" {
+            let count: u8 = field(v, "count")?;
+            ensure!((1..=16).contains(&count), "Invalid deck count");
+            self.lanes.store(count, Ordering::Relaxed);
+            return Ok(Value::Null);
+        }
+        if v["action"] == "djs" {
+            let djs: Vec<StageDj> = serde_json::from_value(v["djs"].clone())?;
+            ensure!(
+                djs.len() <= 8 && djs.iter().all(StageDj::valid),
+                "Invalid DJs"
+            );
+            *self.djs.lock() = djs;
             return Ok(Value::Null);
         }
         let stage = root.join("Stage");
@@ -338,12 +410,12 @@ impl Store {
         }
         if let Some(scene) = v["scene"].as_str() {
             ensure!(stage::layout_name(scene), "Unknown visual");
-            next["scene"] = json!(scene);
-            // Asking for the same one again counts too.
-            next["asked"] = json!(next["asked"].as_u64().unwrap_or(0) + 1);
+            ask(&mut next, scene);
         }
-        self.keep(root, "director", next.clone())?;
         *held = Arc::new(next.clone());
+        // A pad may ask for a look while this waits for the disk.
+        drop(held);
+        self.keep(root, "director", (*self.director()).clone())?;
         Ok(next)
     }
 

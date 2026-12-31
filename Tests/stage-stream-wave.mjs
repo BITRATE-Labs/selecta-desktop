@@ -1,4 +1,5 @@
-// Exercise the Stage painter and transport with the built-in synthetic decks.
+// Exercise the waveforms of the Stage on a clear picture with made-up decks.
+// node Tests/stage-stream-wave.mjs [folder for pictures]
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import console from "node:console";
@@ -11,29 +12,19 @@ import { component } from "./component.mjs";
 
 const strip = streamLayout.zones.find((z) => z.content === "waveform");
 assert.ok(strip);
-for (const limits of [
-  { waveRows: 0 },
-  { waveRows: 2.5 },
-  { waveRows: 9 },
-  { waveRows: null },
-  { waveAlign: "side" },
-])
-  assert.throws(
-    () => parseLayout({ zones: [{ ...strip, ...limits }] }),
-    /wave(Rows|Align)/,
-  );
-const legacy = { id: strip.id, content: strip.content, rect: strip.rect };
-assert.equal(parseLayout({ zones: [legacy] }).zones[0].waveStyle, "standard");
-assert.equal(
-  parseLayout({ zones: [legacy] }).zones[0].waveBackground,
-  undefined,
+assert.throws(
+  () => parseLayout({ zones: [{ ...strip, waveAlign: "side" }] }),
+  /waveAlign/,
 );
-for (const waveBackground of [-1, 1.01, "0", false, null]) {
+const legacy = { id: strip.id, content: strip.content, rect: strip.rect };
+const [old] = parseLayout({ zones: [legacy] }).zones;
+assert.equal(old.waveStyle, "standard");
+assert.equal(old.waveBackground, undefined);
+for (const waveBackground of [-1, 1.01, "0", false, null])
   assert.throws(
     () => parseLayout({ zones: [{ ...strip, waveBackground }] }),
     /waveBackground/,
   );
-}
 assert.throws(
   () => parseLayout({ zones: [{ ...strip, waveStyle: "other" }] }),
   /waveStyle/,
@@ -43,295 +34,229 @@ const pictures = process.argv[2];
 if (pictures) mkdirSync(pictures, { recursive: true });
 await component(
   {
-    html: "<style>body{margin:0;overflow:hidden}</style><canvas></canvas>",
+    html: "<style>body{margin:0;overflow:hidden;background:#241a4d}canvas{display:block;width:100vw}</style><canvas></canvas>",
     contents: `
     import {drawWaveform} from "./src/stage-decks";
-    import {stageTracks} from "./src/stage-tracks";
     import {parseLayout} from "./src/stage-layout";
+    import {laneCount} from "./src/stage-lanes";
+    import {stageTracks} from "./src/stage-tracks";
     import {beatFrames, demoPacket, fakeBins} from "./src/stage-demo";
-    import {fabric} from "./src/stage-fabric";
-    import {music} from "./src/stage-music";
-    import {cornerMark} from "./src/stage-mark";
     const screen=document.querySelector("canvas");
     const ctx=screen.getContext("2d",{willReadFrequently:true});
-    const packet=demoPacket(37.4*beatFrames);
-    const bins=packet.decks.map(d=>fakeBins(d.id));
-    const fill=ctx.fillText.bind(ctx), draw=ctx.drawImage.bind(ctx);
-    const layouts=new Map(), surfaces=new WeakMap();
-    let words, images, count=0;
-    ctx.fillText=(text,x,y)=>{
-      words.push({text,right:x+ctx.measureText(text).width});
-      fill(text,x,y);
-    };
-    ctx.drawImage=(image,...args)=>{
-      if(!surfaces.has(image)) surfaces.set(image,++count);
-      images.push([image.width,image.height,surfaces.get(image)]);
-      draw(image,...args);
-    };
-    window.paint=({width=1280, decks=[{},{}], master=1, zone={}, missing=false, time=0, colors})=>{
-      const scale=width/1280;
-      screen.width=width;
-      screen.height=width*9/16;
-      const spec={
-        size:[width,screen.height],deck_colors:colors,zones:[{
-          ...${JSON.stringify(strip)},rect:${JSON.stringify(strip.rect)}.map(n=>n*scale),
-          titles:"audible",waveAlign:"fill",waveRows:2, ...zone,
-        }]
-      };
-      const key=JSON.stringify(spec);
-      if(!layouts.has(key)) layouts.set(key,parseLayout(spec));
-      const layout=layouts.get(key);
-      const z=layout.zones[0];
-      const p={...packet,master,count:decks.length,decks:decks.map((row,i)=>({
-        ...packet.decks[i],private:false,title:"Track "+(i+1),
-        pos:(37.4-i*6)*beatFrames,...row
-      }))};
-      const tracks=stageTracks(false,id=>missing ? undefined : {bins:bins[Number(id.slice(-1))]});
+    const deck=demoPacket(20*beatFrames).decks[0];
+    const bins=Array.from({length:8},(_,i)=>fakeBins("demo-"+i));
+    // Shapes are painted once per tile, words once per track.
+    const work={fills:0,words:[]};
+    const pen=OffscreenCanvasRenderingContext2D.prototype;
+    for(const [name,note] of [["fill",()=>work.fills++],["fillText",(t)=>work.words.push(t)]]){
+      const real=pen[name];
+      pen[name]=function(...args){note(...args);return real.apply(this,args)};
+    }
+    let tracks, layout, t;
+    window.start=(zone={},width=1280,colors)=>{
+      screen.width=width; screen.height=width*9/16;
+      layout=parseLayout({size:[1280,720],deck_colors:colors,zones:[{...${JSON.stringify(strip)},...zone}]});
+      t=0;
+      tracks=stageTracks(false,id=>({bins:bins[Number(id.slice(-1))]}));
       tracks.beginAt(0);
-      // Each original deck had an audible play before this frame.
-      tracks.rank(packet,40);
-      tracks.rank(p,200);
-      const frame={...p,when:200};
-      const s={count:p.count,t:200+time,frame,deck:tracks.deckViews(p,200+time,frame)};
-      words=[]; images=[];
-      Object.assign(music,{showBeat:37.4,energy:0.8,bass:0.7,brightness:1,pulse:0.75});
-      fabric(ctx,200,width,screen.height,"simple",0);
-      images=[];
-      ctx.save();
-      ctx.translate(z.x,z.y);
-      drawWaveform(ctx,z,s,z.w,z.h,layout);
-      ctx.restore();
-      cornerMark(ctx,layout,0,{playing:false,energy:0,bass:0,pulse:0});
-      const pixel=(x,y)=>Array.from(ctx.getImageData(x,y,1,1).data);
-      const marker=pixel(width/2,z.y+z.h/2);
-      const rows=[.125,.375,.625,.875].map(k=>pixel(width/2,z.y+z.h*k).slice(0,3).every(x=>x===255));
-      const accents=[.25,.75].map(k=>pixel(width*.013,z.y+z.h*k));
-      const sample=ctx.getImageData(width*.54,z.y,width*.38,z.h).data;
-      let trace=0;
-      for(let i=0;i<sample.length;i+=4) trace=(trace*31+sample[i])|0;
-      return {words,images,marker,trace,accents,rows};
+      work.fills=0; work.words=[];
     };
-    window.peakMark=()=>{
-      const layout=parseLayout({zones:[${JSON.stringify(strip)}]});
-      const z=layout.zones[0];
-      screen.width=layout.w; screen.height=layout.h;
-      for(let t=0;t<400;t+=16){
-        ctx.clearRect(1190,560,90,160);
-        cornerMark(ctx,layout,t,{playing:true,energy:1,bass:1,pulse:1});
-        const pixels=ctx.getImageData(1190,z.y,90,z.h).data;
-        if(pixels.some((x,i)=>i%4===3 && x>100)) return false;
+    // Play for a while and report the rows of the picture that hold anything.
+    window.play=(ms,rows,{lanes=4,master=.8}={})=>{
+      const z=layout.zones[0], scale=screen.width/1280;
+      let first=-1, before=0;
+      for(const end=t+ms;t<end;){
+        t+=20;
+        const p={at:t*48,count:8,lanes,master,cross:0,decks:Array.from({length:8},(_,i)=>{
+          const on=!!rows[i];
+          return {...deck,id:on?"demo-"+i:"",length:on?deck.length:0,private:false,playing:on,fader:1,
+            level:.8,title:"Track "+(i+1),artist:"Artist "+(i+1),pos:(20-i)*beatFrames+t*48,...rows[i]};
+        })};
+        tracks.rank(p,t);
+        ctx.resetTransform();
+        ctx.clearRect(0,0,screen.width,screen.height);
+        ctx.scale(scale,scale);
+        ctx.translate(z.x,z.y);
+        before=work.fills;
+        drawWaveform(ctx,z,{count:8,lanes:laneCount(lanes,p.decks),t,deck:tracks.deckViews(p,t)},z.w,z.h,layout);
+        if(first<0) first=work.fills;
       }
-      return true;
+      const {data,width:W,height:H}=ctx.getImageData(0,0,screen.width,screen.height);
+      const at=(x,y)=>Array.from(data.slice(4*(y*W+x),4*(y*W+x)+4));
+      const spans=[]; let open=-1;
+      // The light at the playhead is as tall as its lane, whatever plays.
+      const mid=Math.round(W/2);
+      for(let y=0;y<=H;y++){
+        const lit=y<H&&at(mid,y)[3]>40;
+        if(lit&&open<0) open=y;
+        if(!lit&&open>=0){spans.push([open,y].map(v=>Math.round(v/scale)));open=-1}
+      }
+      let left=0,right=0,edge=0;
+      for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+        const a=data[4*(y*W+x)+3];
+        if(x<4||x>=W-4)edge=Math.max(edge,a);
+        else if(x>W*.2&&x<W*.45)left+=a; else if(x>W*.55&&x<W*.8)right+=a;
+      }
+      return {spans,left,right,edge,words:work.words,fills:work.fills,
+        centre:spans.map(([a,b])=>at(mid,Math.round((a+b)/2*scale)))};
     };
-    // A private monitor shows the same layout in fewer backing pixels.
-    // Count actual painter work, independent of machine speed and frame rate.
-    window.streamWork=(scale,custom=false)=>{
-      const layout=parseLayout(${JSON.stringify(streamLayout)});
-      const z=layout.zones.find(z=>z.content==="waveform");
-      if(custom) z.id="Waveform4";
-      const canvas=document.createElement("canvas");
-      canvas.width=1280*scale; canvas.height=720*scale;
-      const pen=canvas.getContext("2d",{willReadFrequently:true});
-      pen.scale(scale,scale);
-      const measure=pen.measureText.bind(pen), draw=pen.drawImage.bind(pen), fill=pen.fillText.bind(pen);
-      let reads=0, pixels=0, words=[], ink;
-      pen.measureText=(text)=>{reads++;return measure(text)};
-      pen.drawImage=(image,...args)=>{pixels+=image.width*image.height;draw(image,...args)};
-      pen.fillText=(text,...args)=>{
-        if(words.length===1) ink=pen.fillStyle;
-        words.push(text);
-        fill(text,...args);
-      };
-      const decks=packet.decks.slice(0,2).map((d,index)=>({
-        ...d,index,bins:bins[index],heard:true,onAir:true,privateTrack:false,
-        title:"Example title ".repeat(7)+index, artist:"Example credit ".repeat(3)+index,dj:"Host"
-      }));
-      function tick(at,width=z.w){
-        words=[];
-        const s={t:at,count:2,deck:({deck})=>decks[deck],monitorScale:scale<1?scale:undefined};
-        decks.forEach(d=>d.pos+=1600);
-        drawWaveform(pen,z,s,width,z.h,layout);
-        return words;
-      }
-      const labels=tick(0);
-      const first=reads;
-      let steady=true;
-      for(let frame=1;frame<30;frame++){
-        const next=tick(frame*1000/30);
-        steady &&= next.length===(custom?2:6) && next.every((word,i)=>word===labels[i]);
-      }
-      const work={first,reads,pixels,steady};
-      Object.assign(decks[0],{title:"New title",artist:"Two"});
-      const changed=tick(1000);
-      decks[0].privateTrack=true;
-      const hidden=tick(1033);
-      const before=reads;
-      tick(1066,z.w/2);
-      const resized=reads>before;
-      layout.deckColors[1]="#ffffff";
-      tick(1100);
-      return {...work,changed,hidden,resized,ink};
-    };
+    window.painted=()=>work.fills;
   `,
   },
   async ({ call, read, navigate, until, logs }) => {
     await navigate();
-    await until("!!window.paint");
-    const [program, monitor] = await read("[streamWork(1),streamWork(0.25)]");
-    for (const work of [program, monitor]) {
-      assert.ok(work.first > 0 && work.steady);
-      assert.equal(work.reads, work.first, "Fit unchanged credits only once");
-      assert.deepEqual(work.changed.slice(0, 3), ["1", "New title", "Two"]);
-      assert.equal(work.hidden.length, 3);
-      assert.equal(work.hidden[0], "2");
-      assert.match(work.hidden[1], /^Example title/);
-      assert.match(work.hidden[2], /^Example/);
-      assert.ok(work.resized, "Resizing the strip refits the credit");
-      assert.equal(work.ink, "#ffffff");
-    }
-    const editorStrip = await read("streamWork(1,true)");
-    assert.ok(
-      editorStrip.first > 0 && editorStrip.steady && editorStrip.resized,
-    );
-    assert.equal(
-      editorStrip.reads,
-      editorStrip.first,
-      "Refit a editorStrip waveform title only when it changes",
-    );
-    assert.equal(editorStrip.changed[0], "New title");
-    assert.equal(editorStrip.hidden.length, 1);
-    assert.match(editorStrip.hidden[0], /^Example title/);
-    assert.equal(program.pixels, 30 * 2 * 1280 * 58);
-    assert.equal(monitor.pixels, 30 * 2 * 320 * 15);
-    console.log(
-      "Two decks over 30 frames",
-      program.reads,
-      "measurements,",
-      program.pixels,
-      "Program waveform pixels,",
-      monitor.pixels,
-      "monitor waveform pixels.",
-    );
-    const paint = (options) => read("paint(" + JSON.stringify(options) + ")");
+    await until("!!window.play");
+    const start = (...args) =>
+      read("start(" + args.map((a) => JSON.stringify(a)).join(",") + ")");
+    const play = (...args) =>
+      read("play(" + args.map((a) => JSON.stringify(a)).join(",") + ")");
     async function save(name) {
       if (!pictures) return;
       const { data } = await call("Page.captureScreenshot", { format: "png" });
       writeFileSync(join(pictures, name + ".png"), Buffer.from(data, "base64"));
     }
-    const decks = [{ title: "Midnight Circuit" }, { title: "Echo Chamber" }];
-    const texts = (result) => result.words.map((w) => w.text);
+    // A loud beat behind the light moves the edge by a pixel or two. The next
+    // lane is 46 away.
+    const same = (seen, wanted) =>
+      assert.ok(
+        seen.length === wanted.length &&
+          seen.flat().every((v, i) => Math.abs(v - wanted.flat()[i]) <= 3),
+        JSON.stringify([seen, wanted]),
+      );
+    const tops = (seen) => seen.spans.map(([a]) => a);
+    const off = { fader: 0 };
+    const zoneTop = strip.rect[1],
+      zoneEnd = strip.rect[1] + strip.rect[3];
+
+    // One track is as small as four, and every deck keeps its place.
     for (const width of [1280, 1920, 3840]) {
       await call("Emulation.setDeviceMetricsOverride", {
-        width,
-        height: (width * 9) / 16,
-        deviceScaleFactor: 1,
-        mobile: false,
+        ...{ width, height: (width * 9) / 16 },
+        ...{ deviceScaleFactor: 1, mobile: false },
       });
-      const seen = await paint({ width, decks });
-      assert.deepEqual(
-        texts(seen),
-        decks.map((d) => d.title),
+      await start({}, width);
+      const all = await play(1000, [{}, {}, {}, {}]);
+      assert.equal(all.spans.length, 4);
+      assert.ok(all.spans.every(([a, b]) => a >= zoneTop && b <= zoneEnd));
+      assert.ok(all.spans.every(([a, b]) => b - a > 12 && b - a <= 47));
+      assert.ok(
+        all.centre.every((c) => Math.min(...c) > 240),
+        "the playhead",
       );
-      assert.deepEqual(seen.marker, [255, 255, 255, 255]);
-      assert.deepEqual(seen.accents, [
-        [57, 220, 226, 255],
-        [255, 152, 83, 255],
-      ]);
-      assert.equal(seen.images.length, 2);
-      assert.ok(seen.images.every(([w, h]) => w <= 1920 && h <= 160));
-      await save("mix-" + width);
+      assert.ok(all.left < all.right * 0.8, "the played part is dimmer");
+      assert.ok(all.edge < 30, "the ends fade out");
+      assert.deepEqual(all.words, [], "no names unless asked");
+      await save("four-" + width);
+      for (let i = 0; i < 4; i++) {
+        const alone = await play(
+          4000,
+          [0, 1, 2, 3].map((n) => (n === i ? {} : off)),
+        );
+        same(alone.spans, [all.spans[i]]);
+        if (!i) await save("one-" + width);
+      }
     }
     await call("Emulation.setDeviceMetricsOverride", {
-      width: 1280,
-      height: 720,
-      deviceScaleFactor: 1,
-      mobile: false,
+      ...{ width: 1280, height: 720, deviceScaleFactor: 1, mobile: false },
     });
-    const fixed = (decks, waveAlign = "bottom") =>
-      paint({ decks, zone: { waveRows: 4, waveAlign } });
-    const one = await fixed([{}]);
-    const two = await fixed(decks);
-    assert.deepEqual(one.rows, [false, false, false, true]);
-    assert.deepEqual(two.rows, [false, false, true, true]);
-    assert.deepEqual(one.images[0].slice(0, 2), two.images[0].slice(0, 2));
-    assert.deepEqual((await fixed(decks, "top")).rows, [
-      true,
-      true,
-      false,
-      false,
+
+    // A track comes, both play, the first leaves after two seconds.
+    await start();
+    const [one] = (await play(1000, [{}, off], { lanes: 2 })).spans;
+    const both = await play(1000, [{}, {}], { lanes: 2 });
+    same([both.spans[0]], [one]);
+    assert.equal(both.spans.length, 2);
+    const cut = await play(1500, [off, {}], { lanes: 2 });
+    same(cut.spans, both.spans);
+    same((await play(200, [{}, {}], { lanes: 2 })).spans, both.spans);
+    const gone = await play(3000, [off, {}], { lanes: 2 });
+    same(gone.spans, [both.spans[1]]);
+    assert.deepEqual((await play(3000, [off, off], { lanes: 2 })).spans, []);
+
+    // A deck beyond those in view makes room, and the others glide there.
+    await start();
+    const pair = await play(1000, [{}, {}], { lanes: 2 });
+    const moving = await play(40, [{}, {}, {}], { lanes: 2 });
+    const settled = await play(1500, [{}, {}, {}], { lanes: 2 });
+    assert.ok(tops(moving)[0] < tops(pair)[0]);
+    assert.ok(tops(moving)[0] > tops(settled)[0]);
+    assert.equal(settled.spans.length, 3);
+    await start();
+    const eight = await play(1000, Array(8).fill({}), { lanes: 8 });
+    assert.equal(eight.spans.length, 8);
+    await save("eight");
+
+    // The layer decides where the lanes go. Only Fill uses its height.
+    const place = async (waveAlign) => {
+      await start({ waveAlign });
+      return (await play(1000, [{}, {}], { lanes: 2 })).spans;
+    };
+    const [top, center, bottom, fill] = [
+      ...[await place("top"), await place("center")],
+      ...[await place("bottom"), await place("fill")],
+    ];
+    const last = (spans) => spans.at(-1)[1];
+    assert.ok(top[0][0] < center[0][0] && center[0][0] < bottom[0][0]);
+    assert.ok(zoneEnd - last(bottom) < 12 && top[0][0] - zoneTop < 12);
+    assert.ok(fill[0][1] - fill[0][0] > 80);
+
+    // Names are asked for, sized, and leave with their lane.
+    const named = async (change, track = {}) => {
+      await start({ trackNames: true, ...change });
+      return (await play(1000, [track, {}])).words;
+    };
+    assert.deepEqual(await named(), [
+      "Track 1",
+      "Artist 1",
+      "Track 2",
+      "Artist 2",
     ]);
-    assert.deepEqual((await fixed(decks, "center")).rows, [
-      false,
-      true,
-      true,
-      false,
+    await save("names");
+    assert.deepEqual((await play(4000, [off, off])).spans, []);
+    assert.deepEqual(await named({ titles: "never" }), []);
+    assert.deepEqual(await named({}, { private: true }), [
+      "Track 2",
+      "Artist 2",
     ]);
-    assert.deepEqual((await fixed([{}, {}, {}, {}])).rows, [
-      true,
-      true,
-      true,
-      true,
-    ]);
-    assert.deepEqual((await fixed([{}, { private: true }, {}, {}])).rows, [
-      false,
-      true,
-      true,
-      true,
-    ]);
-    const solo = await paint({ decks, zone: { waveStyle: "stream", deck: 2 } });
-    assert.deepEqual(texts(solo), [decks[1].title]);
-    assert.equal(solo.images.length, 1);
-    await save("selected");
-    const plain = await paint({ decks, zone: { titles: "never" } });
-    assert.deepEqual(plain.words, []);
-    assert.equal(plain.images.length, 2);
-    await save("no-titles");
-    const moved = await paint({ decks, time: 45, zone: { titles: "never" } });
-    assert.notEqual(moved.trace, plain.trace);
-    assert.deepEqual(moved.marker, plain.marker);
-    assert.deepEqual(moved.images, plain.images);
-    const custom = await paint({ decks, colors: ["#88ff55", "#ffaaff"] });
-    assert.deepEqual(custom.accents, [
-      [136, 255, 85, 255],
-      [255, 170, 255, 255],
-    ]);
-    const standard = await paint({ decks, zone: { waveStyle: "standard" } });
-    assert.deepEqual(standard.words, []);
-    assert.equal(standard.images.length, 1);
-    const crowded = await paint({
-      decks: [
-        { level: 0.2 },
-        { level: 0.6 },
-        { level: 0.9 },
-        { level: 1, private: true },
-      ],
-    });
-    assert.deepEqual(texts(crowded), ["Track 2", "Track 3"]);
-    const long = await paint({ decks: [{ title: "Long title ".repeat(16) }] });
-    assert.ok(
-      long.words[0].text.endsWith("…") && long.words[0].right < 1280 * 0.46,
-    );
-    for (const options of [
-      { master: 0 },
-      { missing: true },
-      { decks: [] },
-      { decks: [{ private: true }], zone: { titles: "always" } },
-      {
-        decks: [{ playing: false }, { level: 0 }, { fader: 0 }, { length: 0 }],
-      },
-      { decks: [{ id: "" }, { private: null }, { id: "new-2", level: 0.01 }] },
+    const long = await named({}, { title: "Long title ".repeat(16) });
+    assert.ok(long[0].endsWith("…") && long[1] === "Artist 1");
+    await save("long-name");
+
+    // Nothing is painted twice: a frame between two tiles only copies.
+    await start({ trackNames: true });
+    await play(1000, [{}, {}]);
+    const before = await read("painted()");
+    await play(200, [{}, {}]);
+    const during = (await read("painted()")) - before;
+    // Seven shapes a tile, at most one new tile a deck in a fifth of a second.
+    assert.ok(during <= 14, during + " shapes painted");
+
+    // The bass keeps the deck's hue, the highs turn nearly white.
+    await start({ waveStyle: "standard" });
+    assert.equal((await play(200, [{}])).spans.length, 1);
+    await save("standard");
+    await start({ waveStyle: "stream", deck: 2 });
+    assert.equal((await play(1000, [{}, {}])).spans.length, 1);
+    await start({ waveStyle: "stream", deck: 2 });
+    assert.equal((await play(1000, [{}, off])).spans.length, 0);
+
+    for (const [track, out] of [
+      [{}, { master: 0 }],
+      [{ private: true }],
+      [{ private: null }],
+      [{ playing: false }],
+      [off],
+      [{ length: 0 }],
+      [{ id: "" }],
     ]) {
-      const hidden = await paint(options);
-      assert.deepEqual(hidden.images, []);
-      assert.deepEqual(hidden.words, []);
+      await start({ trackNames: true });
+      const hidden = await play(1500, [track], out);
+      assert.deepEqual([hidden.spans, hidden.words], [[], []]);
+      assert.equal(hidden.left + hidden.right, 0);
     }
     assert.deepEqual(logs, []);
-    assert.ok(
-      await read("peakMark()"),
-      "The pulsing mark stays below the strip.",
-    );
     console.log(
-      "Stream waveforms, public sources, moving transport and centered playhead passed from 720p to 4K.",
+      "Fixed lanes, fades, names, privacy and tile reuse passed from 720p to 4K.",
     );
   },
 );

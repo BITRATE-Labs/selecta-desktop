@@ -47,6 +47,7 @@ fn answer(owner: &Desk) -> Result<()> {
     owner.room.manage(Manage::Answer {
         target,
         accept: true,
+        never: false,
     })?;
     Ok(())
 }

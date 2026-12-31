@@ -264,38 +264,6 @@
 .vlInspector .vlDuplicate {
   width: 100%;
 }
-.vjSavedHeading {
-  grid-column: 1 / -1;
-  color: var(--muted);
-  font-size: 1.2rem;
-}
-.vlLibrary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.6rem;
-  margin-top: 1.6rem;
-  padding-bottom: 1rem;
-  margin-bottom: 1rem;
-  border-bottom: 1px solid var(--line);
-}
-.vlLibrary h3 {
-  margin: 0;
-}
-.vlLibrary > button,
-.vlLayoutActions button {
-  padding-inline: 3px;
-  font-size: 1.2rem;
-  white-space: normal;
-}
-.vlLayoutActions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(5.7rem, 1fr));
-  gap: 0.4rem;
-}
-.vlLibrary [role="alert"] {
-  color: var(--amber);
-  overflow-wrap: anywhere;
-}
 .vlLayoutPrompt dialog {
   width: min(38rem, 90vw);
 }

@@ -1,6 +1,8 @@
+import { readActivity, type Activity } from "./chat-activity";
 import { deckLimits, type RoomAllocation } from "./room-deck-policy";
 import { contacts } from "./room-social-session";
 import { myRoomTheme } from "./theme-session";
+import { followNevers } from "./room-nevers";
 import { displayName, followIdentity, rememberColor } from "./room-identity";
 import { bytes } from "./room-colors";
 import type { Hex } from "./color-value";
@@ -17,7 +19,12 @@ import {
   type DeckTarget,
   type ReactionBubble,
 } from "./shell-rules";
-import type { Deck, RoomAnnotation } from "./desk-snapshot";
+import type {
+  Deck,
+  Person,
+  RoomAnnotation,
+  RoomPointer,
+} from "./desk-snapshot";
 
 import type { Listing } from "./room-preferences";
 export type { Listing } from "./room-preferences";
@@ -54,23 +61,45 @@ export const setAutoApprove = (enabled: boolean) =>
   manage({ action: "auto_approve", enabled });
 export const setSettings = (requests: boolean, reactions: boolean) =>
   manage({ action: "settings", requests, reactions });
-export const respond = (target: string, accept: boolean) =>
-  manage({ action: "answer", target, accept });
+export const respond = (target: string, accept: boolean, never = false) =>
+  manage({ action: "answer", target, accept, never });
+export const forgive = (id: string) => manage({ action: "forgive", id });
 export const setAnnotations = (enabled: boolean) =>
   manage({ action: "annotations", enabled });
 export const sendReaction = (kind: string, deck?: DeckTarget) =>
   issue("react", deck ? { kind, deck } : { kind });
 export const sendAnnotation = (message: RoomAnnotation) =>
   issue("annotate", { message });
+export const sendCut = (deck: DeckTarget) =>
+  void sendAnnotation({ kind: "cut", deck });
+type Places = RoomPointer["places"];
+const ownPings = new Set<(places: Places) => void>();
+export function onOwnPing(show: (places: Places) => void) {
+  ownPings.add(show);
+  return () => void ownPings.delete(show);
+}
+export function sendPing(places: Places) {
+  ownPings.forEach((show) => show(places));
+  if (feed.live) void sendAnnotation({ kind: "ping", places });
+}
 
 // Something a listener did that needs a deck: a track or a deck's name, and
 // what the room's next DJ will do with it.
 type Wish = { what: string; verb?: "load" | "play"; run: () => void };
-type State = Feed & { hidden: boolean; wish?: Wish };
+type State = Feed & {
+  hidden: boolean;
+  wish?: Wish;
+  activity: Activity[];
+  gone: Person[];
+};
 let feed: State = {
   ...outside,
   hidden: getSetting("room.hideReactions"),
+  activity: [],
+  gone: [],
 };
+const empty = { lines: [], gone: [] };
+let log: ReturnType<typeof readActivity>;
 const watchers = new Set<() => void>();
 const bubbles = new Set<(r: Bubble) => void>();
 function patch(next: Partial<State>) {
@@ -111,7 +140,13 @@ function announceRoom(next: Feed, shown: Bubble[]) {
     complain("The host said yes. Take a free deck to play.");
   if (
     JSON.stringify(next) !==
-    JSON.stringify({ ...feed, hidden: undefined, wish: undefined })
+    JSON.stringify({
+      ...feed,
+      hidden: undefined,
+      wish: undefined,
+      activity: undefined,
+      gone: undefined,
+    })
   )
     patch(next);
 }
@@ -155,6 +190,7 @@ function startRoom(next: Feed) {
 // Call with every snapshot's room.
 export function roomSnapshot(r: Room | undefined, decks: Deck[]) {
   followIdentity(r, publishColor);
+  followNevers(r, (list) => void manage({ action: "nevers", list }));
   const { feed: next, bubbles: shown } = readRoom(feed, r, decks, (p) =>
     displayName(p, r?.group?.people),
   );
@@ -163,6 +199,10 @@ export function roomSnapshot(r: Room | undefined, decks: Deck[]) {
   if (!next.inRoom && !feed.inRoom) return;
   contacts.follow(r, next.count);
   announceRoom(next, shown);
+  log = readActivity(log, r, decks, Date.now());
+  const { lines: activity, gone } = log ?? empty;
+  if (activity !== feed.activity || gone !== feed.gone)
+    patch({ activity, gone });
   if (!next.live) return;
   startRoom(next);
   if (after && next.name) {
@@ -193,8 +233,12 @@ export function runWish() {
 
 export function request() {
   askedAt = Date.now();
-  patch({ ask: "pending" });
+  patch({ ask: "pending", withdrawn: false });
   return manage({ action: "request" });
+}
+export function withdraw() {
+  patch({ ask: "idle", withdrawn: true });
+  return manage({ action: "withdraw" });
 }
 // Anonymous listeners choose a name, rejoin with it, then do what they asked.
 export async function named(name: string, then: () => void) {

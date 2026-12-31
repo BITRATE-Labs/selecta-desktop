@@ -9,7 +9,43 @@ import {
   useVault,
   loadVaultPlan,
 } from "./vault-state";
-import { candidates, pending } from "./vault-work";
+import { candidates, long as isLong, pending } from "./vault-work";
+import type { Reason, Skip } from "./sync-pause";
+
+const why: Record<Exclude<Reason, "refused">, string> = {
+  private: "Private, stays here",
+  stored: "Already in your vault",
+  missing: "No file on this computer",
+  format: "Not a WAV, AIFF, FLAC or MP3 file",
+  large: "Over 4 GB",
+  long: "Over 20 minutes",
+  full: "Vault full",
+};
+export function Skipped({ rows }: { rows: Skip[] }) {
+  // A refusal says why in its own words.
+  const groups = new Map<string, Skip[]>(
+    Object.values(why).map((label) => [label, []]),
+  );
+  for (const row of rows) {
+    const label = row.reason === "refused" ? row.note! : why[row.reason];
+    groups.set(label, [...(groups.get(label) ?? []), row]);
+  }
+  return [...groups].map(
+    ([label, rows]) =>
+      rows.length > 0 && (
+        <details className="selChange" key={label} data-skip={rows[0].reason}>
+          <summary>
+            {label}: {rows.length}
+          </summary>
+          <ul tabIndex={0}>
+            {rows.map((r) => (
+              <li key={r.id}>{r.name || "Unavailable track"}</li>
+            ))}
+          </ul>
+        </details>
+      ),
+  );
+}
 
 export function SyncScope() {
   return (
@@ -31,9 +67,11 @@ function Choices({
 }) {
   const { plan } = useVault();
   const [whole, setWhole] = useState(initialWhole || plan.whole);
+  const [long, setLong] = useState(plan.long);
   const [picked, select] = useState(() => new Set(plan.playlists));
   const [lists, setLists] = useState<Lists>();
   const [count, setCount] = useState(0);
+  const [longer, setLonger] = useState(0);
   const [find, search] = useState("");
   const [saving, save] = useState(false);
   const [error, fail] = useState("");
@@ -43,7 +81,9 @@ function Choices({
       .then((lib) => {
         if (!active) return;
         setLists(shareable(lib));
-        setCount(candidates(lib).length);
+        const tracks = candidates(lib);
+        setCount(tracks.length);
+        setLonger(tracks.filter(isLong).length);
       })
       .catch((e) => {
         if (active) fail(String(e));
@@ -74,6 +114,7 @@ function Choices({
       // Preserve individually followed playlists when turning whole sync on.
       await chooseVault({
         ...(plan.whole !== whole && { whole }),
+        ...(plan.long !== long && { long }),
         playlists: [...picked],
         unfollow: plan.playlists.filter((k) => !picked.has(k)),
         paused: false,
@@ -101,6 +142,16 @@ function Choices({
             playlists
           </small>
         )}
+      </label>
+      <label className="vaultWhole">
+        <input
+          data-id="vault-long"
+          type="checkbox"
+          checked={long}
+          onChange={(e) => setLong(e.target.checked)}
+        />
+        <span>Tracks over 20 minutes</span>
+        {lists && <small>{longer.toLocaleString()} tracks</small>}
       </label>
       <SyncScope />
       {!whole && lists && (
@@ -280,6 +331,7 @@ export function VaultOptions({
           {status}
         </small>
       )}
+      {active && <Skipped rows={vault.skipped} />}
       {plan.paused && !!(plan.uploads.length + plan.downloads.length) && (
         <button
           className="bare"

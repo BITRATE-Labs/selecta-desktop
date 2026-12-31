@@ -1,4 +1,4 @@
-import { markRect, parseLayout } from "./stage-layout.ts";
+import { markRect, parseLayout, retired } from "./stage-layout.ts";
 import { ringMedia } from "./stage-live.ts";
 import { layersOf, usesCornerMark, type VisualScene } from "./visual-show.ts";
 
@@ -276,7 +276,7 @@ export function snapDrag(
     .filter((z) => selected.has(z.id))
     .map((z) => pixels(z, layout.size));
   const others = layout.zones
-    .filter((z) => z.content !== "badge" && !selected.has(z.id))
+    .filter((z) => !retired(layout, z) && !selected.has(z.id))
     .map((z) => pixels(z, layout.size));
   const guides: (number | undefined)[] = [];
   const delta = [dx, dy];

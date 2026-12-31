@@ -1,3 +1,4 @@
+import { displayed } from "./display-credits";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { type Library, complain } from "./api";
@@ -107,9 +108,7 @@ function ChoosePlaylist({ lib, lists, selection, choose }: PlaylistChoice) {
       choose={choose}
       label="Playlists"
       placeholder="Search playlists"
-      empty={
-        all.length ? "No playlists found" : "Add tracks to a playlist first"
-      }
+      empty={all.length ? "No matches" : "No playlists yet"}
     />
   );
 }
@@ -138,7 +137,7 @@ export function PlaylistMatch({ view }: { view: PaneView }) {
     );
   const song = rows[view.index];
   const reason = song && reasons?.get(song.id);
-  const add = song && "Add " + shownTitle(song) + " to " + seed.name;
+  const add = song && "Add " + shownTitle(displayed(song)) + " to " + seed.name;
   return (
     <div className="playlistMatch" data-agent-secret>
       <button
