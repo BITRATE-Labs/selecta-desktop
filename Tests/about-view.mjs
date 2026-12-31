@@ -4,10 +4,12 @@ import assert from "node:assert/strict";
 import console from "node:console";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { build } from "vite";
 import pkg from "../package.json" with { type: "json" };
 import { page } from "../web/src/commands.ts";
 import { mock } from "./fake-desk.mjs";
+import { updates } from "./fake-updates.mjs";
 import { openDesk } from "./view-fixture.mjs";
 
 const { version } = pkg;
@@ -65,6 +67,7 @@ async function about(query) {
 try {
   await install(
     mock +
+      updates +
       `
     const original = window.__TAURI_INTERNALS__.invoke;
     const web = ask.has("browser");
@@ -81,6 +84,7 @@ try {
         return;
       }
       if (req?.cmd === "updates") {
+        if (ask.has("update")) return window.updates(req);
         if (web) throw Error("Desktop updates requested on the web");
         if (ask.has("offline")) throw Error("Update service unavailable");
         return {policy:"off",configured:!ask.has("manual"),current:{app:"1.2.3"}};
@@ -154,6 +158,64 @@ try {
   ]);
   await click("about-notes");
   await until("!!" + button("update-notes"));
+
+  // Update and restart holds the window until Selecta closes.
+  const locked = `document.querySelector('dialog[open]')?.dataset.dismissal === "locked"`;
+  const text = "document.querySelector('dialog[open]')?.innerText";
+  await size(1280, 800);
+  await about("update=40&notify&summary=New%20things");
+  await until("!!" + button("update-restart"));
+  assert.equal(
+    await e(button("update-restart") + ".innerText"),
+    "Update and restart",
+  );
+  await shot("update-available");
+  await click("update-restart");
+  await until(locked + " && up.busy");
+  await until(text + `.includes("Downloading 40%")`);
+  await e(button("about-close") + ".click()");
+  assert.equal(await e("!!" + button("about-close")), true, "stays open");
+  await shot("update-locked");
+  await e("finish()");
+  await until("window.restarted");
+  assert.equal(await e("approvedSession == null"), true);
+
+  // A download for later still offers the restart once it is ready.
+  await about("update=40&notify");
+  await click("update-prepare");
+  await until("up.busy");
+  assert.equal(await e(locked), false);
+  await e("finish()");
+  await until(button("update-restart") + `?.innerText === "Restart"`);
+  await shot("update-ready");
+  assert.equal(await e("!!window.restarted"), false);
+  await click("update-restart");
+  await until("window.restarted");
+
+  // Off stops only the automatic checks.
+  await about("update=40&off");
+  await click("update-check");
+  await click("update-restart");
+  await until("up.busy");
+  await e("finish()");
+  await until("window.restarted");
+
+  // A set asks first. A deck that starts during the download asks again.
+  await about("update=40&notify&playing");
+  await click("update-restart");
+  await until(text + `.includes("stop playback")`);
+  assert.equal(await e("up.busy"), false);
+  await shot("update-confirm");
+  await click("update-restart");
+  await until("up.busy");
+  await e("void (snap.view.board.decks[0].starts++, snap.token++)");
+  await delay(300);
+  await e("finish()");
+  await until("!up.busy && !(" + locked + ")");
+  assert.equal(await e("!!window.restarted"), false);
+  await click("update-restart");
+  await until("window.restarted");
+  assert.ok(await e("approvedSession.decks.some((d) => d[3])"));
   assert.deepEqual(edge.logs, []);
   console.log("About Selecta passed on desktop and browser fixtures.");
 } finally {

@@ -168,7 +168,7 @@ test("inventory and local files commit together, survive reopen and notify only 
     operation: "create",
     venue: "simple",
     name: "Panels",
-    expectedRevision: 0,
+    expectedRevision: 4,
     layout: {
       name: "screen",
       size: [1280, 720],
@@ -183,7 +183,7 @@ test("inventory and local files commit together, survive reopen and notify only 
     results.map((r) => r.status),
     ["fulfilled", "rejected"],
   );
-  assert.equal((await readVisuals()).savedLayouts.revision, 1);
+  assert.equal((await readVisuals()).savedLayouts.revision, 5);
   assert.equal(observed, 2);
   unwatch();
   await visualCommand({ action: "limit", on: true });

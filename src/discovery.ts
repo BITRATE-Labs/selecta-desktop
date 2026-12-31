@@ -71,6 +71,7 @@ export const badgeDetails = {
   livePair: "Played together live",
   practicedPair: "Practiced together only",
   marked: "Marked mix",
+  favorite: "Favorite mix",
   release: "New release",
   added: "Recently added",
   practice: "Played in practice, never live",
