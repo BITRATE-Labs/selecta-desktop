@@ -164,8 +164,7 @@ dialog:has(.sampleEditor) .popHead {
 .cutFrom,
 .cutLocations small,
 .cutPanel header span,
-.cutNotice,
-.cutEmpty p {
+.cutNotice {
   font-size: 1.222rem;
   color: var(--muted);
 }
@@ -407,19 +406,6 @@ dialog:has(.sampleEditor) .popHead {
 .cutEmpty {
   display: flex;
   min-height: min(32vh, 260px);
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-}
-.cutEmpty svg {
-  color: var(--accent);
-}
-.cutEmpty h3 {
-  font-size: 1.625rem;
-}
-.cutEmpty p {
-  margin: 0;
 }
 .cutEditLine input {
   flex: 1;

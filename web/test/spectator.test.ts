@@ -123,7 +123,8 @@ test("the room link opens the desk with listener access and radio stays separate
     assert.equal(roomPath("/" + prefix + "A".repeat(20)), undefined);
   }
   assert.equal(deskTarget("/", "#" + code), "/app#join=" + code);
-  assert.equal(deskTarget("/", "#listen=" + code), undefined);
+  assert.equal(deskTarget("/", "#listen=" + code), "/app#join=" + code);
+  assert.equal(deskTarget("/", "#listen=" + id), "/app#join=" + code);
   assert.equal(
     deskInvite("#join=ABCD-1234-EFGH-5678-WXYZ"),
     "ABCD-1234-EFGH-5678-WXYZ",

@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { creditOf } from "../src/display-credits.ts";
 import {
   catalogHints,
+  cleanNames,
   enrich,
   project,
   scanSongs,
@@ -206,6 +208,95 @@ test("model sees only basename, a reviewed suggestion survives a rescan but not 
   assert.equal(rejected.fields.artist, undefined);
 });
 
+test("a known name survives a closed source, an absent drive and a partial library", async () => {
+  const track = (id, artist, title, more) => ({
+    id,
+    artist,
+    title,
+    path: "C:/music/" + id + ".flac",
+    meta: {},
+    ...more,
+  });
+  const local = track("local", "Artist", "Artist - Music");
+  const linked = track("linked", "Other", "Other - Song");
+  const scan = (songs, before) =>
+    scanSongs(
+      songs,
+      catalog(),
+      before,
+      new globalThis.AbortController().signal,
+      () => {},
+      async () => {},
+    );
+  const shown = (song, rows) => creditOf(project(song, rows.get(song.id)));
+  const all = await scan([local, linked], new Map());
+  assert.equal(shown(linked, all).title, "Song");
+  // The linked source has not opened yet.
+  const partial = await scan([local], all);
+  assert.equal(shown(linked, partial).title, "Song");
+  assert.equal(partial.get("local"), all.get("local"));
+  const away = { ...local, unavailable: "File not found" };
+  const offline = await scan([away, linked], partial);
+  assert.equal(shown(away, offline).title, "Music");
+  // A credit that this library alone would not support stays, but only for
+  // the original it was made from.
+  const loose = track("loose", "", "Music");
+  const known = new Map([
+    [
+      "loose",
+      {
+        version: generation,
+        generatedAt: at,
+        credits: JSON.stringify(["Music", "", "loose.flac", null, null]),
+        fields: {
+          artist: {
+            value: "Artist",
+            source: "Local rules",
+            confidence: 0.9,
+            review: true,
+            displaySafe: true,
+          },
+        },
+      },
+    ],
+  ]);
+  const kept = await scan([loose], known);
+  assert.equal(shown(loose, kept).artist, "Artist");
+  const renamed = { ...loose, title: "Another" };
+  assert.equal(shown(renamed, kept).artist, "", "before it is scanned too");
+  const changed = await scan([renamed], kept);
+  assert.equal(shown(renamed, changed).artist, "");
+});
+test("saved answers belong to the credits and genre they were made from", () => {
+  const row = enrich(song, catalog(beatport), at);
+  const title = (track, answer = row) =>
+    creditOf(project(track, answer, () => cleanNames(track))).title;
+  assert.equal(title(song), "Music");
+  // A linked track with a new title is cleaned anew, never shown as before.
+  const retitled = { ...song, title: "Artist - Another" };
+  assert.equal(title(retitled), "Another");
+  assert.equal(title({ ...song, title: "Plain" }), "Plain");
+  // And one without a saved answer at once.
+  assert.equal(title(retitled, undefined), "Another");
+  const labelled = {
+    ...row,
+    model: {
+      credits: JSON.stringify([
+        song.title,
+        song.artist,
+        "example.flac",
+        null,
+        null,
+      ]),
+      versionLabel: "VIP",
+    },
+  };
+  assert.equal(creditOf(project(song, labelled)).versionLabel, "VIP");
+  assert.equal(creditOf(project(retitled, labelled)).versionLabel, undefined);
+  assert.equal(project(song, row).meta.Genre, "DnB; Liquid");
+  const typed = { ...song, meta: { ...song.meta, Genre: "House" } };
+  assert.equal(project(typed, row).meta.Genre, "House");
+});
 test("manual edits take precedence over generated styles and energy, native aliases are never guessed", () => {
   const bins = new Uint8Array(4096).fill(100);
   const old = enrich(song, catalog(beatport), at);

@@ -43,6 +43,19 @@ export function onMaster(
 }
 
 /**
+ * The decks `side` can line up with. While the room hears any deck, one that
+ * plays unheard counts as stopped, so nothing lines up with it. With no deck
+ * on Master, as in a rehearsal, every playing deck counts.
+ */
+export function leadingDecks(b: Board, side: Side, decks = b.decks) {
+  const on = b.decks.map((_, i) => onMaster(b, i, () => false));
+  if (!on.includes(true)) return decks;
+  return decks.map((d, i) =>
+    i === side || on[i] || !d.playing ? d : { ...d, playing: false },
+  );
+}
+
+/**
  * Why a playing deck with its fader up can't be heard.
  * `cued` means this DJ hears the deck in the headphones. That explains the
  * silence only while another deck plays. A cue left on must not hide a mix

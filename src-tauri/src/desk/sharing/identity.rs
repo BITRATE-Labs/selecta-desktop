@@ -42,6 +42,15 @@ impl Identity {
         hex::encode(self.0.verifying_key().as_bytes())
     }
 
+    /// This app to a room it asks to play in. See `selecta_room::stage::ask_as`.
+    pub(super) fn asker(&self) -> [u8; 32] {
+        Sha256::new()
+            .chain_update(b"selecta-desktop/asker/v1\0")
+            .chain_update(self.0.as_bytes())
+            .finalize()
+            .into()
+    }
+
     /// What other DJs know a linked row by that nobody has read. It is the same
     /// in every room, so a playlist can keep it, and tells nothing of the row.
     pub(super) fn row(&self, key: &str) -> Id {

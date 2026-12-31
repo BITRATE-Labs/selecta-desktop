@@ -46,6 +46,7 @@ function open(watchPreview: boolean) {
     processorOptions: {
       module,
       seed: new Uint8Array(32),
+      asker: new Uint8Array(32),
       settings: empty,
       edits: empty,
       catalog: empty,

@@ -1,0 +1,32 @@
+{
+  "vrcdn": {
+    "name": "VRCDN",
+    "server": "rtmp://ingest.vrcdn.live/live",
+    "kbps": 3500,
+    "keyframeMs": 1000
+  },
+  "twitch": {
+    "name": "Twitch",
+    "server": "rtmps://ingest.global-contribute.live-video.net/app",
+    "kbps": 3500,
+    "keyframeMs": 2000
+  },
+  "youtube": {
+    "name": "YouTube",
+    "server": "rtmps://a.rtmps.youtube.com:443/live2",
+    "kbps": 3500,
+    "keyframeMs": 2000
+  },
+  "kick": {
+    "name": "Kick",
+    "start": "rtmps://fa723fc1b171.global-contribute.live-video.net/app",
+    "kbps": 3500,
+    "keyframeMs": 2000
+  },
+  "custom": {
+    "name": "Custom server",
+    "start": "",
+    "kbps": 3500,
+    "keyframeMs": 2000
+  }
+}

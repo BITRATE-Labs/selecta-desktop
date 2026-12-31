@@ -35,6 +35,8 @@ fn report_source(model: Model) -> String {
     let name = model.name();
     match model {
         Model::Denon(_) => format!("Denon DJ {name} MIDI"),
+        Model::Kontrol(_) => format!("Traktor Kontrol {name} HID"),
+        Model::Numark(_) => format!("Numark {name} MIDI"),
         Model::XdjAz => format!("{name} MIDI E1"),
         _ => format!("DDJ-{name} MIDI E1"),
     }

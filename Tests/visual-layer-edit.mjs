@@ -86,16 +86,22 @@ export async function checkLayerEdit({ suite, desk, open, asked, says }) {
     `(()=>{const el=${display}; el.value="mix";el.dispatchEvent(new Event("change",{bubbles:true}))})()`,
   );
   await expect(background + '.value==="0"');
-  for (const [name, value] of [
-    ["Alignment", "bottom"],
-    ["Max rows", "4"],
-  ]) {
-    const target = field(name, "select");
-    await e(
-      `(()=>{const el=${target};el.value="${value}";el.dispatchEvent(new Event("change",{bubbles:true}))})()`,
-    );
-    await expect(target + '.value==="' + value + '"');
-  }
+  const alignment = field("Alignment", "select");
+  await expect(alignment + '.value==="center"');
+  await e(
+    `(()=>{const el=${alignment};el.value="bottom";el.dispatchEvent(new Event("change",{bubbles:true}))})()`,
+  );
+  await expect(alignment + '.value==="bottom"');
+  const names = field("Track names", "input");
+  await expect(names + ".checked===false && !" + field("Name size", "input"));
+  await e(names + ".click()");
+  await expect(names + ".checked && !!" + field("Name size", "input"));
+  await e(field("Name size", "input") + ".focus()");
+  await key("End");
+  await expect(field("Name size", "input") + '.value==="1.5"');
+  await shot("wave-names");
+  await e(names + ".click()");
+  await expect(names + ".checked===false");
   await e(
     background + '.scrollIntoView({block:"center"});' + background + ".focus()",
   );
@@ -131,7 +137,8 @@ export async function checkLayerEdit({ suite, desk, open, asked, says }) {
     waveStyle: "mix",
     waveBackground: 0,
     waveAlign: "bottom",
-    waveRows: 4,
+    trackNames: false,
+    titleScale: 1.5,
   });
   same(
     draft.zones.map((z) => z.content),

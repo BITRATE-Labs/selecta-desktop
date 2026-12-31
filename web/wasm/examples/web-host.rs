@@ -319,7 +319,9 @@ impl Changes {
                 match &m.message {
                     Annotation::Chat { .. }
                     | Annotation::ClearDrawings { .. }
+                    | Annotation::DeleteChat { .. }
                     | Annotation::Dismiss { .. }
+                    | Annotation::Ping { .. }
                     | Annotation::SetPin { .. } => {
                         anyhow::bail!("Chat and editing actions should never appear as notes")
                     }
@@ -448,7 +450,11 @@ fn manage(s: &Session, g: &View, listing: Option<&str>, words: &[&str], line: &s
     let settings = &g.settings;
     let answer = |accept| -> Result<()> {
         let target = *g.requests.first().context("No request to answer")?;
-        s.manage(Manage::Answer { target, accept })
+        s.manage(Manage::Answer {
+            target,
+            accept,
+            never: false,
+        })
     };
     let set = |requests, reactions| {
         s.manage(Manage::Settings {
@@ -574,6 +580,7 @@ impl Controls<'_> {
                 ["pin"] => s.annotate(Annotation::Drawing {
                     places: vec![(0, 240, 360)],
                     points: vec![(-350, 100), (40, -100), (350, 100)],
+                    times: vec![0, 350, 350],
                     pinned: true,
                 }),
                 ["clear-pins"] => s.annotate(Annotation::ClearDrawings {

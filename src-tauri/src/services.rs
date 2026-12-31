@@ -2,18 +2,21 @@
 mod selecta;
 #[cfg(test)]
 pub(crate) use selecta::fake;
-pub(crate) use selecta::{Listing, Partial, Refusal, Stored};
+pub(crate) use selecta::{Listing, Partial, Refusal, STAYS, Stored, Transit};
 mod vrdex;
 use anyhow::{Context, Result, bail, ensure};
+use selecta_room::stage::Profile;
 use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 use url::Url;
+pub(crate) use vrdex::Picture;
 pub(crate) struct Services {
     mode: Mode,
     selecta: selecta::Session,
+    logos: vrdex::Logos,
 }
 enum Mode {
     Online,
@@ -26,9 +29,10 @@ thread_local! {
     pub(crate) static NEXT: std::cell::RefCell<Option<Services>> = const { std::cell::RefCell::new(None) };
 }
 impl Services {
-    /// `keep` allows a saved sign-in. Portable and rehearsal copies never
-    /// leave one behind.
-    pub fn new(root: &Path, scenario: &str, keep: bool) -> Self {
+    /// The sign-in is kept beside the library, in a portable copy too. Windows
+    /// seals it for this account, so the folder signs nobody in elsewhere.
+    /// Rehearsal copies never leave one behind.
+    pub fn new(root: &Path, scenario: &str) -> Self {
         #[cfg(test)]
         if let Some(prepared) = NEXT.take() {
             return prepared;
@@ -39,24 +43,37 @@ impl Services {
             | "connections-one" | "connections-review" => Mode::Lab(root.join("Fixtures")),
             _ => Mode::Offline,
         };
+        let keep = matches!(mode, Mode::Online) && !root.join(".isolated").exists();
         Self {
             selecta: selecta::Session::new(
                 matches!(mode, Mode::Lab(_)),
-                (keep && matches!(mode, Mode::Online)).then(|| root.join("Selecta.signin")),
+                keep.then(|| root.join("Selecta.signin")),
             ),
             mode,
+            logos: Default::default(),
         }
+    }
+    /// The logo or picture on a public profile. Read once, then kept until
+    /// the app closes. Waits for VRDex, so never call it from the desk.
+    pub fn dj_logo(&self, who: &Profile) -> Option<Picture> {
+        self.logos.get(&self.mode, who)
     }
     pub fn handle(&self, cmd: &str, v: &Value) -> Result<Value> {
         match cmd {
             "selecta" => self.selecta.handle(&self.mode, v),
             "vrdex_sets" => vrdex::sets::handle(&self.mode, v),
             "vrdex" => vrdex::get(&self.mode, text(v, "kind")?, text(v, "slug")?),
-            "vrdex_picture" => Ok(json!(vrdex::picture(
-                &self.mode,
-                text(v, "slug")?,
-                text(v, "id")?
-            )?)),
+            "vrdex_picture" => {
+                let who = Profile {
+                    slug: text(v, "slug")?.into(),
+                    id: text(v, "id")?.into(),
+                };
+                ensure!(who.valid(), "Invalid VRDex selection");
+                if v["logo"] == true {
+                    return Ok(json!(self.dj_logo(&who).map(|p| p.data_url())));
+                }
+                Ok(json!(vrdex::picture(&self.mode, &who)?))
+            }
             _ => bail!("Unknown connection"),
         }
     }

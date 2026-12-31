@@ -506,7 +506,7 @@ fn only_an_older_recording_lets_go_of_sync_beyond_the_range() {
         let board = h.inspect(late).sound;
         (h.info.version, board.bpm(1), board.audible_handoff_only)
     };
-    assert_eq!(bpm(), (9, 128., false));
+    assert_eq!(bpm(), (10, 128., false));
     let info = root.join("take.json");
     let mut fields: serde_json::Value = serde_json::from_slice(&fs::read(&info).unwrap()).unwrap();
     for (version, speed) in [(8, 128.), (7, 174.)] {
