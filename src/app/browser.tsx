@@ -1,3 +1,4 @@
+import { Empty } from "../empty";
 import { useAnalysis } from "../use-phrases";
 import {
   type Song,
@@ -37,6 +38,7 @@ type LibraryProps = {
     | "layout"
     | "put"
     | "xml"
+    | "libraries"
     | "music"
     | "demo"
   >;
@@ -100,6 +102,6 @@ export function TimelinePane({
   return meta && meta.name === s.review?.key ? (
     <Timeline key={meta.name} s={s} meta={meta} songs={byId} layout={layout} />
   ) : (
-    <div className="loading">Opening timeline…</div>
+    <Empty state="busy" name="Opening timeline…" />
   );
 }

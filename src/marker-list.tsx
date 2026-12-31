@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import {
   type Change,
   saveMarkers,
@@ -976,11 +977,15 @@ export function MarkerList({
             </details>
           )}
           {!entries.length && !hidden.length && (
-            <div className="editorEmpty" role="status">
-              {phrases && !song.phrases
-                ? "Loading phrase markers..."
-                : "No markers here yet."}
-            </div>
+            <Empty
+              icon="addFlag"
+              state={phrases && !song.phrases && "busy"}
+              name={
+                phrases && !song.phrases
+                  ? "Loading phrase markers…"
+                  : "No markers yet"
+              }
+            />
           )}
         </div>
         {selectedCard()}

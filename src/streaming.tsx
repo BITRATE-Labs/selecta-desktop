@@ -1,4 +1,5 @@
 import { useState, useEffect, useSyncExternalStore } from "react";
+import { Empty } from "./empty";
 import {
   watchPendingStream,
   pendingStreamName,
@@ -715,7 +716,10 @@ export function StreamPanel({
 
   function content() {
     if (active) return <ActiveStream live={live} busy={busy} stop={stop} />;
-    if (!list) return problem ? null : <p>Loading profiles…</p>;
+    if (!list)
+      return problem ? null : (
+        <Empty small state="busy" name="Loading profiles…" />
+      );
     if (!profile || page === "new" || page === "edit")
       return (
         <EditProfile

@@ -185,7 +185,7 @@ const reply=(req)=>{
   case "audio_devices": return [];
   case "takes": return [];
   case "asio_drivers": return new Promise(r=>setTimeout(r,+(ask.get("slow")??0),["DDJ-FLX10 ASIO"]));
-  case "features": case "flags": case "labs": return {kind:"release",on:{...(ask.has("flx")?{flx:true,asio:true}:{}),...(ask.has("stems")?{stems:true}:{}),...(ask.has("visuals")?{stage:true}:{})},list:[]};
+  case "features": case "flags": case "labs": return {kind:"release",development:ask.has("dev"),on:{...(ask.has("flx")?{flx:true,asio:true}:{}),...(ask.has("stems")?{stems:true}:{}),...(ask.has("visuals")?{stage:true}:{})},list:[]};
   case "midi": return {profile:{},ports:[],settings:{},mapping:{controls:{}},check:null};
  }
  return null;

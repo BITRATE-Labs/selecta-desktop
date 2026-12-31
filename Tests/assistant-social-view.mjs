@@ -83,8 +83,8 @@ if(r.op==="sign_in") waiting=true;
 if(r.op==="cancel_sign_in") waiting=false;
 if(["session","sign_in","cancel_sign_in","poll"].includes(r.op)){
 audit.push(r.op);
-if(unsigned)return {configured:false,lab:false,vault:false,stays:true,pending:waiting?{code:"TEST ONLY"}:null};
-      return {configured:true,member,lab:false,vault:true,stays:true,pending:null,
+if(unsigned)return {configured:false,lab:false,vault:false,pending:waiting?{code:"TEST ONLY"}:null};
+      return {configured:true,member,lab:false,vault:true,pending:null,
         scopes:ask.has("ordinary")?scopes:ask.has("readOnly")?["agent:chat","vault:read","friends:read"]:["agent:chat",...scopes]};
     }
     if(r.op.startsWith("assistant"))return original(cmd,a);

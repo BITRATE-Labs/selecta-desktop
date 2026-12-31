@@ -161,7 +161,7 @@ try {
   await type(pane + ".search input", "nothing like it");
   assert.deepEqual(await look(), { ...hidden, count: "0", line: null });
   assert.equal(
-    await e(`document.querySelector('${pane}.songs p').innerText`),
+    await e(`document.querySelector('${pane}.songs .emptyState b').innerText`),
     "No matches",
   );
   assert.equal(
