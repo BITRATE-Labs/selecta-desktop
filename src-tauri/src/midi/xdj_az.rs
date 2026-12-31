@@ -294,7 +294,7 @@ impl Driver {
                 (8, d.looping()),
                 (17, d.lock),
                 (18, !p.bend_only[i]),
-                (19, d.ready() && d.tempo_lock),
+                (19, d.tempo_locked(i)),
                 (20, d.key_shift != 0),
                 (26, p.quant[i]),
                 (30, p.master(i)),

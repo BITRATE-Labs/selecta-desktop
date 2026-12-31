@@ -209,9 +209,9 @@ mod tests {
         let p = open(root.path()).unwrap();
         let out = p.get().offline().mix.board.output;
         assert!(out.compressor && out.ceiling <= -1.);
-        assert_eq!((out.headroom, out.makeup, out.threshold), (4., 0., -1.));
+        assert_eq!((out.headroom, out.makeup, out.threshold), (4., 0., -6.));
         assert!(out.upward && out.multiband && out.rider);
-        assert_eq!((out.rider_max, out.lift_max), (1., 1.));
+        assert_eq!((out.rider_max, out.lift_max), (2., 2.));
         p.output(MasterBus {
             compressor: false,
             upward: false,

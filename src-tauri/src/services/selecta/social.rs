@@ -115,6 +115,7 @@ impl Session {
             ),
             "friend_track_grants" => self.post("api/friends/tracks/grants", &v["args"]),
             "friend_track_share" => self.post("api/friends/tracks/share", &v["args"]),
+            "friend_track_dismiss" => self.post("api/friends/tracks/dismiss", &v["args"]),
             "friend_track_revoke" => self.post("api/friends/tracks/revoke", &v["args"]),
             "friend_vault_state" => self.post("api/friends/vault/state", &json!({})),
             "friend_vault_set" => self.post("api/friends/vault/set", &v["args"]),

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Empty } from "./empty";
 import { Icon } from "./icons";
 import {
   bindingName,
@@ -336,18 +337,19 @@ export function Bindings({
       <div className="bindRows" key={kind + needle}>
         {rows}
         {!rows.length && (
-          <div className="noneFound">
-            {needle ? "No matches" : "No bindings"}{" "}
+          <Empty
+            icon={needle ? "search" : "midi"}
+            name={needle ? "No matches" : "No bindings"}
+          >
             <button
-              className="bare"
               onClick={() => {
                 filter("all");
                 set("");
               }}
             >
-              Show all controls
+              All controls
             </button>
-          </div>
+          </Empty>
         )}
       </div>
     </section>

@@ -17,6 +17,8 @@ use privacy::LockSource;
 pub(crate) mod rekordbox;
 #[cfg(windows)]
 mod reveal;
+#[cfg(windows)]
+pub(super) use reveal::show_in_explorer;
 mod shelf;
 pub(super) mod single;
 pub(super) mod sounds;
@@ -32,7 +34,7 @@ use crate::exchange::{self, Cue, Linked, List, Prepared};
 use crossbeam_channel::{Sender, bounded};
 use selecta_desk::catalog::{self as shared, Local, on_grid};
 #[cfg(test)]
-use selecta_desk::catalog::{CueStyle, Edits, Ink, Symbol, nearest_memory_beat};
+use selecta_desk::catalog::{CueStyle, Edits, Ink, LineWeight, Symbol, nearest_memory_beat};
 use selecta_desk::{
     lists::Shelf,
     written::{Era, Mark, Part, Writer},
@@ -44,13 +46,6 @@ use std::{
     path::Path,
     thread,
 };
-
-#[derive(Clone)]
-pub(super) struct Placement {
-    generation: u64,
-    key: String,
-    created: bool,
-}
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -694,42 +689,79 @@ impl Desk {
                 v["reanalysis"] = message.into();
             }
         }
-        if self.scanning_music() {
-            v["library_scanning"] = true.into();
+        if let Some(work) = self.scanning_music() {
+            v["library_scanning"] = work.into();
         }
         v["generation"] = json!(self.generation.load(Ordering::Relaxed));
+        v["asked"] = json!(self.generation.asked());
         let mut tally = self.plays.record.lock();
         v["recent"] = json!(tally.recent);
         if let Some(e) = tally.error.take() {
             self.warn(e)
         }
     }
-    // A skipped generation or a private playlist needs the full collection
-    // to recompute membership and locks. Notes belong to row keys, not IDs.
-    pub(super) fn playlist_delta(&self, since: u64) -> Option<Value> {
-        let Placement {
-            generation,
-            key,
-            created,
-        } = self.last_placement.lock().clone()?;
-        if since.checked_add(1)? != generation
-            || self.generation.load(Ordering::Acquire) != generation
-        {
-            return None;
-        }
+    /// What changed since a step the window has, or None if it must read the
+    /// whole library: after an unnamed step, or for a private playlist, whose
+    /// rows decide which tracks are locked.
+    pub(super) fn small_answer(&self, since: u64) -> Option<Value> {
         let data = self.data.lock();
+        let (generation, steps) = self.generation.since(since)?;
         let catalog = &data.catalog;
-        if catalog.private_lists.contains(&key)
-            || self.generation.load(Ordering::Acquire) != generation
-        {
-            return None;
+        let mut ids = BTreeSet::new();
+        let mut keys: Vec<(String, bool)> = vec![];
+        for step in steps {
+            match step {
+                Named::Tracks(files) => ids.extend(files.iter().map(Id::to_string)),
+                Named::Own(id) => _ = ids.insert(id),
+                Named::List { key, created } => match keys.iter_mut().find(|k| k.0 == key) {
+                    Some(earlier) => earlier.1 |= created,
+                    None => keys.push((key, created)),
+                },
+            }
         }
-        let list = catalog.playlists.iter().find(|list| list.key == key)?;
-        Some(
-            json!({"generation":generation,"created":created,"placement":{
-                "key":key,"name":list.name,"ids":list.ids,"rows":list.rows
-            }}),
-        )
+        let mut lists = vec![];
+        for (key, created) in keys {
+            if catalog.private_lists.contains(&key) {
+                return None;
+            }
+            let list = catalog.playlists.iter().find(|list| list.key == key)?;
+            lists.push(json!({
+                "key":key,"name":list.name,"ids":list.ids,"rows":list.rows,"created":created
+            }));
+        }
+        let entries = self.lib.entries.read();
+        let tracks: Vec<_> = ids
+            .into_iter()
+            .map(|key| {
+                let id = Id::try_from(key.clone()).ok();
+                json!({
+                    "id": key,
+                    "file": id.and_then(|id| entries.get(&id)),
+                    "mine": id.and_then(|id| catalog.local.get(&id)),
+                    "notes": catalog.notes.get(&key),
+                })
+            })
+            .collect();
+        Some(json!({"generation":generation,"tracks":tracks,"lists":lists}))
+    }
+    /// What the signed-in account sees of a collection that is otherwise the
+    /// one the window already has.
+    pub(super) fn known_collection(&self, known: u64) -> Option<Value> {
+        let mut account = {
+            let data = self.data.lock();
+            if self.generation.load(Ordering::Acquire) != known {
+                return None;
+            }
+            let catalog = json!({
+                "selecta_links": data.catalog.selecta_links,
+                "selecta_owner": data.catalog.selecta_owner,
+                "selecta_files": data.catalog.selecta_files,
+                "selecta_vault": data.catalog.selecta_vault,
+            });
+            catalog
+        };
+        self.account_view(account.as_object_mut()?);
+        Some(json!({"generation": known, "account": account}))
     }
     pub(super) fn collection(&self) -> Value {
         let (mut view, mut songs) = {
@@ -804,11 +836,11 @@ impl Desk {
             if jump.is_none() {
                 data.catalog.stamp_press(d, Some(pad))?;
             }
+            if jump.is_none() {
+                self.save_named(&data, Named::Own(d.id.to_string()));
+            }
             jump
         };
-        if jump.is_none() {
-            self.save_soon();
-        }
         Ok(jump)
     }
     pub(super) fn adjacent_cue(&self, i: usize, forward: bool, hot_only: bool) -> Result<()> {
@@ -850,17 +882,11 @@ impl Desk {
         // press on this beat preserves the cue, including its name and color.
         let d = self.prepared(i)?;
         ensure!(d.id == id && d.rev == rev, "Track changed. Press again.");
-        let saved = {
-            let mut data = self.data.lock();
-            let imported = data.catalog.deck_imports(&d, &self.phrase_lines.lock()[i]);
-            let added = shared::memory_cue(&mut data.catalog.local, &imported, &d)?;
-            if added {
-                data.catalog.stamp_press(&d, None)?;
-            }
-            added
-        };
-        if saved {
-            self.save_soon();
+        let mut data = self.data.lock();
+        let imported = data.catalog.deck_imports(&d, &self.phrase_lines.lock()[i]);
+        if shared::memory_cue(&mut data.catalog.local, &imported, &d)? {
+            data.catalog.stamp_press(&d, None)?;
+            self.save_named(&data, Named::Own(id.to_string()));
         }
         Ok(())
     }

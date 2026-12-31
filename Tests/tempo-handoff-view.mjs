@@ -35,7 +35,7 @@ try {
   await until("railOf(1).querySelector('input').ariaLabel==='Tempo'");
   assert.equal(await e(dimensions), before);
   assert.equal(
-    await e("tempoOf(1).querySelector('.tempoDelta').textContent"),
+    await e("railOf(1).querySelector('output').textContent"),
     "−19.54%",
   );
   assert.match(
@@ -49,10 +49,10 @@ try {
     [3840, 1440],
   ]) {
     await size(w, h);
-    await until("!!tempoOf(1)?.querySelector('.tempoDelta')");
+    await until("!!tempoOf(1)?.querySelector('.originalBpm[data-shown]')");
     assert.ok(
       await e(`(()=>{
-      const delta=tempoOf(1).querySelector(".tempoDelta"),r=delta.getBoundingClientRect(),head=delta.closest(".deckHead").getBoundingClientRect();
+      const delta=tempoOf(1).querySelector(".originalBpm"),r=delta.getBoundingClientRect(),head=delta.closest(".deckHead").getBoundingClientRect();
       return r.width>15 && r.height>=9 && r.left>=head.left && r.right<=head.right && delta.clientWidth >= delta.scrollWidth-1;
     })()`),
     );
@@ -60,7 +60,7 @@ try {
   }
   await e("testDecks[1].range=100;snap.token++");
   await until(
-    "!railOf(1).dataset.outside && !!railOf(1).querySelector('.pickup')",
+    "!railOf(1).dataset.outside && !!railOf(1).querySelector('.effectiveCap')",
   );
   assert.equal(
     await e("tempoOf(1).querySelector('strong').textContent"),
@@ -69,7 +69,7 @@ try {
   await e("handoff(0)");
   await until("railOf(0).dataset.outside==='high'");
   assert.equal(
-    await e("tempoOf(0).querySelector('.tempoDelta').textContent"),
+    await e("railOf(0).querySelector('output').textContent"),
     "+24.29%",
   );
   await e("testDecks[0].held_bpm=148.4;snap.token++");
@@ -77,7 +77,7 @@ try {
   await e(
     "Object.assign(testDecks[0],{held_bpm:null,sync:false});snap.token++",
   );
-  await until("!railOf(0).querySelector('.pickup')");
+  await until("!railOf(0).querySelector('.effectiveCap')");
   await e(
     "Object.assign(testDecks[0],{held_bpm:174,no_tempo:true});snap.token++",
   );

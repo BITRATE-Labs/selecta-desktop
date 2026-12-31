@@ -251,7 +251,7 @@ export function OriginalGrid({
   );
 }
 
-function useGridReview(
+export function useGridReview(
   song: Song,
   d: Deck,
   fields: TrackFields["fields"],

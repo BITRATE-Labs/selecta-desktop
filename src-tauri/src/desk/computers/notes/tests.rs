@@ -425,7 +425,22 @@ fn an_unread_source_row_waits_for_silence_and_only_the_recording_can_match() -> 
         assert!(b.next_linked_row(false, &mut skipped));
         assert!(b.lib.lookup(receiver.linked).is_err());
         assert_eq!(b.waiting_notes().0, 1);
-        b.mode.lock().session()?.status.lock().role = Actor::Solo;
+        {
+            let mode = b.mode.lock();
+            let me = selecta_room::stage::Person {
+                role: Actor::Host,
+                ..Default::default()
+            };
+            let mut status = mode.session()?.status.lock();
+            status.group.get_or_insert_default().people = vec![me];
+        }
+        assert!(!b.in_a_set() && b.quiet(), "nobody else is here");
+        {
+            let mode = b.mode.lock();
+            let mut status = mode.session()?.status.lock();
+            status.role = Actor::Solo;
+            status.group = None;
+        }
         assert!(!b.in_a_set());
         assert!(b.next_linked_row(true, &mut skipped));
         assert!(!b.next_linked_row(true, &mut skipped));

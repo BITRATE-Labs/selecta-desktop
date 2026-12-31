@@ -1,4 +1,5 @@
 import type { Snapshot, Side } from "../../src/api";
+import { tempoLocked } from "../../src/pickup-rules.ts";
 export type Gesture = {
   other?: number;
   target: string;
@@ -200,7 +201,7 @@ const actions: Record<string, Action> = {
   realign: sync,
   range: ({ go, d }) =>
     go("range", [6, 10, 16, 100].find((n) => n > d.range) ?? 6),
-  reset: ({ go, d }) => go("tempo_lock", Number(!d.tempo_lock)),
+  reset: ({ go, d, side }) => go("tempo_lock", Number(!tempoLocked(d, side))),
   pitch: ({ go, d, center }) => {
     if (d.length) go("pitch", center * d.range);
   },

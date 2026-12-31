@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { Empty } from "./empty";
 import { send, type Library } from "./api";
 import { browserMusic } from "./browser-music";
 import { exactId } from "./rekordbox";
@@ -110,7 +111,7 @@ export function ReviewPlaylists({
             <span>{l.tracks.length}</span>
           </button>
         ))}
-        {!shown.length && <p>No playlists found</p>}
+        {!shown.length && <Empty small icon="search" name="No matches" />}
       </div>
       <Pages {...{ page, go }} count={shown.length} />
       <button onClick={back}>Choose other files</button>
@@ -262,7 +263,7 @@ function Review({
       </ol>
       <Pages {...{ page, go }} count={rows.length} />
       {rows.length === 0 ? (
-        <p>No tracks in this playlist.</p>
+        <Empty icon="playlist" name="No tracks" />
       ) : (
         <p>
           Tracks without a match stay in the playlist until you link a
