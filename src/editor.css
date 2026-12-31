@@ -1,7 +1,7 @@
 /* One page: the waveforms and the tools below them stay, the list scrolls. */
 dialog:has(> .editorWorkspace) {
-  --edge: clamp(10px, 1.2vw, 22px);
-  --space: clamp(6px, 1.2vh, 12px);
+  --edge: clamp(14px, 2vw, 44px);
+  --space: clamp(8px, 1.6vh, 18px);
   --well: #0b1018;
   --control: max(28px, 2.15em);
   font-size: 1.3rem;
@@ -88,8 +88,11 @@ dialog:has(> .editorWorkspace) > .popHead {
 .editorWave {
   anchor-name: --waves;
   flex: none;
+  margin: var(--space) var(--edge) 2px;
+  overflow: hidden;
   background: var(--well);
-  border-bottom: 1px solid #394454;
+  border: 1px solid #394454;
+  border-radius: 6px;
 }
 .editorRail,
 .editorRail > div,
@@ -103,8 +106,8 @@ dialog:has(> .editorWorkspace) > .popHead {
 }
 .editorRail {
   flex-wrap: wrap;
-  gap: 5px 12px;
-  padding: 5px var(--edge);
+  gap: 6px 14px;
+  padding: 8px 10px;
   background: #161c25;
   border-bottom: 1px solid #303b4a;
 }
@@ -195,9 +198,7 @@ dialog:has(> .editorWorkspace) > .popHead {
   flex-wrap: wrap;
   gap: 6px 16px;
   min-height: calc(2 * var(--control) + 24px);
-  padding: 5px var(--edge);
-  background: #161c25;
-  border-bottom: 1px solid #38424f;
+  padding: 8px var(--edge);
 }
 .markerBand time {
   font-family: var(--mono);

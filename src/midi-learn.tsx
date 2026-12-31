@@ -581,7 +581,7 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
           >
             {pending ? "Discard & close" : "Done"}
           </button>
-          <WindowTools />
+          <WindowTools leave={() => end(close)} />
         </div>
         {status && (
           <div className="mapOptions">

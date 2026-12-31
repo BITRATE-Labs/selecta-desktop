@@ -15,7 +15,7 @@ Use **Library → Music folders** to keep checking local folders. New tracks sta
 3. Everyone starts at the same four empty decks. A person joining later catches up to whatever is playing. Wait for **In sync**. The roster lists the DJs who can play. More people can join than there are decks.
 4. Press **Record** to save this computer’s stereo mix and replay. Press **Stop** to finish. To keep just one format, choose **Session → Recording settings** before you start. Anyone can record independently.
 
-```mermaid
+~~~mermaid
 flowchart TD
   A[My music] --> B{Join a set}
   B -->|Start a room| C[Copy code]
@@ -30,7 +30,7 @@ flowchart TD
   I --> J[Mix and finish recording]
   J --> K[Recordings and offline review]
   K -->|I have the edits| L[Mix it again in practice]
-```
+~~~
 
 ### Check the room
 
@@ -120,10 +120,10 @@ When you go on air with the [audience mic](manual.md#microphone-and-monitor-reco
 3. Check that the meter moves. **Hear it back** plays you to yourself two seconds later.
 4. Choose how you talk, then **Join**. Next time it is one click.
 
-|                    | How it works                                                                                                                                                                                                                                                          |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Push to talk**   | F8 opens chat while held by default. Use **Hold** or **Toggle** in voice setup or **Settings → General → Keyboard shortcuts**. Windows can watch a supported single key or mouse button while another window has focus. Combinations and letter keys work in Selecta. |
-| **Voice activity** | Opens when you speak. It follows the noise in your room, or drag the level yourself. You join muted. Music louder than about half your voice, or heavy typing beside the mic, can still open it or cut you off. Use push to talk there.                               |
+| | How it works |
+| --- | --- |
+| **Push to talk** | F8 opens chat while held by default. Use **Hold** or **Toggle** in voice setup or **Settings → General → Keyboard shortcuts**. Windows can watch a supported single key or mouse button while another window has focus. Combinations and letter keys work in Selecta. |
+| **Voice activity** | Opens when you speak. It follows the noise in your room, or drag the level yourself. You join muted. Music louder than about half your voice, or heavy typing beside the mic, can still open it or cut you off. Use push to talk there. |
 
 Whoever speaks gets a green ring and a glow that grows with the voice: in the title bar, in **People**, above the playlists and on the name of a deck. You see your own too. An amber bar on a picture means muted. **Mute**, **Deafen**, the volume and **Leave** are behind the arrow. Open the room for each person's volume and **Mute for me**. In **MIDI Learn**, the mixer's **Voice chat · Talk** and **Mute** work from a controller.
 
@@ -295,12 +295,12 @@ Everything between computers goes through one Cloudflare Durable Object per room
 
 A remote participant (DJ or listener) on the internet buffer sends about 190 messages a second into the room: 125 timing reports, about 42 backup timing copies, 4 audio pages and 4 acknowledgements per playing deck, plus keepalives. That is about 34,000 billed requests an hour. A room with music flowing never sleeps, so it uses 460.8 GB-s an hour.
 
-| One hour, two decks playing       | Remote people | Billed requests | Duration   | Cost after included usage | Audio through the relay |
-| --------------------------------- | ------------- | --------------- | ---------- | ------------------------- | ----------------------- |
-| 2 DJs, no listeners               | 1             | 34,200          | 460.8 GB-s | $0.011                    | 2.8 GB                  |
-| 2 DJs, 4 listeners                | 5             | 171,000         | 460.8 GB-s | $0.031                    | 14 GB                   |
-| 2 DJs, 8 listeners (listener cap) | 9             | 308,000         | 460.8 GB-s | $0.052                    | 25 GB                   |
-| Relay cap, 20 people              | 20            | 684,000         | 460.8 GB-s | $0.108                    | 56 GB                   |
+| One hour, two decks playing | Remote people | Billed requests | Duration | Cost after included usage | Audio through the relay |
+| --- | --- | --- | --- | --- | --- |
+| 2 DJs, no listeners | 1 | 34,200 | 460.8 GB-s | $0.011 | 2.8 GB |
+| 2 DJs, 4 listeners | 5 | 171,000 | 460.8 GB-s | $0.031 | 14 GB |
+| 2 DJs, 8 listeners (listener cap) | 9 | 308,000 | 460.8 GB-s | $0.052 | 25 GB |
+| Relay cap, 20 people | 20 | 684,000 | 460.8 GB-s | $0.108 | 56 GB |
 
 Two linked computers use the same relay. Their connection stays open without waking it. They ask each other every two seconds only while a list of the other is on screen or one of its tracks is on its way.
 
@@ -308,18 +308,18 @@ The leader's own app talks to its clock on the same computer and costs nothing. 
 
 Hard limits keep an unadvertised public room from running up a bill:
 
-| Limit                          | Value                                                         | Where          |
-| ------------------------------ | ------------------------------------------------------------- | -------------- |
-| Connection attempts            | 180 a minute per address                                      | relay          |
-| New rooms (leader connections) | 10 a minute per address                                       | relay          |
-| Listing updates                | 20 a minute per address, which keeps about three rooms listed | relay          |
-| Paired lanes per room          | 40, which is 20 people                                        | relay          |
-| Unanswered dials per room      | 32, closed after 10 seconds                                   | relay          |
-| Abandoned leader               | closed after 30 minutes without any lanes                     | relay          |
-| Listed rooms                   | 100                                                           | relay          |
-| Listeners per room             | 8                                                             | leader's clock |
-| Waiting requests to play       | 8, one per person, one minute after a decline                 | leader's clock |
-| Reactions                      | 1 a second per person, 8 a second per room                    | leader's clock |
-| Message size                   | 2 MiB                                                         | relay          |
+| Limit | Value | Where |
+| --- | --- | --- |
+| Connection attempts | 180 a minute per address | relay |
+| New rooms (leader connections) | 10 a minute per address | relay |
+| Listing updates | 20 a minute per address, which keeps about three rooms listed | relay |
+| Paired lanes per room | 40, which is 20 people | relay |
+| Unanswered dials per room | 32, closed after 10 seconds | relay |
+| Abandoned leader | closed after 30 minutes without any lanes | relay |
+| Listed rooms | 100 | relay |
+| Listeners per room | 8 | leader's clock |
+| Waiting requests to play | 8, one per app. After each in vain a longer wait, 1 to 15 minutes | leader's clock |
+| Reactions | 1 a second per person, 8 a second per room | leader's clock |
+| Message size | 2 MiB | relay |
 
 Cloudflare documents a soft limit of about 1,000 requests a second for one object, and incoming WebSocket messages do count as the object's requests. A full room was measured on the live relay on 18 December 2026: two DJs on four decks and eight browser listeners, nine remote people, sent 1,936, 1,639 and 1,528 requests a second into one object in consecutive whole minutes, with no errors, no throttling and listener gaps under 0.1 second. An idle remote person sends about 175 a second. Measure again before raising the listener cap.

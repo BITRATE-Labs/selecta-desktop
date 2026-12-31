@@ -41,6 +41,7 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use catalog::{Catalog, Importing, Plays};
+use changes::Named;
 use parking_lot::{Mutex, MutexGuard};
 pub(crate) use selecta_desk::motion;
 use selecta_desk::{
@@ -262,7 +263,6 @@ pub struct Desk {
     phrase_lines: Mutex<[selecta_desk::catalog::PhraseLines; DECKS]>,
     /// Those that only gave a linked row the identity of its file.
     opened: AtomicU64,
-    last_placement: Mutex<Option<catalog::Placement>>,
 }
 // QueryPerformanceCounter spans processes. The isolated recorder reads the
 // same counter via Python's perf_counter_ns on Windows.
@@ -333,6 +333,14 @@ impl Desk {
     /// Save an edit made on the MIDI thread, which must never wait for a disk.
     fn save_soon(&self) {
         self.generation.fetch_add(1, Ordering::Relaxed);
+        self.queue_save();
+    }
+    /// The same for a change that says what it was.
+    fn save_named(&self, held: &Data, what: Named) {
+        self.named(held, what);
+        self.queue_save();
+    }
+    fn queue_save(&self) {
         self.unsaved.store(true, Ordering::Release);
         // A full queue already holds a save that will include this edit.
         let _ = self.saver.try_send(());
@@ -704,20 +712,28 @@ impl Desk {
             }
             return Err(error);
         }
-        self.generation.fetch_add(1, Ordering::Relaxed);
+        // Another name moves the track in every list and can match other files.
+        // Linked cues belong to their source, not to the file.
+        let renamed = (self.lib.entries.read().get(&id))
+            .is_none_or(|e| (&e.title, &e.artist) != (&before.title, &before.artist));
+        if aligned || renamed {
+            self.generation.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.named(&data, Named::Tracks(vec![id]));
+        }
         Ok(())
     }
     /// A cue or drop mark set from the controller.
     fn mark_soon(&self, v: &Value) -> Result<()> {
         let edit = self.regrid(v)?;
+        let id = edit.id;
+        let mut data = self.data.lock();
         {
-            let mut data = self.data.lock();
             let mut entries = self.lib.entries.write();
-            let id = edit.id;
             let e = entries.get_mut(&id).context("Missing file")?;
             edit.apply(e, data.catalog.local.entry(id).or_default(), v);
         }
-        self.save_soon();
+        self.save_named(&data, Named::Tracks(vec![id]));
         Ok(())
     }
     pub fn dispatch(self: &Arc<Self>, v: Value) -> Result<Value> {

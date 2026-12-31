@@ -304,7 +304,7 @@ export function App({
   const { request, readingLibrary, audioSettled, settleAudio, reload } =
     useLibraryRead(collection, latest);
   useEffect(() => {
-    const refresh = () => reload();
+    const refresh = () => reload({ whole: true });
     window.addEventListener("vault-library", refresh);
     return () => window.removeEventListener("vault-library", refresh);
   }, [reload]);

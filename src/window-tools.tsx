@@ -16,8 +16,15 @@ export function request(action: WindowAction) {
   void invoke("caption", { action }).catch(complain);
 }
 
-/** The top right corner of the window, in every view that fills it. */
-export function WindowTools({ openSettings }: { openSettings?: () => void }) {
+/** The top right corner of the window, in every view that fills it. On a page
+ * over the mix the X leaves the page. It never ends Selecta from there. */
+export function WindowTools({
+  openSettings,
+  leave,
+}: {
+  openSettings?: () => void;
+  leave?: () => void;
+}) {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     let query = 0;
@@ -76,9 +83,10 @@ export function WindowTools({ openSettings }: { openSettings?: () => void }) {
       </button>
       <button
         type="button"
-        aria-label="Close"
+        aria-label={leave ? "Back to mix" : "Close"}
+        data-hint={leave && "Back to mix"}
         data-id="window-close"
-        onClick={() => request("close")}
+        onClick={leave ?? (() => request("close"))}
       >
         <svg viewBox="0 0 12 12" aria-hidden>
           <path d="M1.5 1.5l9 9m-9 0 9-9" />

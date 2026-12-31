@@ -29,7 +29,10 @@ function reader() {
     },
     browse: async (x) => x,
     reconcilePlays: (x) => x,
-    updatedPlaylists: () => undefined,
+    keepLibrary: (_, x) => x,
+    openKnownTracks: async () => {},
+    withAnswer: (base, answer) =>
+      answer.tracks.length ? { ...base, ...answer } : undefined,
     complain: (error) => errors.push(error),
   };
   const fixture = { exports: {} };
@@ -37,14 +40,18 @@ function reader() {
     fixture,
     () => dependencies,
   );
+  const newest = { current: { generation: 1, catalog: {} } };
   const { reload } = fixture.exports.useLibraryRead(
     {
-      rawLibrary: { generation: 1, catalog: {} },
-      library: (x) => writes.push(x),
+      newest,
+      library: (x) => {
+        newest.current = x;
+        writes.push(x);
+      },
     },
     { current: null },
   );
-  return { reload, reads, writes, errors, busy };
+  return { reload, reads, writes, errors, busy, newest };
 }
 
 test("overlapping library refreshes share the trailing read and wait for its fallback", async () => {
@@ -60,7 +67,7 @@ test("overlapping library refreshes share the trailing read and wait for its fal
   await tick();
   assert.equal(reads.length, 2);
   assert.deepEqual(reads[1].args, { since: 1 });
-  reads[1].resolve({ generation: 22, placement: {} });
+  reads[1].resolve({ generation: 22, tracks: [], lists: [] });
   await tick();
   assert.equal(reads.length, 3);
   assert.equal(reads[2].args, undefined);
@@ -107,6 +114,41 @@ test("a failed read releases the next refresh and later retries", async () => {
   assert.deepEqual(writes, [{ generation: 4 }]);
 });
 
+test("one edit is read once, whoever hears of it first", async () => {
+  const { reload, reads, writes } = reader();
+  const answer = (generation) => ({ generation, tracks: [{}], lists: [] });
+  // The poll sees the step that an answer on its way already brings.
+  const asked = reload();
+  const poll = reload({ seen: 2 });
+  reads[0].resolve(answer(2));
+  await Promise.all([asked, poll]);
+  assert.equal(reads.length, 1);
+  assert.equal(writes.at(-1).generation, 2);
+  await reload({ seen: 2 });
+  assert.equal(reads.length, 1);
+  // One it doesn't bring needs another.
+  const late = reload();
+  const next = reload({ seen: 4 });
+  reads[1].resolve(answer(3));
+  await late;
+  await tick();
+  assert.deepEqual(reads[2].args, { since: 3 });
+  reads[2].resolve(answer(4));
+  await next;
+  assert.equal(writes.at(-1).generation, 4);
+  // Nothing may be left out of a read that somebody wants whole.
+  const event = reload({ whole: true });
+  const other = reload();
+  assert.deepEqual(reads[3].args, {});
+  reads[3].resolve({ generation: 4 });
+  await event;
+  await tick();
+  assert.deepEqual(reads[4].args, {}, "the first answer was too old");
+  reads[4].resolve({ generation: 5, catalog: {} });
+  await other;
+  assert.equal(writes.at(-1).generation, 5);
+});
+
 test("library changes nobody asked for wait together while a deck plays", async () => {
   const { outputFiles } = await build({
     entryPoints: ["src/app/snapshot.ts"],
@@ -146,7 +188,10 @@ test("library changes nobody asked for wait together while a deck plays", async 
   assert.equal(see(30, 1), true);
   assert.equal(see(31, 1), false);
   assert.equal(see(31, 1, { playing: false }), true);
-  assert.equal(see(32, 1, { playing: false }), true);
+  // Files that arrive one after another, two seconds between reads.
+  assert.equal(see(32, 1, { playing: false }), false);
+  assert.equal(see(33, 1, { playing: false }), true);
+  assert.equal(see(34, 2, { playing: false }), true, "an edit at once");
   // A desk that cannot tell them apart shows all of them at once.
-  assert.equal(see(33, undefined), true);
+  assert.equal(see(35, undefined), true);
 });

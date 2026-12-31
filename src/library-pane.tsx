@@ -292,7 +292,7 @@ function trackRows(view: PaneView, syncButton: ReactNode, reset: ReactNode) {
     dropMatches,
     sorting,
     rows,
-    matching,
+    all,
     missing,
   } = view.tracks;
   const { index } = view;
@@ -316,7 +316,7 @@ function trackRows(view: PaneView, syncButton: ReactNode, reset: ReactNode) {
       }
       afterRows={reset}
       rows={rows}
-      all={matching}
+      all={all}
       missing={missing.length}
       index={index}
       select={select}

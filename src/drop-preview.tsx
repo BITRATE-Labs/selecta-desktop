@@ -1,3 +1,4 @@
+import { creditOf } from "./display-credits";
 import { createPortal } from "react-dom";
 import {
   createContext,
@@ -587,7 +588,7 @@ function Pair({
         name="Reference"
       />
       <Line
-        title={song.title}
+        title={creditOf(song).title}
         rows={right}
         sound={b}
         at={targetAt}

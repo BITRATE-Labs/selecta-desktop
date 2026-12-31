@@ -1,3 +1,4 @@
+import { creditOf } from "./display-credits";
 import { memo, useCallback, useMemo, useState } from "react";
 import { Empty } from "./empty";
 import {
@@ -133,7 +134,8 @@ const TrackRow = memo(function TrackRow({
   player: Props["player"];
   start: number;
 }) {
-  const track = songs.get(row.id) ?? recorded.get(row.id);
+  const file = songs.get(row.id);
+  const track = file ? creditOf(file) : recorded.get(row.id);
   const title = track?.title || "Unknown track";
   return (
     <li data-omitted={!checked}>

@@ -82,9 +82,12 @@ function showRoom(x: Snapshot, last: RefObject<number>) {
 // changes that nobody asked for are read together: analysis, linked sources and
 // files that arrive by themselves.
 const libraryRest = 20_000;
+// Files from another computer arrive by the hundred. Two steps each.
+const quietRest = 2_000;
 export function libraryReads() {
   let last: Pick<Snapshot, "generation" | "asked" | "importing"> | undefined;
   let since: number | undefined;
+  let read = -Infinity;
   return (x: Snapshot, now: number) => {
     const { generation, asked, importing } = x;
     if (last && generation !== last.generation) since ??= now;
@@ -92,17 +95,18 @@ export function libraryReads() {
       asked === undefined ||
       asked !== last?.asked ||
       (!!last?.importing.active && !importing.active) ||
-      !x.view.board.decks.some((d) => d.playing);
+      (now - read >= quietRest && !x.view.board.decks.some((d) => d.playing));
     last = { generation, asked, importing };
     if (since === undefined || (!wanted && now - since < libraryRest))
       return false;
     since = undefined;
+    read = now;
     return true;
   };
 }
 
 type Feed = {
-  reload: () => Promise<void>;
+  reload: (want?: { seen: number }) => Promise<void>;
   library: Dispatch<SetStateAction<Library>>;
   sessionPlays: SessionPlays;
   setPlayed: (ids: ReadonlySet<string>) => void;
@@ -154,7 +158,7 @@ export function useDeskFeed(
       // once when they open read again.
       settingsRev = refreshPreferences(x.settings_rev, settingsRev);
       if ((x.navigation?.length || x.press) && !x.review) navigate.current(x);
-      if (libraryDue(x, performance.now())) void reload();
+      if (libraryDue(x, performance.now())) void reload({ seen: x.generation });
       const recent = JSON.stringify(x.recent);
       if (recent !== counts) {
         counts = recent;

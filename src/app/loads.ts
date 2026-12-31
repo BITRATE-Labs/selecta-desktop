@@ -1,3 +1,4 @@
+import { creditOf } from "../display-credits";
 import { useAutoplay } from "../autoplay";
 import { playFromFriend } from "../friend-client";
 import { isLocked } from "../control-choices";
@@ -211,7 +212,7 @@ function recover(
   if (issue) {
     // The list of another computer says why in the row.
     if (!isComputer(row.id) || row.away !== undefined)
-      complain(t.title + " · " + issue);
+      complain(creditOf(t).title + " · " + issue);
     return true;
   }
   return false;
@@ -655,7 +656,7 @@ export function useLoads(
       autoplay();
       const intent = loadIntent(t, requested, gesture, prepareLoad);
       const ask = () =>
-        asDj(t.title, "load", () => put(requested, row, gesture));
+        asDj(creditOf(t).title, "load", () => put(requested, row, gesture));
       const chooseTarget = () => {
         if (requested !== undefined) {
           const result = requestDeck(
@@ -740,7 +741,7 @@ export function useLoads(
   const replacement = (i: Side) =>
     replace?.side === i && s && choice
       ? {
-          title: replace.song.title,
+          title: creditOf(replace.song).title,
           inMix: inMix(s, i),
           choice,
           cancel: () => answer(latest.current, replace, "cancel", accept),

@@ -437,7 +437,7 @@ function trackCells(t: Song, n: number, view: RowView, details: Details) {
   );
 }
 
-export function trackRow(t: Song, n: number, view: RowView) {
+export function trackRow(t: Song, n: number, view: RowView, key: string) {
   const {
     root,
     playlist,
@@ -470,7 +470,7 @@ export function trackRow(t: Song, n: number, view: RowView) {
   };
   return (
     <div
-      key={t.id + "-" + n}
+      key={key}
       className={rowClass(t, n, view, details)}
       data-position={slot + 1}
       data-addition={added || undefined}

@@ -112,7 +112,7 @@ impl Desk {
             self.keep_loudness(id, Some(found));
         }
         if self.keep_measured(id, draft.as_ref(), key) {
-            self.save_soon();
+            self.save_named(&self.data.lock(), Named::Tracks(vec![id]));
         }
         // The estimate belongs to the file. Two decks may use different
         // downbeats on that very same edit.

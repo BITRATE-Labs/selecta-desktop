@@ -1,5 +1,6 @@
 // What someone sees who opened a room link to listen: the music, their
 // volume, reactions and a request to play. The whole desk is one button away.
+import { displayed } from "./display-credits";
 import { useCallback, useRef, useLayoutEffect, useState } from "react";
 import {
   channelLevel,
@@ -73,10 +74,10 @@ export function ListenDesk({
       }),
     };
   }, []);
-  const song = useCallback(
-    (id: string) => latest.current.songs.find((x) => x?.id === id),
-    [],
-  );
+  const song = useCallback((id: string) => {
+    const track = latest.current.songs.find((x) => x?.id === id);
+    return track && displayed(track);
+  }, []);
   const group = s.room?.group;
   const host = group?.people.find((p) => p.access === "owner");
   const change = (value: number) => {
@@ -146,7 +147,9 @@ export function ListenDesk({
                     : 0;
                   const song = songs[i];
                   return {
-                    ...labelled(song?.id === deck.id ? song : undefined),
+                    ...labelled(
+                      song?.id === deck.id ? displayed(song) : undefined,
+                    ),
                     id: deck.id,
                     rev: deck.rev,
                     dj: deck.owner ? roleName(deck.owner, group) : undefined,
