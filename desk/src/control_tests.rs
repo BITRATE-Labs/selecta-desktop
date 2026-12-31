@@ -387,3 +387,45 @@ fn a_phrase_edit_needs_the_current_revision_and_supplier() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn the_display_hears_of_a_planned_stop_before_it_happens() -> Result<()> {
+    let core = ready();
+    {
+        let mode = core.mode.lock();
+        let clip = Clip::new(Id([3; 32]), vec![[0.1; 2]; 480_000]);
+        mode.session()?.live.lock().mix.clips[0] = Some(Arc::new(clip));
+    }
+    let stops = || {
+        let head = json!(core.motion().unwrap())["decks"][0].clone();
+        (head["speed"] != 0., head["stops"].as_u64())
+    };
+    let render = |blocks: usize| {
+        let mode = core.mode.lock();
+        for _ in 0..blocks {
+            mode.session().unwrap().pump();
+            let mut out = [Output::default(); 480];
+            mode.session().unwrap().live.lock().render(&mut out);
+        }
+    };
+    let press = |op, next_beat| {
+        let mode = core.mode.lock();
+        let s = mode.session()?;
+        let mut m = s.change(0, op, 0.);
+        m.next_beat = next_beat;
+        s.request(m)?;
+        s.pump();
+        anyhow::Ok(())
+    };
+    press(Op::Play, false)?;
+    render(3);
+    assert_eq!(stops(), (true, None));
+    // The next beat at 120 BPM, seen from the third block.
+    press(Op::Pause, true)?;
+    assert_eq!(stops(), (true, Some(24_000 - 3 * 480)));
+    render(4);
+    assert_eq!(stops(), (true, Some(24_000 - 7 * 480)));
+    render(50);
+    assert_eq!(stops(), (false, None));
+    Ok(())
+}

@@ -1,6 +1,7 @@
 import { displayKey } from "../music.ts";
 import { connections, edition, type Session } from "./rehearsals.ts";
 import { keyWeight, recommend, type Group } from "../mix-marks.ts";
+import { isFavorite, mixId } from "../favorite-mix.ts";
 import { dropPairs } from "../drop-timing.ts";
 import { landmarks } from "../smart-snap.ts";
 import {
@@ -46,9 +47,46 @@ function marked(source: Song, target: Song, groups: Group[]) {
         target: seconds(b.at),
         sourceOffMaster: a.offMaster,
         targetOffMaster: b.offMaster,
+        favorite: a.favorite,
       });
   }
-  return pairs.slice(-4);
+  // Favorites always make it into the four.
+  return pairs
+    .sort((a, b) => Number(!!a.favorite) - Number(!!b.favorite))
+    .slice(-4);
+}
+export function listMixes(dir: Directory, a: Args, groups: Group[]) {
+  only(a, "action track favorite offset limit");
+  requireThat(a.favorite == null || typeof a.favorite === "boolean");
+  const track = a.track == null ? undefined : dir.track(a.track).id;
+  const index = dir.read();
+  const rows = groups.flatMap((mix) => {
+    const points = mix.flatMap((p) => {
+      const song = index.track(p.id);
+      return song ? [{ song, p }] : [];
+    });
+    if (
+      !points.length ||
+      (track && !points.some(({ song }) => song.id === track)) ||
+      (a.favorite != null && a.favorite !== isFavorite(mix))
+    )
+      return [];
+    return [{ mix, points }];
+  });
+  const result = page(rows, a);
+  return {
+    ...result,
+    rows: result.rows.map(({ mix, points }) => ({
+      mix: dir.mixes.show(mixId(mix)),
+      favorite: isFavorite(mix),
+      when: mix[0].when && new Date(mix[0].when).toISOString(),
+      tracks: points.map(({ song, p }) => ({
+        ...dir.describe(song),
+        at: seconds(p.at),
+        offMaster: p.offMaster,
+      })),
+    })),
+  };
 }
 function nextDrop(s: Song, after: number) {
   const points = landmarks(
@@ -259,7 +297,12 @@ export function buildSet(dir: Directory, a: Args, taste: Taste) {
     picks.rows.filter((s) => !primary.has(recording(s))),
     (s, i) => {
       const badge = picks.badges.get(s.id);
-      const known = badge === "marked" ? 80 : badge === "livePair" ? 36 : 0;
+      const known =
+        badge === "marked" || badge === "favorite"
+          ? 80
+          : badge === "livePair"
+            ? 36
+            : 0;
       return support(s) + known - 2 * Math.log2(1 + i);
     },
   );

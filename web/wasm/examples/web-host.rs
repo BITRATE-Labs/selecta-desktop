@@ -319,7 +319,9 @@ impl Changes {
                 match &m.message {
                     Annotation::Chat { .. }
                     | Annotation::ClearDrawings { .. }
+                    | Annotation::DeleteChat { .. }
                     | Annotation::Dismiss { .. }
+                    | Annotation::Ping { .. }
                     | Annotation::SetPin { .. } => {
                         anyhow::bail!("Chat and editing actions should never appear as notes")
                     }

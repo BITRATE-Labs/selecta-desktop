@@ -278,8 +278,21 @@ footer .zoom button {
   outline-offset: -1px;
   pointer-events: none;
 }
+/* Most tracks are here within half a second. Don't dim the whole deck for it. */
+.deck[data-loading] :is(button, select, input):disabled,
+.deck[data-loading] .rail[data-disabled] {
+  transition: opacity 0s 0.7s;
+}
+.emptyWave .preparing {
+  animation: preparingTrack 0s 0.7s backwards;
+}
+@keyframes preparingTrack {
+  from {
+    visibility: hidden;
+  }
+}
 @container deck (max-width: 455px) {
-  .deckCover {
+  .deckCover:not(.eject .deckCover) {
     display: none;
   }
 }
@@ -489,10 +502,38 @@ footer .zoom button {
   background: #262f3b;
   color: #dae3ed;
   border: 1px solid #404b59;
-  width: clamp(23px, 2.3rem, 34px);
-  height: clamp(23px, 2.1rem, 32px);
+  height: 100%;
+  min-height: 23px;
+  aspect-ratio: 1;
   padding: 0;
   flex: none;
+  overflow: hidden;
+}
+.deck .eject {
+  position: relative;
+}
+.deck .eject .deckCover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  outline: 0;
+}
+.deck .eject .deckCover + svg {
+  position: relative;
+  opacity: 0;
+}
+.deck .eject:enabled:is(:hover, :focus-visible) .deckCover {
+  filter: brightness(0.3);
+}
+.deck .eject:enabled:is(:hover, :focus-visible) .deckCover + svg {
+  opacity: 1;
+}
+/* No hover on a touch screen, so the mark stays on the art. */
+@media (hover: none) {
+  .deck .eject:enabled .deckCover + svg {
+    opacity: 1;
+    filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 2px #000);
+  }
 }
 .deck .gridEdit.bare.eject:disabled {
   color: #8b9aac;

@@ -51,6 +51,7 @@ export function connectStream(
   let due = frameGate(fps);
   let id = 0,
     rate = 0,
+    gap = 1000,
     keyAt = -Infinity,
     skipped = 0,
     resets = 0;
@@ -73,8 +74,8 @@ export function connectStream(
   }
   host.addEventListener?.("message", ({ data }) => {
     if (typeof data !== "string") return;
-    const [op, gen, arg, extra] = data.split(" ");
-    // Spout's output controls can change while VRCDN stays on air. Keep the
+    const [op, gen, arg, extra, keyframe] = data.split(" ");
+    // Spout's output controls can change while the stream stays on air. Keep the
     // encoder and its timestamps alive while the renderer changes cadence.
     if (op === "render") {
       const next = Number(gen);
@@ -96,6 +97,7 @@ export function connectStream(
     fps = Number(extra ?? defaultStreamFps);
     close();
     rate = Number(arg);
+    gap = Number(keyframe ?? 1000);
     id =
       videoRates.includes(rate) && streamFrameRates.includes(fps)
         ? Number(gen)
@@ -159,7 +161,7 @@ export function connectStream(
       const out = encoder ?? open();
       const frame = new VideoFrame(canvas, { timestamp });
       try {
-        const keyFrame = t - keyAt >= 930;
+        const keyFrame = t - keyAt >= gap - 70;
         if (keyFrame) keyAt = t;
         pending.add(timestamp);
         out.encode(frame, { keyFrame });

@@ -416,7 +416,7 @@ try {
   const { line: summary } = releaseNotes();
   const withSummary = "&summary=" + encodeURIComponent(summary);
   const offeredSummary = () =>
-    e(`document.querySelector("${offer} .updateSummary")?.innerText ?? ""`);
+    e(`document.querySelector("${offer} .updateDetail p")?.innerText ?? ""`);
   await open("?update=43&holdLibrary&newer=0.8.2" + withSummary);
   await until(has(offer) + `&&${pill}==="Downloading 43%"`);
   assert.equal(await offeredSummary(), summary);
@@ -568,16 +568,19 @@ try {
     assert.equal(await e("!!window.restarted"), false);
     await e("finish()");
     await until(
-      'document.querySelector("[data-id=update-offer]").innerText.includes("Cancel")',
+      'document.querySelector("[data-id=update-offer]").innerText.includes("On next launch")',
     );
-    assert.equal(await e("document.activeElement?.textContent"), "Cancel");
+    assert.equal(
+      await e("document.activeElement?.textContent"),
+      "On next launch",
+    );
     assert.equal(await e(has("[data-id=update-dont-ask]")), false);
     assert.match(
       await e(`document.querySelector("${offer}").innerText`),
       automatic ? /save your background recording/ : /save your recording/,
     );
     assert.equal(await e("!!window.restarted"), false);
-    await button("Cancel");
+    await button("On next launch");
     assert.equal(await e("!!snap.record && !window.restarted"), true);
     await click("[data-id=title-update]");
     await until(has(offer));

@@ -42,7 +42,11 @@ fn load(b: &mut Board, i: usize, bpm: f64, sync: bool) {
         },
         seq,
     );
-    c.load = LoadOptions { sync, lock: true };
+    c.load = LoadOptions {
+        sync,
+        lock: true,
+        ..Default::default()
+    };
     b.apply(Actor::Solo, c).unwrap();
     b.apply(
         Actor::System,

@@ -67,7 +67,7 @@ export async function servicesTest(
   });
   check(state.configured && state.lab, "isolated fixture required");
   check(
-    !getVrdexProfile() && !showVrdexPictures(),
+    !getVrdexProfile() && showVrdexPictures(),
     "unexpected profile default",
   );
   await open("Library", "selecta");
@@ -177,11 +177,6 @@ export async function servicesTest(
   input(el("vrdex-input"), "oxide-cloud");
   await click("vrdex-find");
   await wait(() => el("vrdex-use"), "DJ preview");
-  check(
-    !el("vrdex-avatar") && el("vrdex-initials"),
-    "unexpected image on join",
-  );
-  await click("vrdex-pictures");
   await wait(() => el("vrdex-avatar")?.matches("img"), "image");
   check(
     !(await send<string>("vrdex_picture", {
@@ -245,7 +240,7 @@ export async function servicesTest(
   );
   check(
     setUrl ===
-      "https://sandbox.vrdex.net/phantom-ridge/events/practice-lagoon#set-slot-1",
+      "https://vrdex.net/phantom-ridge/events/practice-lagoon#set-slot-1",
     "specific public event row",
   );
   notes.setReview = {

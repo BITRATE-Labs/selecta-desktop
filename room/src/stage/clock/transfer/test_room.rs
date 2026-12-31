@@ -88,6 +88,7 @@ pub(super) fn publish(c: &mut Clock, key: Key, ready: std::ops::Range<usize>) ->
             peaks: vec![],
             audio: None,
             grid: None,
+            match_gain: None,
         },
     )?;
     c.ack(who, key, usize::MAX, id)?;
@@ -224,6 +225,7 @@ pub(super) fn linked_track(c: &mut Clock, stamp: u8) -> Result<Spec> {
         peaks: vec![],
         audio: None,
         grid: None,
+        match_gain: None,
     };
     c.publish(OWNER, spec.clone())?;
     c.ack(OWNER, key, usize::MAX - 1, id)?;
