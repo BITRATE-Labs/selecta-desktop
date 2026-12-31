@@ -3,8 +3,8 @@ import { chooseListing, savedChoice } from "./beatport-choice";
 import { localStorage } from "./window-storage.ts";
 import { Findings, useFindings } from "./enrichment";
 import { createContext, useState } from "react";
-import type { Song } from "./api";
-import { displayKey, djPlays, keyHint, keyPairs } from "./music";
+import { clock, HZ, type Song } from "./api";
+import { displayKey, djPlays, keyPairs } from "./music";
 import { Pop } from "./widgets";
 import { binsFor } from "./waves";
 import { exactId } from "./rekordbox";
@@ -78,35 +78,6 @@ type FormProps = {
 function TrackForm(props: FormProps) {
   return useTrackInfo(props).form();
 }
-export function TrackDetails({
-  edit,
-}: {
-  edit: ReturnType<typeof useTrackInfo>;
-}) {
-  const { fields, change } = edit;
-  return (
-    <div className="editorMeta" role="group" aria-label="Track details">
-      {(["title", "artist", "key"] as const).map((id) => (
-        <label key={id}>
-          <small>{id[0].toUpperCase() + id.slice(1)}</small>
-          <input
-            name={id}
-            form="editor-form"
-            readOnly={!edit.available}
-            {...(id === "key" ? keyHint(fields.key) : {})}
-            aria-invalid={id === "key" && edit.keyError ? true : undefined}
-            value={fields[id]}
-            placeholder={id === "title" ? "Untitled" : "Unknown"}
-            required={id === "title"}
-            maxLength={180}
-            onChange={(e) => change(id, e.target.value)}
-          />
-        </label>
-      ))}
-    </div>
-  );
-}
-
 type Finding = ReturnType<typeof useFindings>;
 type GridEditor = {
   submit: () => void;
@@ -263,9 +234,6 @@ function reviewLabel(
   return count === 1 ? "Save changes" : "Save tags";
 }
 
-function invalidKey(key: string, initial: string) {
-  return key !== initial && !!key.trim() && !wheelKey.test(displayKey(key));
-}
 export function useTrackInfo({
   copies,
   bindings,
@@ -317,10 +285,7 @@ export function useTrackInfo({
       wait(false);
     }
   }
-  const keyError = invalidKey(key, initial.key)
-    ? "Enter a key such as Am or 8A."
-    : "";
-  const valid = !!available && !keyError && validCredit(original, values);
+  const valid = !!available && validCredit(original, values);
   const dirty = dirtyTags(values, initial) || link !== initialLink;
   function reset() {
     setLink(initialLink);
@@ -423,13 +388,13 @@ export function useTrackInfo({
             Audio ID <code>{song.id.slice(0, 12)}</code>
           </small>
         )}
+        {single && <FileFacts song={song} />}
       </>
     );
   }
 
   function reviewError(editor?: GridEditor) {
-    if (failure || editor?.error || keyError)
-      return failure || editor?.error || keyError;
+    if (failure || editor?.error) return failure || editor?.error;
     return available ? "" : "Track changed. Reopen it from the library.";
   }
   function actions(editor?: GridEditor) {
@@ -559,11 +524,47 @@ export function useTrackInfo({
     valid,
     busy,
     available,
-    keyError,
-    fields: { title, artist, key },
-    change: (name: "title" | "artist" | "key", value: string) =>
-      ({ title: setTitle, artist: setArtist, key: setKey })[name](value),
   };
+}
+
+const factNames: Record<string, string> = {
+  AverageBpm: "BPM",
+  Tonality: "Key",
+  Kind: "Format",
+  TotalTime: "Length",
+  Name: "Title",
+  Colour: "Color",
+};
+const factValues: Record<string, (value: string) => string> = {
+  TotalTime: (v) => clock(Number(v) * HZ),
+  Size: (v) => (Number(v) / 1e6).toFixed(1) + " MB",
+  BitRate: (v) => v + " kbps",
+  SampleRate: (v) => Number(v) / 1000 + " kHz",
+};
+/** What the library the track came from says about the file. */
+function FileFacts({ song }: { song: Song }) {
+  const seen = new Set([song.title, song.artist, song.meta?.Genre]);
+  const facts = Object.entries(song.source?.fields ?? {}).filter(
+    ([, value]) =>
+      value && value !== "0" && !seen.has(value) && seen.add(value),
+  );
+  if (!facts.length) return null;
+  return (
+    <dl className="fileFacts">
+      {facts.map(([name, value]) => (
+        <div key={name}>
+          <dt>
+            {factNames[name] ??
+              name[0] +
+                name
+                  .slice(1)
+                  .replace(/(?<=[a-z])[A-Z]/g, (c) => " " + c.toLowerCase())}
+          </dt>
+          <dd>{factValues[name]?.(value) ?? value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 function CompareCopies({ id, tracks }: { id: string; tracks?: Song[] }) {

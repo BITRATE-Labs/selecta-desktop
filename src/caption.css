@@ -305,12 +305,8 @@ header .presetPicker[aria-expanded="true"] > svg:last-child {
 /* What gives way when the bar is full. Caption adds these one by one, in this
    order, until the rest fits. */
 header[data-without~="names"] {
-  & :is(.updateButton, .voiceJoin) > span,
-  & .recordModes span {
+  & :is(.updateButton, .voiceJoin, .performanceSetup) > span {
     display: none;
-  }
-  & .recordModes small {
-    display: inline;
   }
 }
 header[data-without~="words"] {
@@ -319,11 +315,6 @@ header[data-without~="words"] {
   & .voiceTalk ~ .voiceMute,
   & .voiceTalk svg {
     display: none;
-  }
-  & .setTimes {
-    flex-direction: column;
-    gap: 1px;
-    font-size: 11px;
   }
   & .vjStopWindow {
     max-width: calc(6.4em + 16px);
@@ -375,11 +366,21 @@ header[data-without~="menus"] {
     max-height: calc(100vh - 2 * max(60px, 3.4rem));
   }
 }
+/* The words of the main switch outlast every other word. */
+header[data-without~="clip"] .recordModes {
+  & span {
+    display: none;
+  }
+  & small {
+    display: inline;
+  }
+}
+header[data-without~="reactions"] .reactButton,
 header[data-without~="clip"] .liveClip,
 header[data-without~="panels"] nav [data-panel],
 header[data-without~="visuals"] .vjQuick,
 header[data-without~="modes"] :is(.recordModes, .practiceTools, .presetPicker),
-header[data-without~="clock"] .performanceClock,
+header[data-without~="clock"] .performanceClock > :not(.setTake),
 header[data-without~="clock"] .captionLookup {
   display: none;
 }
@@ -450,6 +451,15 @@ header[data-without~="icons"] {
   }
   & .agentActive {
     display: none;
+  }
+  & .setTake {
+    padding-inline: 3px;
+    gap: 3px;
+    font-size: 11px;
+  }
+  & .setTake i {
+    width: 7px;
+    height: 7px;
   }
   & .playRequest,
   & button.updateButton[data-id] {

@@ -22,6 +22,8 @@ let poll = 0,
   live = false,
   reviewMode = false,
   active = false,
+  // The desk's answer to a press. The sound follows within moments.
+  expected = false,
   reading = false;
 let serial = 0;
 let trace: number[][] | undefined;
@@ -180,8 +182,8 @@ function pollFrame() {
           pollFrame,
           fail
             ? 100 * fail
-            : active
-              ? Math.max(3, 16 - (now() - started))
+            : active || expected
+              ? Math.max(3, (active ? 16 : 8) - (now() - started))
               : slowReads()
                 ? 500
                 : 85,
@@ -189,14 +191,14 @@ function pollFrame() {
     });
 }
 export function followMotion(on: boolean, running: boolean, review = false) {
-  if (live === on && active === running && reviewMode === review) return;
+  if (live === on && expected === running && reviewMode === review) return;
   if (on !== live || reviewMode !== review) {
     reviewMode = review;
     serial++;
     live = on;
     update(undefined);
   }
-  active = running;
+  active = expected = running;
   window.clearTimeout(poll);
   poll = 0;
   if (on) pollFrame();

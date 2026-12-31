@@ -25,6 +25,11 @@ impl Desk {
         let unless = v["unless"].as_str();
         self.audio
             .change(c, || self.check_audio_switch(mode.as_deref(), unless))?;
+        self.remember(
+            microphone::OUTPUTS,
+            &self.audio.outputs(),
+            "your audio outputs",
+        );
         let mode = mode.unwrap_or_else(|| self.mode.lock());
         // Only now: a refused or failed change keeps the recording whole.
         // The mic opens muted. A line already selected on the mixer can

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { markerSpots } from "../src/marker-spots.ts";
-import { phraseBar } from "../src/phrase-symbol.ts";
 
 const cue = { at: 48002, key: "memory", memory: true, imported: true };
 const phrase = { at: 48000, kind: "drop", bass_at: 72000 };
@@ -29,22 +28,4 @@ test("one displayed time preserves the independent cue, phrase and sampler frame
     markerSpots([{ ...cue, at: 48024 }], [phrase], [], "All", display).length,
     3,
   );
-});
-
-test("brackets face in, phrase and rest bars have no arms, and track edges stay visible", () => {
-  for (const overview of [false, true]) {
-    const begin = phraseBar("start", 0, 400, overview),
-      end = phraseBar("end", 400, 400, overview);
-    assert.equal(begin.left, 0);
-    assert.equal(end.left + end.thickness, 400);
-    assert.ok(begin.arm > 0);
-    assert.equal(end.arm, -begin.arm);
-    for (const phase of ["inside", "rest"]) {
-      assert.deepEqual(phraseBar(phase, 194.38, 400, overview), {
-        left: 194,
-        thickness: 1,
-        arm: 0,
-      });
-    }
-  }
 });

@@ -242,7 +242,7 @@ try {
   await shot("5-names");
   await press('[data-local-bp-list="bp-playlist-541"]');
   await until(
-    `/Reading this playlist/.test(document.querySelector(".bpEmpty").textContent)`,
+    `/Reading this playlist/.test(document.querySelector("dialog .emptyState")?.textContent)`,
   );
   same("asked for it", await e("asked"), ["541"]);
   await shot("6-opened");
