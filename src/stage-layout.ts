@@ -141,8 +141,6 @@ export type Layout = {
   cornerMark?: false;
   shaderLogo?: boolean;
   streamPreset?: boolean;
-  /** True once a stream layout has its own DJ layer, even after removal. */
-  djs?: true;
   sceneMix?: SceneMix;
   w: number;
   h: number;
@@ -753,17 +751,6 @@ export const streamDjs = {
   overlay: true,
   inset: 0,
 };
-/** A stream layout from before the DJ layer shows one all the same. */
-export const impliesDjs = (o: {
-  streamPreset?: unknown;
-  djs?: unknown;
-  zones?: unknown;
-}) =>
-  o.streamPreset === true &&
-  o.djs !== true &&
-  Array.isArray(o.zones) &&
-  o.zones.length < 64 &&
-  !o.zones.some((z) => z?.content === "djs" || z?.id === streamDjs.id);
 
 /** Throws an Error listing every problem, one per line. */
 export function parseLayout(input: unknown): Layout {
@@ -776,14 +763,7 @@ export function parseLayout(input: unknown): Layout {
   const { background, deckColors } = palette(o, bad);
   const sceneMix = validateScene(o, bad);
   const stream = w === 1280 && h === 720 && o.streamPreset === true;
-  const zones = layoutZones(
-    stream && impliesDjs(o)
-      ? { ...o, zones: [...(o.zones as RawZone[]), streamDjs] }
-      : o,
-    w,
-    h,
-    bad,
-  );
+  const zones = layoutZones(o, w, h, bad);
   if (problems.length) throw Error(problems.join("\n"));
   return {
     name: typeof o.name === "string" ? o.name : "layout",
@@ -791,7 +771,6 @@ export function parseLayout(input: unknown): Layout {
       cornerMark: false as const,
     }),
     ...(stream && { streamPreset: true }),
-    ...(o.djs === true && { djs: true as const }),
     ...(typeof o.shaderLogo === "boolean" && { shaderLogo: o.shaderLogo }),
     ...(sceneMix !== undefined && { sceneMix: sceneMix as SceneMix }),
     w,

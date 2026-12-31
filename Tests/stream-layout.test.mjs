@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { publicCode } from "../src/room-link.ts";
-import { parseLayout } from "../src/stage-layout.ts";
+import { parseLayout, streamDjs } from "../src/stage-layout.ts";
 import {
   codeForTake,
   streamLayout,
@@ -45,24 +45,20 @@ test("the listener link requires a current, confirmed public room", () => {
 
 test("DJ tiles share no pixel with the lanes, the credits or the room link", () => {
   // Every layer is cut to its own rectangle, however many decks or DJs.
-  const older = {
+  const { zones } = parseLayout({
     ...streamLayout,
-    djs: undefined,
-    zones: streamLayout.zones.filter((z) => z.content !== "djs"),
-  };
-  for (const layout of [streamLayout, older]) {
-    const { zones } = parseLayout(layout);
-    const djs = zones.find((z) => z.content === "djs");
-    const link = { x: 45, y: 36, w: 1.3 * 289, h: 1.3 * 86 };
-    for (const z of [...zones.slice(1), link]) {
-      if (z === djs) continue;
-      const apart =
-        z.x + z.w <= djs.x ||
-        djs.x + djs.w <= z.x ||
-        z.y + z.h <= djs.y ||
-        djs.y + djs.h <= z.y;
-      assert.ok(apart, z.id ?? "room link");
-    }
+    zones: [...streamLayout.zones, streamDjs],
+  });
+  const djs = zones.find((z) => z.content === "djs");
+  const link = { x: 45, y: 36, w: 1.3 * 289, h: 1.3 * 86 };
+  for (const z of [...zones.slice(1), link]) {
+    if (z === djs) continue;
+    const apart =
+      z.x + z.w <= djs.x ||
+      djs.x + djs.w <= z.x ||
+      z.y + z.h <= djs.y ||
+      djs.y + djs.h <= z.y;
+    assert.ok(apart, z.id ?? "room link");
   }
 });
 
@@ -72,7 +68,7 @@ test("a Stream layout contains editable layers and no listener identity", () => 
   assert.equal(parsed.streamPreset, true);
   assert.deepEqual(
     parsed.zones.map((z) => z.content),
-    ["shader", "waveform", "djs"],
+    ["shader", "waveform"],
   );
   assert.equal(parsed.zones[1].waveStyle, "mix");
   assert.equal(parsed.zones[1].waveAlign, "bottom");

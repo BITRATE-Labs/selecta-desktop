@@ -1,9 +1,4 @@
-import {
-  impliesDjs,
-  parseLayout,
-  streamDjs,
-  type Zone,
-} from "./stage-layout.ts";
+import { parseLayout, streamDjs, type Zone } from "./stage-layout.ts";
 import {
   addMark,
   addRoomCode,
@@ -160,20 +155,22 @@ function showGroup(
   });
   return changed ? { ...layout, zones } : layout;
 }
-/** Give an older stream layout the DJ layer it already shows. */
-const withDjs = (layout: VisualScene): VisualScene =>
-  impliesDjs(layout)
-    ? { ...layout, djs: true, zones: [...layout.zones, streamDjs] }
-    : layout;
 function changeLayer(
   layout: VisualScene,
   key: Exclude<Switch, "logo">,
   on: boolean,
 ) {
   const matches = (z: Layer) => z.content === kinds[key];
-  if (key === "djs") layout = withDjs(layout);
   if (layout.zones.some(matches)) return showGroup(layout, matches, on);
   if (!on) return layout;
+  // On the plain stream the DJs have their own place above the waveforms.
+  if (
+    key === "djs" &&
+    layout.streamPreset &&
+    layout.zones.length < 64 &&
+    !layout.zones.some((z) => z.id === streamDjs.id)
+  )
+    return { ...layout, zones: [...layout.zones, streamDjs] };
   return key === "room" ? addRoomCode(layout) : addCaptionOrWave(layout, key);
 }
 
@@ -201,7 +198,7 @@ export function sceneControls(
   const shown = {
     room: legacy ? !!link.code : layers.shown.has(kinds.room),
     waveforms: layers.shown.has(kinds.waveforms),
-    djs: impliesDjs(draft) || layers.shown.has(kinds.djs),
+    djs: layers.shown.has(kinds.djs),
     logo: logoVisible(draft, logo, layers),
     ticker: layers.shown.has(kinds.ticker),
     startingSoon: layers.shown.has(kinds.startingSoon),

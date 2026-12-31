@@ -146,7 +146,7 @@ impl Controller {
             Edit::Select { side, deck } => next.select(side, Some(deck))?,
             Edit::Next { side } => next.select(side, None)?,
             Edit::Follow { side, deck, from } => {
-                let Some(h) = next.follow(side, deck, from) else {
+                let Some(h) = next.follow(Some(self.decoder.model()), side, deck, from) else {
                     reply.routing = Some(next);
                     return Ok(());
                 };

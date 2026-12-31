@@ -15,7 +15,6 @@ export type VisualScene = {
   cornerMark?: false;
   shaderLogo?: boolean;
   streamPreset?: boolean;
-  djs?: true;
   sceneMix?: SceneMix;
   size: [number, number];
   zones: Array<{

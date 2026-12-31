@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { URL } from "node:url";
-import { parseLayout } from "../src/stage-layout.ts";
+import { parseLayout, streamDjs } from "../src/stage-layout.ts";
 import { lastTrack } from "../src/stage-last-track.ts";
 import { streamLayout } from "../src/stream-layout.ts";
 import { sceneControls, sceneLayers } from "../src/visual-scenes.ts";
@@ -71,7 +71,7 @@ test("all waveforms come back as they were, including faders and individual hidd
   assert.deepEqual(desk.scene.visible, {
     room: true,
     waveforms: false,
-    djs: true,
+    djs: false,
     logo: true,
     ticker: true,
     startingSoon: true,
@@ -84,7 +84,7 @@ test("all waveforms come back as they were, including faders and individual hidd
   assert.deepEqual(desk.scene.visible, {
     room: true,
     waveforms: true,
-    djs: true,
+    djs: false,
     logo: true,
     ticker: true,
     startingSoon: false,
@@ -100,22 +100,18 @@ test("all waveforms come back as they were, including faders and individual hidd
   );
 });
 
-test("DJs show on every stream until the DJ hides them", () => {
+test("DJs show on no stream until the DJ asks for them", () => {
   const shown = (layout) =>
     parseLayout(layout).zones.some((z) => z.content === "djs" && z.opacity > 0);
-  const older = {
-    ...streamLayout,
-    djs: undefined,
-    zones: streamLayout.zones.filter((z) => z.content !== "djs"),
-  };
-  assert.ok(shown(streamLayout) && shown(older));
-  // Taking the layer out of the current layout is a choice too.
-  assert.ok(!shown({ ...older, djs: true }));
-  assert.ok(!shown({ ...older, streamPreset: false }));
-  const desk = setup(older);
-  assert.equal(desk.scene.visible.djs, true);
-  desk.scene.toggle("djs", false);
+  assert.ok(!shown(streamLayout));
+  const desk = setup(streamLayout);
   assert.equal(desk.scene.visible.djs, false);
+  desk.scene.toggle("djs", true);
+  assert.equal(desk.scene.visible.djs, true);
+  assert.ok(shown(desk.draft));
+  const { rect } = desk.draft.zones.find((z) => z.content === "djs");
+  assert.deepEqual(rect, streamDjs.rect);
+  desk.scene.toggle("djs", false);
   assert.ok(!shown(desk.draft));
   const shared = readLayout(exportLayout(desk.draft), desk.draft.size).layout;
   assert.ok(!shown(shared));
