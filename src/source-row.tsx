@@ -40,6 +40,7 @@ const icons: Record<string, Glyph> = {
   history: "clock",
   paths: "folder",
   computers: "computer",
+  friends: "people",
   usb: "usb",
   itunes: "song",
   musicbee: "bee",

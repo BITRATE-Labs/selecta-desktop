@@ -65,6 +65,9 @@ impl Audio {
     pub fn saved_mic(&self) -> SavedMic {
         self.saved_mic.lock().clone()
     }
+    pub fn outputs(&self) -> Outputs {
+        self.wanted.lock().clone()
+    }
     /// Remember how it went on air. True when that is new.
     pub fn mic_mode(&self, mode: u8) -> bool {
         std::mem::replace(&mut self.saved_mic.lock().mode, mode) != mode
@@ -228,7 +231,26 @@ impl Audio {
         // A fresh physical switch or explicit UI action is required after
         // arming a new microphone route.
         microphone::mute(&self.local);
-        let Err(e) = self.request(c, false) else {
+        let before = self.wanted.lock().clone();
+        let wanted = {
+            let now = self.status.lock();
+            let wanted = before.chosen(&c, &now.choice);
+            // The same outputs again while others stand in for a missing one.
+            (wanted != before || !before.away(&now)).then_some(wanted)
+        };
+        let windows = c.asio.is_none();
+        let opened = if windows && wanted.is_none() {
+            self.send(Request {
+                wanted: true,
+                ..Default::default()
+            })
+        } else {
+            self.request(c, false)
+        };
+        let Err(e) = opened else {
+            if let Some(wanted) = wanted.filter(|_| windows) {
+                *self.wanted.lock() = wanted;
+            }
             return Ok(());
         };
         let Some(previous) = previous else {

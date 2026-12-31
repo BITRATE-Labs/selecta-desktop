@@ -25,19 +25,6 @@ footer .installStatus.bare {
 footer .installStatus.bare:hover {
   color: var(--ink);
 }
-footer:has(.installStatus) {
-  gap: clamp(4px, 2vw - 20px, 14px);
-}
-@media (max-width: 1300px) {
-  footer:has(.installStatus) > .shortcutGuide span {
-    display: none;
-  }
-}
-@media (max-width: 1000px) {
-  footer .installStatus.bare svg {
-    display: none;
-  }
-}
 .dataLocation {
   font-size: 1.3rem;
   color: var(--muted);

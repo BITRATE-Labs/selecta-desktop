@@ -1,3 +1,4 @@
+import { asker } from "./asker";
 import { LibraryRows } from "./library-rows";
 import { installVisualHost } from "./visual-host";
 import { stageSnapshot, stageLibrary, stageTransport } from "./browser-stage";
@@ -380,6 +381,7 @@ export async function start(onLoad?: (l: Load) => void) {
     processorOptions: {
       module,
       seed: crypto.getRandomValues(new Uint8Array(32)),
+      asker: asker(),
       settings: withPickup(settings, pickup),
       edits: edits ?? none,
       catalog: library.initial ?? none,

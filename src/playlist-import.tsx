@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Empty } from "./empty";
 import { browserMusic } from "./browser-music";
 import { PlaylistFiles, ReviewPlaylists } from "./spotify-import";
 import type { ExportedPlaylist } from "./spotify-playlists";
@@ -136,7 +137,7 @@ export function PlaylistSource({
                       ))}
                     </div>
                   ) : (
-                    <p>No playlists</p>
+                    <Empty small icon="playlist" name="No playlists" />
                   ))}
                 <form
                   className="line"
@@ -272,7 +273,7 @@ export function PlaylistImport({
             Add the missing music folders, then open this file again.
           </p>
         ) : !list.local && !list.references && !review.package?.offline ? (
-          <p>Empty</p>
+          <Empty icon="playlist" name="No tracks" />
         ) : (
           <p>Private</p>
         )}

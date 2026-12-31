@@ -1,12 +1,13 @@
 //! One member's connection to the Selecta website: the browser sign-in, the
 //! key it leaves behind and every request made with it.
 use super::*;
+pub mod borrowed;
 mod group;
 mod keep;
 mod social;
 #[cfg(test)]
 pub(crate) use keep::fake;
-pub(crate) use keep::{Listing, Partial, Stored};
+pub(crate) use keep::{Listing, Partial, STAYS, Stored, Transit, Usage};
 mod login;
 #[cfg(test)]
 mod tests;
@@ -113,14 +114,16 @@ impl std::fmt::Display for Refusal {
         f.write_str(match (self.status, self.code.as_deref()) {
             (401, _) => "Sign in to Selecta again.",
             (403, _) if self.lacks => {
-                "This sign-in doesn’t allow that. Sign out, then sign in again and allow it."
+                "This sign-in doesn’t allow that yet. Open Selecta and choose Allow."
             }
+            (_, Some("vaultFull")) => "Vault full",
             (403, _) => "This Selecta account can’t make changes.",
             (404, _) => "This is no longer available on Selecta.",
             (400, Some("takenDown")) => "Selecta can’t store this recording.",
             // Follows the folder's name.
             (400, Some("folderShared")) => "stop sharing it on trackselecta.com, then try again.",
             (400, Some("cannotFriendYourself")) => "That’s your own friend link.",
+            (400, Some("tooManyRequests")) => "Too many requests. Try again later.",
             (409, _) => "This changed on Selecta. Refresh to review it.",
             (413, _) => "This is too large to send to Selecta.",
             (429 | 500.., _) => "Selecta is busy. Try again in a moment.",
@@ -132,6 +135,9 @@ impl Refusal {
     pub fn folder_shared(&self) -> bool {
         self.code.as_deref() == Some("folderShared")
     }
+    pub fn vault_full(&self) -> bool {
+        self.code.as_deref() == Some("vaultFull")
+    }
 }
 impl std::error::Error for Refusal {}
 
@@ -141,6 +147,9 @@ struct Client {
     scopes: Vec<String>,
     contributes: bool,
     member: Option<String>,
+    /// The connected VRDex account, `null` without one. `None` until the
+    /// service has answered once: a saved sign-in does not hold it.
+    vrdex: Option<Value>,
 }
 impl Client {
     fn allows(&self, scope: &str) -> bool {
@@ -161,6 +170,7 @@ impl Client {
                 .filter_map(|s| s.as_str().map(str::to_owned))
                 .collect(),
             contributes: info["canContribute"] == true,
+            vrdex: None,
             member: Some(
                 info["memberId"]
                     .as_str()
@@ -176,7 +186,13 @@ impl Client {
         if status != 200 {
             return Err(Refusal::read(status, &body).into());
         }
-        Self::read(key, &serde_json::from_slice(&body)?)
+        Self::answered(key, &serde_json::from_slice(&body)?)
+    }
+    /// What the service itself just said about this key.
+    fn answered(key: Zeroizing<String>, info: &Value) -> Result<Self> {
+        let mut client = Self::read(key, info)?;
+        client.vrdex = Some(info["vrdex"].clone());
+        Ok(client)
     }
 }
 enum Connection {
@@ -190,6 +206,8 @@ struct State {
     saved: bool,
     connection: Option<Arc<Connection>>,
     pending: Option<Arc<Pending>>,
+    /// Permissions the service would still add to this key. Never saved.
+    more: Vec<String>,
 }
 impl State {
     /// A late response from an earlier attempt cannot cancel or approve a new one.
@@ -270,6 +288,7 @@ impl Session {
         state.rev += 1;
         state.connection = None;
         state.saved = false;
+        state.more.clear();
         self.file
             .as_deref()
             .map_or(Ok(()), crate::protected::forget)
@@ -290,7 +309,7 @@ impl Session {
         self.load(&mut state);
         let mut out = json!({
             "configured":state.connection.is_some(),"lab":!matches!(mode,Mode::Online),
-            "stays":if state.connection.is_some() {state.saved} else {self.file.is_some()},"vault":false,
+            "vault":false,
             "pending":state.pending.as_ref().map(|p| json!({"code":p.code})),
         });
         match state.connection.as_deref() {
@@ -298,7 +317,11 @@ impl Session {
                 out["name"] = json!(c.name);
                 out["member"] = json!(c.member);
                 out["scopes"] = json!(c.scopes);
+                out["more"] = json!(state.more);
                 out["contributes"] = json!(c.contributes);
+                if let Some(vrdex) = &c.vrdex {
+                    out["vrdex"] = vrdex.clone();
+                }
                 out["vault"] = json!(c.allows("vault:read"));
             }
             Some(Connection::Fixture) => {
@@ -420,7 +443,7 @@ impl Session {
                 }
                 drop(state);
                 self.give_back(pending.key.clone());
-                bail!("Sign-in was not approved in time. Try again.")
+                bail!("This code has expired.")
             }
             Answer::Approved => match Client::context(&self.site, pending.key.clone()) {
                 Ok(client) => client,
@@ -440,22 +463,28 @@ impl Session {
     }
     /// Read the account again: a name, a permission or the whole key may have
     /// changed on the website since it was saved.
-    fn refresh(&self) -> Result<()> {
+    /// `vrdex` first has the service read the VRDex profiles again. That can
+    /// take over a minute, so only a request nobody waits for asks for it.
+    fn refresh(&self, vrdex: bool) -> Result<()> {
         let (connection, rev) = self.connected()?;
         let Connection::Member(client) = connection.as_ref() else {
             return Ok(());
         };
-        let info = self.call(client, rev, &self.site.api.join("api/key/context")?, None)?;
-        let fresh = Client::read(client.key.clone(), &info)?;
+        let mut page = self.site.api.join("api/key/context")?;
+        page.set_query(vrdex.then_some("vrdex=refresh"));
+        let info = self.call(client, rev, &page, None)?;
+        let fresh = Client::answered(client.key.clone(), &info)?;
         ensure!(
             fresh.member == client.member,
             "Your Selecta account changed. Sign in again."
         );
+        let more = self.more(&fresh, rev);
         let mut state = self.state.lock();
         if state.rev == rev {
             if state.saved {
                 self.save(&fresh)?;
             }
+            state.more = more;
             state.connection = Some(Arc::new(Connection::Member(fresh)));
         }
         Ok(())
@@ -470,6 +499,7 @@ impl Session {
                 .context("Start the sign-in again.")?
                 .page
                 .clone(),
+            "allow" => self.allow_page(v)?,
             "profile" => self.site.web.join("library/profile")?,
             "release" => self.site.release_page(text(v, "file")?)?,
             "catalogue" => catalogue_page(text(v, "site")?, text(v, "query")?)?,
@@ -484,7 +514,16 @@ impl Session {
         if op.starts_with("friend")
             || matches!(
                 op,
-                "sign_in" | "open_page" | "poll" | "account" | "profile" | "release" | "catalogue"
+                "sign_in"
+                    | "open_page"
+                    | "allow"
+                    | "poll"
+                    | "account"
+                    | "vrdex_refresh"
+                    | "vrdex_choose"
+                    | "profile"
+                    | "release"
+                    | "catalogue"
             )
         {
             ensure!(matches!(mode, Mode::Online), "Test profiles stay offline");
@@ -506,7 +545,7 @@ impl Session {
                 self.sign_in()?;
                 Ok(self.status(mode))
             }
-            "open_page" | "release" | "profile" | "catalogue" => self.open_page(op, v),
+            "open_page" | "allow" | "release" | "profile" | "catalogue" => self.open_page(op, v),
             "poll" => {
                 self.poll()?;
                 Ok(self.status(mode))
@@ -516,7 +555,17 @@ impl Session {
                 Ok(self.status(mode))
             }
             "account" => {
-                self.refresh()?;
+                self.refresh(false)?;
+                Ok(self.status(mode))
+            }
+            "vrdex_refresh" => {
+                self.refresh(true)?;
+                Ok(self.status(mode))
+            }
+            "vrdex_choose" => {
+                let chosen = text(v, "profileId")?;
+                self.post("api/vrdex/choose", &json!({"profileId":chosen}))?;
+                self.refresh(false)?;
                 Ok(self.status(mode))
             }
             "disconnect" => self.disconnect(mode),
@@ -594,7 +643,7 @@ fn pagination(v: &Value) -> Result<Value> {
         cursor.is_null() || cursor.as_str().is_some_and(|n| n.len() <= 8192),
         "Select the first page again"
     );
-    Ok(json!({"paginationOpts":{"numItems":20,"cursor":cursor}}))
+    Ok(json!({"paginationOpts":{"numItems":50,"cursor":cursor}}))
 }
 
 type Request<'a> = (&'static str, Option<Value>, Option<&'a str>);

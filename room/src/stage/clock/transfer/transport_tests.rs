@@ -18,6 +18,7 @@ fn shared_replacement_waits_for_approval_and_rechecks_the_master_route() -> Resu
                 mute,
                 off_master_only,
             },
+            true,
         )
     };
     act(&mut c, FRIEND, 1, Op::Fader, 0.25)?;
@@ -29,7 +30,7 @@ fn shared_replacement_waits_for_approval_and_rechecks_the_master_route() -> Resu
     // A live channel or a plain load without a decision cannot be overwritten.
     assert!(c.command(FRIEND, replace(false, true)).is_err());
     assert!(
-        c.command(FRIEND, Msg::LibraryRequest(OWNER, 1, id, before))
+        c.command(FRIEND, Msg::LibraryRequest(OWNER, 1, id, before, true))
             .is_err()
     );
     act(&mut c, FRIEND, 1, Op::Fader, 0.)?;
@@ -80,7 +81,7 @@ fn a_cut_channel_can_receive_a_shared_track_without_a_separate_pause() -> Result
         off_master_only: true,
     };
     let seq = c.seq;
-    c.command(FRIEND, Msg::LibraryReplace(OWNER, 1, id, replace))?;
+    c.command(FRIEND, Msg::LibraryReplace(OWNER, 1, id, replace, true))?;
     c.command(OWNER, approve(2, 1, id))?;
     assert_eq!(c.seq, seq + 1);
     assert_eq!(c.board.decks[1].id, id);

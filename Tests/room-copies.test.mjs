@@ -116,13 +116,17 @@ test("matching requires a unique version, honors all private flags and keeps loc
     { vaultEntry: "mine" },
     { unavailable: undefined },
     { remote: true },
-    { friendPlay: {} },
     { id: "waiting:1", meta: {} },
     { id: "waiting:1", artist: "", meta: { TotalTime: "170" } },
   ]) {
     const song = { ...music, ...change };
     assert.equal(c.resolve(song), song, JSON.stringify(change));
   }
+  // What the room has is already here. A friend's Vault comes after it.
+  const cloud = { ...music, unavailable: undefined, friendPlay: {} };
+  assert.equal(c.resolve(cloud).friendPlay, undefined);
+  assert.equal(c.resolve(cloud).remote, true);
+  assert.equal(originalRow(c.resolve(cloud)), cloud);
   const weak = { ...music, id: "waiting:1", meta: { TotalTime: "171" } };
   for (const change of [
     { artist: "North" },

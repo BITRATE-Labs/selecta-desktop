@@ -1,11 +1,12 @@
 import { useBarFit } from "./fit-bar";
+import { FriendsButton } from "./friends-pane";
 import { browserMusic } from "./browser-music";
 import { MonitorPicker } from "./desk-monitor";
 import { InstallStatus } from "./build-status";
 import { autoplayBlock } from "./autoplay";
 import { useSetting, setSetting } from "./settings-store";
 import { AudienceMic } from "./audience-mic";
-import { useChoices, changeChoices, targets } from "./control-choices";
+import { useChoices, changeChoices } from "./control-choices";
 import { useAutoMix } from "./use-auto-mix";
 import { StreamAlert } from "./obs-connect";
 import { type Side, type Snapshot, db, external, issue, letter } from "./api";
@@ -100,6 +101,7 @@ function LibraryControls({
           </button>
         )}
       </div>
+      {!browserMusic.selectaFiles && <FriendsButton />}
       {browsing && !cloudOpen && (
         <div className="libraryLayoutSlot" ref={setLayoutSlot} />
       )}
@@ -109,8 +111,7 @@ function LibraryControls({
 
 function statusMessage(room: NonNullable<Snapshot["room"]>) {
   if (!room.online) return room.group?.phase || "Waiting for a friend";
-  if (!room.group)
-    return "Connected · " + room.rtt_ms.toFixed(0) + " ms round trip";
+  if (!room.group) return "Connected";
   const { transfers } = room.group;
   if (transfers.some((t) => t.source === room.role)) return "Sharing audio";
   if (transfers.some((t) => t.to === room.role)) return "Receiving audio";
@@ -120,20 +121,27 @@ function statusMessage(room: NonNullable<Snapshot["room"]>) {
 function RoomStatus({ s, show }: { s: Snapshot; show: ShowPanel }) {
   const { room, review } = s;
   if (!room || room.role === "solo" || review) return null;
+  const status = statusMessage(room);
   return (
-    <>
-      <span className="state">
-        <button
-          className="bare roomStatus"
-          onClick={() => show("room")}
-          data-hint="Open room"
-        >
-          <i />
-          {statusMessage(room)}
-        </button>
-      </span>
-      {!!s.late && <b className="bad">{s.late} late moves</b>}
-    </>
+    <span className="state">
+      <button
+        className="bare roomStatus"
+        onClick={() => show("room")}
+        aria-label={status}
+        data-hint={
+          status +
+          (room.online && !room.group
+            ? " · " + room.rtt_ms.toFixed(0) + " ms round trip"
+            : "") +
+          " · Open room"
+        }
+      >
+        <i />
+        <span className="steadyLabel" data-widest="Receiving audio">
+          {status}
+        </span>
+      </button>
+    </span>
   );
 }
 
@@ -202,10 +210,7 @@ function LiveEntry({ paused }: { paused: boolean }) {
 function FaderChoices({ s, autoMix }: { s: Snapshot; autoMix: boolean }) {
   const id = useId();
   const { mute, live } = useChoices();
-  const solo = s.room?.role === "solo";
-  const hardware = targets(s).some((k) => /^[a-h]\.fader$/.test(k));
   const lift = !!s.deck_settings.solo_fader;
-  if (!solo && !live) return null;
   const items = [
     ...(live
       ? [
@@ -215,25 +220,19 @@ function FaderChoices({ s, autoMix }: { s: Snapshot; autoMix: boolean }) {
             disabled: autoMix,
             hint: autoMix
               ? "Paused by Auto Mix"
-              : "Start a live load or a paused waveform snap with the channel fader down. Move the controller fader to zero to take over.",
+              : "Start a live load with the channel fader down. Move the controller fader to zero to take over.",
             action: () => changeChoices({ mute: !mute }),
           },
         ]
       : []),
-    ...(solo
-      ? [
-          {
-            label: "Raise fader",
-            on: lift && !hardware,
-            disabled: hardware,
-            hint: hardware
-              ? "Your controller sets the channel level."
-              : "When nothing else is playing, raise a closed fader on load or first Play. Moving it yourself cancels the lift.",
-            action: () =>
-              void issue("deck_setting", { setting: "solo_fader", on: !lift }),
-          },
-        ]
-      : []),
+    {
+      label: "Raise fader",
+      on: lift,
+      disabled: false,
+      hint: "Closed fader to full on Play, when nothing else plays",
+      action: () =>
+        void issue("deck_setting", { setting: "solo_fader", on: !lift }),
+    },
   ];
   const choices = items.map(({ label, on, disabled, hint, action }) => (
     <button
@@ -364,11 +363,12 @@ export function LibraryBar({
         </div>
       )}
       {!review && <FaderChoices s={s} autoMix={autoMix.on} />}
-      {!review && s.room?.role === "solo" && (
-        <Autoplay s={s} autoMix={autoMix.on} />
-      )}
+      {!review && <Autoplay s={s} autoMix={autoMix.on} />}
       <MarkMix playing={b.decks.some((deck) => deck.playing)} />
       {view.view === "stack" && layout.detail && <MonitorPicker />}
+      {!!s.late && !review && s.room && s.room.role !== "solo" && (
+        <b className="bad">{s.late} late moves</b>
+      )}
     </>
   );
 }
@@ -421,32 +421,16 @@ export function Countdown({
 }
 
 function ImportStatus({ s, folder }: { s: Snapshot; folder: () => void }) {
-  const { room, review, record: active } = s;
-  const live = !!room && room.role !== "solo" && !review;
   return (
-    <>
-      {s.grids && !s.importing.active && !review && !live && !active && (
-        <button
-          className="bare"
-          data-id="grid-progress"
-          data-hint="Stop background analysis"
-          onClick={() => issue("cancel_grids")}
-        >
-          {s.grids.paused ? "Analysis paused" : "Analyzing tracks"}{" "}
-          {s.grids.done}/{s.grids.total}
-          <Icon name="close" size={12} />
-        </button>
-      )}
-      {s.importing.active && (
-        <button className="bare" onClick={folder}>
-          {s.importing.total
-            ? s.importing.completed.toLocaleString() +
-              " / " +
-              s.importing.total.toLocaleString()
-            : "Reading music…"}
-        </button>
-      )}
-    </>
+    s.importing.active && (
+      <button className="bare" onClick={folder}>
+        {s.importing.total
+          ? s.importing.completed.toLocaleString() +
+            " / " +
+            s.importing.total.toLocaleString()
+          : "Reading music…"}
+      </button>
+    )
   );
 }
 
@@ -540,7 +524,12 @@ function Speakers({
 
 function AudioStatus({ s, show }: { s: Snapshot; show: ShowPanel }) {
   const { review } = s;
-  const problem = s.audio.error || !s.audio.running;
+  const problem = s.audio.error || (!s.audio.running && "Audio stopped");
+  const cue = s.audio.separate
+    ? "Separate cue"
+    : s.audio.choice.speaker_cue
+      ? "Speaker cue"
+      : "Set up cue";
   return (
     <>
       {review && !problem ? (
@@ -550,17 +539,15 @@ function AudioStatus({ s, show }: { s: Snapshot; show: ShowPanel }) {
           data-id="audio-settings"
           className={"bare audioDetail " + (problem ? "bad" : "")}
           onClick={() => show("audio")}
-          data-hint={s.audio.error ? undefined : s.audio.detail}
+          aria-label={problem || cue}
+          data-hint={
+            s.audio.error
+              ? undefined
+              : [cue, s.audio.detail].filter(Boolean).join(" · ")
+          }
         >
           <Icon name="phones" size={14} />
-          {s.audio.error ||
-            (!s.audio.running
-              ? "Audio stopped"
-              : s.audio.separate
-                ? "Separate cue"
-                : s.audio.choice.speaker_cue
-                  ? "Speaker cue"
-                  : "Set up cue")}
+          {problem}
         </button>
       )}
       <button
@@ -619,8 +606,13 @@ export function StatusBar({
   );
 }
 
+/** What gives way as the bar narrows, first to last: names of what is rarely
+ * used, then states, then room between items, then actions. Mark mix keeps its
+ * name longest. "wrap" is the last resort, a second row. */
 const optional =
-  "help monitor gaps faders mark audio library timing padding".split(" ");
+  "help monitor install load room gaps faders size timing library tight mark wrap".split(
+    " ",
+  );
 
 export function Footer({
   browsing,

@@ -48,7 +48,7 @@ The stacked waves use blue for lows, orange for mids and white for highs. A smal
 
 ## Cut a sample
 
-1. Select a track and open **Decks → Sampler**. Or use **Open file**, search your library or choose a deck under **From deck** to begin near its playhead. The highlighted deck and track name show which source you picked. Use the original file on this computer. Check its tempo and first beat in **Edit track → Beatgrid** if the lines miss the downbeat.
+1. Select a track and open **Decks → Sampler**. Or use **Open file**, search your library or choose a deck under **From deck** to begin near its playhead. The highlighted deck and track name show which source you picked. Use the original file on this computer. Check its tempo and first beat in **Edit track → Grid** if the lines miss the downbeat.
 2. Click **In** and **Out** in turn. Drag each edge or move the selected one with the arrow buttons. Scroll over the waveform to zoom or use **−** and **+** beside the beat count. Drag either end of the small viewing window for finer zoom. Drag its middle sideways to scan, up to zoom in and down to zoom out. These controls leave In and Out in place. **Snap** moves in steps of 64, 16, 4 or 1 beat as you zoom in. Shift-drag to pan. Use **Free** between beats or **Whole file** for a short sound. A sound can last up to 128 seconds.
 3. Press **Preview in cue** to listen through separate headphones. On a single output, preview only while practicing with the mix stopped and recording off.
 4. Pick **1–8** or **9–16**, then a pad. Name the cut and choose **Save to pad**. Select **Sampler** on any deck and tap the pad to play. Use **Edit cut** to change it or **Clear pad** to remove it. Pressing an empty pad opens the editor. The sampler has a shared level, its own headphone cue and a **Stop all** button.
@@ -69,9 +69,9 @@ The stacked waveform keeps a faint outline of the full track when you remove a p
 
 Prepare tracks before a busy set. Studio accepts tracks up to 20 minutes and waits for memory when needed. While Selecta warns that the sound is cutting out or close to it, preparing pauses. It goes on when the warning ends.
 
-In a room, each desktop prepares its own stems from buffered audio, even on another DJ’s deck. **Waiting for audio** means the section hasn’t finished loading. The room clock switches a section to **Studio** only when everyone connected has matching stems and has Studio selected. **Ready** can still mean **Instant here**.
+In a room, each desktop prepares its own stems from buffered audio, even on another DJ’s deck. **Waiting for audio** means the section hasn’t finished loading. The room clock switches a section to **Studio** only when everyone connected has prepared it with the same version of the stem engine and has Studio selected. Until then the deck’s part buttons have an amber border, and **Separation** names who it is waiting for.
 
-If someone joins mid-set, the room uses **Instant** until the newcomer catches up. A browser listener or anyone choosing **Instant** keeps the room on Instant.
+If someone joins mid-set, the room uses **Instant** until the newcomer catches up. A DJ in a browser or a DJ choosing **Instant** keeps the room on Instant. Listeners don’t, except on a deck they play or a track they supplied. They hear Instant where the DJs have Studio, and they always hear the bass and the instruments together there.
 
 ## What does the fifth knob do?
 
@@ -156,7 +156,7 @@ Use local folders on their own or follow a [Rekordbox collection](Rekordbox.md).
 | You hide an imported hot cue | That pad stays hidden for this edit until you restore it. The source is unchanged. |
 | A memory cue moves upstream | Its new position is a new mark. A rename at the same position preserves its hidden state. |
 | You change only the starting cue | That starting point stays local. The artist, key and unedited fields follow the next refresh. Tempo and the first beat stay together as a grid. |
-| You hide an imported cue used as a start | The cue leaves the pad. The starting position is a separate setting in **Edit track → Beatgrid**. |
+| You hide an imported cue used as a start | The cue leaves the pad. The starting position is a separate setting in **Edit track → Grid**. |
 | A source playlist changes | Your additions follow the original row you chose, or go to the end if it disappears. An independent copy keeps its own order. |
 | You replace a file with a different edit | The new audio gets its own identity. Old cues and recordings keep referring to the original bytes. |
 | A refresh fails | The last successful collection remains available. Missing or unsupported tracks are identified. |

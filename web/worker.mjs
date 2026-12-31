@@ -21,6 +21,58 @@ async function listedRoom(code) {
   }
 }
 
+// The public logo or picture of a DJ in a room. Everything comes from VRDex
+// itself, and the listener's address stays here.
+async function djPicture(pathname) {
+  const [, slug, id] =
+    /^\/dj\/([a-z0-9]+(?:-[a-z0-9]+)*)\/([\w-]{1,128})$/.exec(pathname) ?? [];
+  const reply = (body, type, seconds) =>
+    new Response(body, {
+      status: body ? 200 : 404,
+      headers: {
+        ...(type && { "Content-Type": type }),
+        "Cache-Control": "public, max-age=" + seconds,
+        "Content-Security-Policy":
+          "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  const ask = async (path) => {
+    const url = new URL(path, "https://vrdex.net");
+    if (url.origin !== "https://vrdex.net") throw Error("Not VRDex");
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(8000),
+      redirect: "error",
+      cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": 3600 } },
+    });
+    if (!response.ok) throw Error("No answer");
+    return response;
+  };
+  try {
+    if (!slug || slug.length < 3 || slug.length > 64)
+      return reply(null, "", 300);
+    const person = await (await ask("/api/v0/people/" + slug)).json();
+    const kit = person.mediaKit;
+    const picture =
+      kit?.primaryLogo?.imageUrl ??
+      kit?.profileImage?.imageUrl ??
+      person.avatarImageUrl;
+    if (person.id !== id || person.profileType !== "person" || !picture)
+      return reply(null, "", 300);
+    const image = await ask(picture);
+    const type = image.headers.get("content-type")?.split(";")[0];
+    const body = await image.arrayBuffer();
+    if (
+      !/^image\/(png|jpeg|webp|svg\+xml)$/.test(type ?? "") ||
+      body.byteLength > 2_000_000
+    )
+      return reply(null, "", 300);
+    return reply(body, type, 3600);
+  } catch {
+    return reply(null, "", 60);
+  }
+}
+
 async function roomPage(request, env, path, target) {
   const head = request.method === "HEAD";
   // A browser looks up the room itself. Never hold up a listener for an unfurl.
@@ -64,6 +116,7 @@ export default {
             308,
           )
         : new Response(null, { status: 403 });
+    if (read && pathname.startsWith("/dj/")) return djPicture(pathname);
     if (!pathname.startsWith("/api/vault/")) {
       const target = read && roomPath(pathname);
       if (target) return roomPage(request, env, pathname, target);
@@ -215,7 +268,7 @@ const libraryRoutes = new Map([
       path: "/api/friends/vault/" + op,
       friend: true,
       write: op === "set",
-      limit: op === "match" ? 64 * 1024 : op === "list" ? 8192 : 4096,
+      limit: op === "match" ? 128 * 1024 : op === "list" ? 8192 : 4096,
     },
   ]),
   ["playlists", { path: "/api/playlists/list", limit: 12 * 1024 }],

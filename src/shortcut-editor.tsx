@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from "react";
+import { Empty } from "./empty";
 import { Icon } from "./icons";
 import {
   combo,
@@ -256,7 +257,7 @@ export function ShortcutEditor() {
             )
           );
         })}
-        {!rows.length && <p role="status">No matching shortcuts</p>}
+        {!rows.length && <Empty icon="search" name="No matches" />}
       </div>
     </div>
   );

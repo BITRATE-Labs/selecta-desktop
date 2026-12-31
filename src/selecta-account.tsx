@@ -1,33 +1,73 @@
 import { useEffect, useState, useRef, useSyncExternalStore } from "react";
 import type { Keep } from "./selecta-vault";
 import { send } from "./api";
+import type { Person } from "./selecta-data";
 import { startVault } from "./vault-state";
 import { Icon } from "./icons";
+import { SelectaMark } from "./selecta-mark";
+import { CloudThings } from "./cloud-pictures";
 import { browserMusic } from "./browser-music";
+import "./empty.css";
+import "./sign-in.css";
 
 export type Status = {
   configured: boolean;
   lab: boolean;
   vault: boolean;
   scopes?: string[];
-  /** Kept on this computer until someone signs out. */
-  stays: boolean;
+  /** Permissions this sign-in could still get. */
+  more?: string[];
   pending: { code: string } | null;
   name?: string | null;
   member?: string | null;
   revoked?: boolean;
+  /** The connected VRDex account. Absent until the service has answered. */
+  vrdex?: unknown;
 };
 const poll = 2000;
+/** Read the account every two seconds, and at once when the browser sends the
+ * member back, until an answer settles it. Returns how to stop. */
+export function pollAccount(
+  read: () => Promise<Status>,
+  settled: (next: Status) => boolean,
+) {
+  let timer = window.setTimeout(ask, poll);
+  let stopped = false;
+  let checking = false;
+  function ask() {
+    if (checking || stopped) return;
+    checking = true;
+    clearTimeout(timer);
+    void read()
+      .then((next) => stopped || settled(next))
+      .catch(() => false)
+      .then((over) => {
+        checking = false;
+        if (over) stop();
+        else if (!stopped) timer = window.setTimeout(ask, poll);
+      });
+  }
+  function stop() {
+    stopped = true;
+    clearTimeout(timer);
+    window.removeEventListener("selecta-account-return", ask);
+  }
+  window.addEventListener("selecta-account-return", ask);
+  return stop;
+}
 export function SelectaSignIn({
   state,
   update,
   warn,
-  intro,
+  problem,
+  plain,
 }: {
   state: Status;
-  intro?: string;
   update: (next: Status) => void;
   warn: (problem: string) => void;
+  problem: string;
+  /** Under something the DJ was about to do: the button and the code only. */
+  plain?: boolean;
 }) {
   const [busy, work] = useState(false);
   const [copied, markCopied] = useState(false);
@@ -37,36 +77,22 @@ export function SelectaSignIn({
   const code = state.pending?.code;
   useEffect(() => {
     if (!code) return;
-    let timer: number;
     let mounted = true;
-    let checking = false;
-    const ask = () => {
-      if (checking || !mounted) return;
-      checking = true;
-      clearTimeout(timer);
-      send<Status>("selecta", { op: "poll" })
-        .catch(async (e) => {
+    const stop = pollAccount(
+      () =>
+        send<Status>("selecta", { op: "poll" }).catch((e) => {
           if (mounted) warn(String(e));
           return send<Status>("selecta", { op: "session" });
-        })
-        .then((next) => {
-          if (!mounted) return;
-          if (next.pending) timer = window.setTimeout(ask, poll);
-          else update(next);
-        })
-        .catch(() => {
-          if (mounted) timer = window.setTimeout(ask, poll);
-        })
-        .finally(() => {
-          checking = false;
-        });
-    };
-    timer = window.setTimeout(ask, poll);
-    window.addEventListener("selecta-account-return", ask);
+        }),
+      (next) => {
+        if (next.pending) return false;
+        update(next);
+        return true;
+      },
+    );
     return () => {
       mounted = false;
-      clearTimeout(timer);
-      window.removeEventListener("selecta-account-return", ask);
+      stop();
     };
     // The parent's callbacks change on every render. Restarting for them
     // would postpone each question.
@@ -115,100 +141,86 @@ export function SelectaSignIn({
       work(false);
     }
   }
-  function approvalStatus() {
-    return (
-      <div className="selSignInStatus">
-        <span role="status" aria-live="polite">
-          {opened ? (
-            <>
-              <i />
-              Waiting for approval…
-            </>
-          ) : copied ? (
-            "Code copied"
-          ) : (
-            ""
-          )}
-        </span>
-        <button
-          className="bare"
-          data-id="selecta-cancel"
-          disabled={busy}
-          onClick={() => void act("cancel_sign_in")}
-        >
-          Cancel
-        </button>
-      </div>
-    );
-  }
-
-  if (code)
-    return (
-      <div className="selConnect" data-agent-secret>
-        <p>Paste this code in your browser to approve this computer.</p>
-        <div className="selCodeBox">
-          <output
-            className="selCode"
-            data-id="selecta-code"
-            aria-label="Sign-in code"
-            ref={output}
-          >
-            {code}
-          </output>
-          <button
-            className="bare"
-            data-id="selecta-copy"
-            aria-label="Copy code"
-            data-hint={copied ? "Copied" : "Copy code"}
-            disabled={busy}
-            onClick={() => void copyOrOpenCode(false)}
-          >
-            <Icon name={copied ? "check" : "copy"} size={18} />
-          </button>
-        </div>
-        {manual && (
-          <p className="selManual" role="alert">
-            Clipboard unavailable. Press Ctrl+C to copy the selected code, then
-            open your browser.
+  return (
+    <div className="signIn" data-agent-secret>
+      <div className="signInMain">
+        {!plain && (
+          <div className="signInBrand">
+            <SelectaMark />
+            <h2>Selecta Cloud</h2>
+          </div>
+        )}
+        {code && (
+          <div className="signInCode">
+            <output
+              data-id="selecta-code"
+              aria-label="Sign-in code"
+              ref={output}
+            >
+              {code}
+            </output>
+            <button
+              className="bare"
+              data-id="selecta-copy"
+              aria-label="Copy code"
+              data-hint={copied ? "Copied" : "Copy code"}
+              disabled={busy}
+              onClick={() => void copyOrOpenCode(false)}
+            >
+              <Icon name={copied ? "check" : "copy"} size={18} />
+            </button>
+          </div>
+        )}
+        {(problem || manual) && (
+          <p className="signInProblem" role="alert">
+            <Icon name="warning" size={16} />
+            {problem || "Clipboard unavailable · Ctrl+C"}
           </p>
         )}
-        <button
-          className={opened ? "selContinue" : "selContinue primary"}
-          data-id={manual ? "selecta-manual" : "selecta-page"}
-          disabled={busy}
-          onClick={() => void copyOrOpenCode(true, !manual)}
-        >
-          {manual
-            ? "Open browser"
-            : opened
-              ? "Copy + reopen browser"
-              : "Copy + open browser"}
-          <Icon name="outbound" size={16} />
-        </button>
-        {approvalStatus()}
+        {code ? (
+          <div className="signInButtons">
+            <button
+              className={opened ? "" : "primary"}
+              data-id={manual ? "selecta-manual" : "selecta-page"}
+              disabled={busy}
+              onClick={() => void copyOrOpenCode(true, !manual)}
+            >
+              {manual ? "Open browser" : "Copy and open browser"}
+              <Icon name="outbound" size={16} />
+            </button>
+            <button
+              className="bare"
+              data-id="selecta-cancel"
+              disabled={busy}
+              onClick={() => void act("cancel_sign_in")}
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <div className="signInButtons">
+            <button
+              className="primary"
+              data-id="selecta-connect"
+              disabled={busy}
+              onClick={() => void act("sign_in")}
+            >
+              {plain ? "Sign in to Selecta" : "Sign in"}
+            </button>
+          </div>
+        )}
+        {code && (
+          <span className="signInWaiting" role="status">
+            {opened && (
+              <>
+                <i className="busyRing" />
+                Waiting for approval…
+              </>
+            )}
+          </span>
+        )}
       </div>
-    );
-  return (
-    <div className="selConnect" data-agent-secret>
-      <p>
-        {intro ??
-          "Connect your playlists and Vault to this computer. You’ll get a code to enter in your browser."}
-      </p>
-      <button
-        className="selContinue primary"
-        data-id="selecta-connect"
-        disabled={busy}
-        onClick={() => void act("sign_in")}
-      >
-        {busy ? "Getting your code…" : "Sign in to Selecta"}
-        <Icon name="arrow" size={15} />
-      </button>
-      {!state.stays && (
-        <small>
-          <Icon name="lock" size={14} />
-          You’ll sign out when Selecta closes.
-        </small>
-      )}
+      {!plain && !code && <CloudThings />}
     </div>
   );
 }
@@ -216,7 +228,8 @@ export function SelectaSignIn({
 type Selection = {
   playlistKey?: string;
   keep?: Keep;
-  friends?: boolean;
+  /** The playlists this friend shares. */
+  friend?: Person;
   vault?: boolean;
   whole?: boolean;
 };
@@ -274,10 +287,8 @@ export function useSelectaAccount(open: () => void, available: boolean) {
     };
   }, [available]);
 }
-export function openFriends() {
-  if (browserMusic.selectaService)
-    return browserMusic.selectaService("selecta");
-  select?.({ friends: true });
+export function openSharedBy(friend: Person) {
+  select?.({ friend });
 }
 export function openVault({ whole = false }: { whole?: boolean } = {}) {
   if (browserMusic.selectaService)

@@ -1,7 +1,9 @@
 //! Physical jog calibration is local. The resulting distance in samples is
 //! the only part a peer or a recording needs.
 use anyhow::{Result, ensure};
+use selecta_engine::mix::{GLIDE, MAX_GLIDE};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -78,19 +80,25 @@ impl Turn {
 // packet. Slow, one-count adjustments still move after the initial travel.
 #[derive(Default)]
 pub struct TurnFilter {
-    start: Option<std::time::Instant>,
-    last: Option<std::time::Duration>,
+    start: Option<Instant>,
+    last: Option<Duration>,
     travel: f64,
     platter: bool,
+    /// Seconds between two reports of this turn, once there were two.
+    pace: Option<f64>,
 }
+/// A longer gap between two reports is a hand that rested.
+const REST: Duration = Duration::from_millis(400);
 impl TurnFilter {
+    /// The frames a report of `ticks` moves the record, and how many frames
+    /// that should take.
     pub fn motion(
         &mut self,
-        now: std::time::Instant,
+        now: Instant,
         settings: JogSettings,
         platter: bool,
         ticks: f64,
-    ) -> Option<f64> {
+    ) -> Option<(f64, u16)> {
         let elapsed = now.saturating_duration_since(*self.start.get_or_insert(now));
         self.motion_at(elapsed, settings, platter, ticks)
     }
@@ -99,22 +107,31 @@ impl TurnFilter {
     // the audio worklet together.
     pub fn motion_at(
         &mut self,
-        now: std::time::Duration,
+        now: Duration,
         settings: JogSettings,
         platter: bool,
         ticks: f64,
-    ) -> Option<f64> {
+    ) -> Option<(f64, u16)> {
         if !ticks.is_finite() || ticks == 0. {
             return None;
         }
         let margin = f64::from(settings.jog_dead_zone.min(32));
         if self.platter != platter
-            || self.last.is_none_or(|last| {
-                now < last || now - last >= std::time::Duration::from_millis(125)
-            })
+            || self
+                .last
+                .is_none_or(|last| now < last || now - last >= Duration::from_millis(125))
         {
             self.travel = 0.;
         }
+        let gap = self
+            .last
+            .and_then(|last| now.checked_sub(last))
+            .filter(|&gap| self.platter == platter && gap < REST);
+        // Two reports can arrive together, so one short gap proves little.
+        self.pace = gap.map(|gap| {
+            let usual = self.pace.unwrap_or_default();
+            gap.as_secs_f64().max(usual * 0.75)
+        });
         self.last = Some(now);
         self.platter = platter;
         // Once moving, tiny reversals must remain responsive for scratching.
@@ -136,14 +153,16 @@ impl TurnFilter {
         let frames = delta * hz * 1.8 / f64::from(settings.ticks.clamp(120, 24000))
             * f64::from(gain.clamp(10, 300))
             / 100.;
-        Some(frames.clamp(-hz, hz))
+        // Late reports and an uneven hand must not run the record dry.
+        let glide = self.pace.map_or(4800., |gap| 600. + gap * 2. * hz);
+        let glide = glide.clamp(f64::from(GLIDE), f64::from(MAX_GLIDE));
+        Some((frames.clamp(-hz, hz), glide as u16))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
     #[test]
     fn independent_jog_controls_reject_invalid_settings() -> Result<()> {
         let s = JogSettings::default()
@@ -156,8 +175,8 @@ mod tests {
         assert!(s.apply(JogChange::JogDeadZone(33)).is_err());
         let now = Instant::now();
         let mut f = TurnFilter::default();
-        assert_eq!(f.motion(now, s, true, 10.), Some(480.));
-        assert_eq!(f.motion(now, s, false, -10.), Some(-60.));
+        assert_eq!(f.motion(now, s, true, 10.), Some((480., 4800)));
+        assert_eq!(f.motion(now, s, false, -10.), Some((-60., 4800)));
         Ok(())
     }
     #[test]
@@ -166,17 +185,60 @@ mod tests {
             jog_dead_zone: 2,
             ..Default::default()
         };
-        let mut f = TurnFilter::default();
+        let mut filter = TurnFilter::default();
+        let mut turn = |at, platter, ticks| filter.motion(at, s, platter, ticks).map(|m| m.0);
         let now = Instant::now();
         for delta in [1., -1., 1., 1.] {
-            assert_eq!(f.motion(now, s, true, delta), None);
+            assert_eq!(turn(now, true, delta), None);
         }
-        assert_eq!(f.motion(now, s, true, 1.), Some(24.));
-        assert_eq!(f.motion(now, s, true, -1.), Some(-24.));
-        assert_eq!(f.motion(now, s, false, 1.), None);
-        assert_eq!(f.motion(now, s, false, 5.), Some(96.));
+        assert_eq!(turn(now, true, 1.), Some(24.));
+        assert_eq!(turn(now, true, -1.), Some(-24.));
+        assert_eq!(turn(now, false, 1.), None);
+        assert_eq!(turn(now, false, 5.), Some(96.));
         let next = now + Duration::from_millis(125);
-        assert_eq!(f.motion(next, s, false, -2.), None);
-        assert_eq!(f.motion(next, s, false, -1.), Some(-24.));
+        assert_eq!(turn(next, false, -2.), None);
+        assert_eq!(turn(next, false, -1.), Some(-24.));
+    }
+    /// One report of `wheel` counts every `gap` ms, for two seconds under a hand
+    /// that turns steadily. Returns the frames the record stood still after the
+    /// first two reports, and how far it is from the counted distance at the end.
+    fn turn_slowly(wheel: u32, gap: u64) -> Result<(u64, f64)> {
+        use selecta_engine::{Actor, Board, Change, Deck, Id, Op};
+        let mut b = Board::default();
+        b.decks[0] = Deck {
+            id: Id([1; 32]),
+            length: 480_000,
+            playing: true,
+            pos: 240_000.,
+            ..Deck::default()
+        };
+        let (hold, mut still, mut told) = (Change::new(0, Op::Touch, 1.), 0, 0.);
+        b.apply(Actor::Solo, hold.on(&b.decks[0]))?;
+        let (mut f, s) = (TurnFilter::default(), JogSettings::default());
+        let s = s.apply(JogChange::Ticks(wheel))?;
+        for ms in 0..2000 {
+            if ms % gap == 0 {
+                let at = Duration::from_millis(ms);
+                let (turn, glide) = f.motion_at(at, s, true, 1.).unwrap_or_default();
+                let mut m = Change::new(0, Op::Wheel, turn).on(&b.decks[0]);
+                m.glide = Some(glide);
+                b.apply(Actor::Solo, m)?;
+                told += turn;
+            }
+            let before = b.decks[0].pos;
+            b.advance(48);
+            still += u64::from(ms > gap * 2 && before == b.decks[0].pos);
+        }
+        b.advance(19_200);
+        Ok((still, b.decks[0].pos - 240_000. - told))
+    }
+    #[test]
+    fn a_slow_turn_never_stops_between_two_reports_and_keeps_its_distance() -> Result<()> {
+        for (wheel, gap) in [(720, 125), (720, 50), (720, 25), (3600, 40), (720, 300)] {
+            let (still, missed) = turn_slowly(wheel, gap)?;
+            assert_eq!(still, 0, "{wheel} counts, one every {gap} ms");
+            assert!(missed.abs() < 0.001, "{missed}");
+        }
+        Ok(())
     }
 }

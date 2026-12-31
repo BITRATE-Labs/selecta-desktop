@@ -1,9 +1,12 @@
+import { openFriends } from "./friend-circle";
+import { setLogoSource } from "./dj-logo";
 import { installDesktopInput } from "./desktop-input";
 import "./app/styles";
 import { DeskTheme } from "./theme";
 
 import { analyticsConfigured } from "./analytics-ui";
 import { openSharing } from "./sharing";
+import { showPerformanceSetup } from "./performance-stream";
 import { desktopSetup } from "./first-run";
 import {
   getSetting,
@@ -115,6 +118,14 @@ function viewMenu(
       run: toggleLibrary,
     },
     {
+      name: "Friends",
+      icon: "people",
+      find: "people djs online requests share",
+      hidden: !!browserMusic.selectaFiles,
+      unavailable: !!review,
+      run: openFriends,
+    },
+    {
       name: layout.locked ? "Unlock layout sizes" : "Lock layout sizes",
       separate: true,
       icon: layout.locked ? "unlock" : "lock",
@@ -130,7 +141,7 @@ function viewMenu(
       name: "Visuals",
       hidden: !on("stage"),
       separate: true,
-      find: "vj video streaming broadcast obs spout vrcdn",
+      find: "vj video streaming broadcast obs spout vrcdn twitch youtube kick rtmp",
       run: () => window.dispatchEvent(new Event("open-visuals")),
     },
     {
@@ -394,6 +405,14 @@ function sessionMenu(
       unavailable: !!review,
     },
     {
+      name: "Performance setup…",
+      find: "visuals stream go live obs spout",
+      hidden: !on("stage"),
+      icon: "checklist",
+      run: showPerformanceSetup,
+      unavailable: !!review,
+    },
+    {
       name: "Recording settings…",
       separate: true,
       id: "recording-settings",
@@ -483,7 +502,13 @@ const menus = {
 };
 export type AppMenus = typeof menus;
 
-if (desktopSetup) installDesktopInput();
+if (desktopSetup) {
+  installDesktopInput();
+  setLogoSource((ref) => {
+    const [slug, id] = ref.split("/");
+    return send<string>("vrdex_picture", { slug, id, logo: true });
+  });
+}
 let settingsWarning = "";
 void loadFeatures().then(async () => {
   testingDefaults(buildKind() === "testing");

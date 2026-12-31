@@ -271,7 +271,8 @@ try {
     await e(
       "writes.at(-1).phrases.map(p=>p.replacement.at/48000).sort((a,b)=>a-b)",
     ),
-    [94, 125],
+    // The old start stays as a plain phrase line.
+    [66, 94, 125],
   );
   await send(
     "Check the saved markers",
@@ -280,9 +281,10 @@ try {
   await done("Two saved markers.");
   assert.deepEqual(
     await e(
-      "asked.at(-1).context.results[0].result.markers.rows.map(p=>[p.at,p.reviewed])",
+      "asked.at(-1).context.results[0].result.markers.rows.map(p=>[p.at,p.reviewed??null])",
     ),
     [
+      [66, null],
       [94, "The later impact begins the main section."],
       [125, "Percussion stops."],
     ],

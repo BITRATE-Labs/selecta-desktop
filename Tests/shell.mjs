@@ -129,8 +129,33 @@ assert.equal(r.feed.queued, true);
 assert.deepEqual(
   readRoom(outside, room("dj-1", [host, named], { requests: ["dj-3"] })).feed
     .incoming,
-  [{ role: "dj-3", name: "Ana" }],
+  [{ role: "dj-3", name: "Ana", person: named }],
 );
+const mine = readRoom(
+  { ...r.feed, ask: "idle", withdrawn: true },
+  room("dj-3", [host, named], { requests: ["dj-3"] }),
+);
+assert.equal(mine.feed.ask, "idle", "the list is behind our own Cancel");
+assert.equal(
+  readRoom(mine.feed, room("dj-3", [host, named])).feed.ask,
+  "idle",
+  "taking it back is no answer",
+);
+for (const [access, leader, may] of [
+  ["owner", null, true],
+  ["moderator", null, true],
+  ["member", null, false],
+  ["member", "dj-1", true],
+  ["listener", "dj-1", false],
+])
+  assert.equal(
+    readRoom(
+      outside,
+      room("dj-1", [{ ...host, access }], { timing: { leader } }),
+    ).feed.host,
+    may,
+    access + " " + leader,
+  );
 const declined = readRoom(r.feed, room("dj-3", [host, named]));
 assert.equal(declined.feed.ask, "declined");
 const accepted = readRoom(

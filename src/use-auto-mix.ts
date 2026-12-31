@@ -10,8 +10,10 @@ import {
   type Library,
   type Snapshot,
   type Side,
+  type Song,
 } from "./api";
 import { firstFreeDeck, load } from "./panels";
+import { playFromFriend } from "./friend-client";
 import { advanceMix, startMix } from "./auto-mix";
 import { queueKey } from "./smart-load";
 import { useHidden } from "./use-hidden";
@@ -31,6 +33,8 @@ type Run = {
   pending?: { from: number; to: number; until: number };
   deadline?: number;
   consumed?: QueuePick;
+  /** The next track, from a friend's Vault, once it is here. */
+  friend?: { pick: QueuePick; song: Song };
 };
 
 function incomingDeck(s: Snapshot, visible: Side[], recycle: Run["recycle"]) {
@@ -142,10 +146,22 @@ export function useAutoMix(
       if (!song || song.unavailable || song.remote)
         throw Error("First track unavailable.");
       const target = incomingDeck(s, visible, r.recycle);
-      r.mix = { ...startMix(decks, target, pick.id), pick };
+      const friend = r.friend?.pick.id === pick.id ? r.friend.song : undefined;
+      if (song.friendPlay && !friend) {
+        // The next pass loads it like a track that was here all along.
+        dispatch(
+          playFromFriend(song, target).then((song) => {
+            r.friend = { pick, song };
+          }),
+        );
+        return;
+      }
+      const ready = friend ?? song;
+      r.friend = undefined;
+      r.mix = { ...startMix(decks, target, ready.id), pick };
       checkFaders(r.mix);
       r.deadline = now + 30000;
-      dispatch(load(target, song, s, !r.recycle, !!r.recycle));
+      dispatch(load(target, ready, s, !r.recycle, !!r.recycle));
     };
     const advance = (m: Mix) => {
       if (!samePick(m.pick, queue)) throw Error("Queue changed.");
@@ -167,7 +183,7 @@ export function useAutoMix(
         a.marks.bpm > 0
           ? bpm(board, m.source) / a.marks.bpm
           : 1 + a.pitch / 100;
-      const action = advanceMix(m, decks, queue.id, speed);
+      const action = advanceMix(m, decks, m.id, speed);
       switch (action.op) {
         case "wait":
           if (m.stage === "ready") r.deadline = undefined;

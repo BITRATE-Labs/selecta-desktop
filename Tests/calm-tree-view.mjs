@@ -112,6 +112,7 @@ try {
       "v Rekordbox600",
       "All Rekordbox",
       ...Array.from({ length: 10 }, (_, i) => "> Year " + i),
+      "> History",
     ];
     same(await rows(), closed);
     await shot("new-profile");
@@ -194,6 +195,7 @@ try {
     await show("paths");
     same(await rows(), [
       ...["v Folders", "My tracks", "> Crates · Backup", "> Crates · D:"],
+      "> History",
     ]);
     await fold("D:\\Crates");
     same((await rows()).slice(3), [

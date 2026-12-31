@@ -168,6 +168,20 @@ async function listMenu({ wait, evaluate }) {
 async function visitLibrary(ui) {
   const { select, wait, shot, call, evaluate } = ui;
   await select("cloud-playlists");
+  await wait("!!document.querySelector('[data-id=selecta-allow]')");
+  assert.match(
+    await evaluate("document.querySelector('.allowMore').innerText"),
+    /full access to your playlists/,
+  );
+  await shot("allow");
+  await select("selecta-allow");
+  await wait("!!document.querySelector('[data-id=selecta-allow-cancel]')");
+  assert.deepEqual(await evaluate("proof.allowing"), [["playlists:write"]]);
+  await evaluate(
+    "proof.allowed=true;window.dispatchEvent(new Event('selecta-account-return'))",
+  );
+  // The invitation to Ask has its own place on the desk.
+  await wait("!document.querySelector('.allowMore')");
   await select("selecta-open-0");
   await wait("!!document.querySelector('[data-id=selecta-in-library]')");
   for (const [width, height] of [
@@ -240,9 +254,7 @@ async function inviteLink({ select, text, wait, evaluate }) {
   ]);
 }
 async function share({ select, text, click, wait, evaluate }) {
-  await select("selecta-friends");
-  await text("Accept");
-  await text("Shared playlists");
+  await select("friend-playlists");
   await wait(
     "document.body.innerText.includes('Practice pair') && !document.body.innerText.includes('Someone else')",
   );
@@ -272,7 +284,8 @@ async function share({ select, text, click, wait, evaluate }) {
     [false, "demo-friend", 8, "self"],
   ]);
   await select("selecta-disconnect");
-  await wait("!!document.querySelector('.selConnect')");
+  await select("confirm-selecta-disconnect");
+  await wait("!!document.querySelector('.signIn')");
   assert.equal(
     await evaluate(
       "document.body.innerText.includes('Practice pair') || document.body.innerText.includes('Friend example')",

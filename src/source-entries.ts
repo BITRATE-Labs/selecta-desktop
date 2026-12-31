@@ -15,6 +15,9 @@ import { beatportFolder, playlistRows } from "./playlist-tree";
 import { listIndex, rankTree } from "./quick-search";
 import { roomLists, type ElsewhereList } from "./shared-browser";
 import { isComputer } from "./computer-rows";
+import { useFriendVault } from "./friend-client";
+import { friendSource, libraries } from "./friend-library";
+import type { Friend } from "./friend-vault";
 import {
   arrivals,
   flat,
@@ -43,6 +46,7 @@ export type Entry =
       place?: string;
     }
   | { kind: "missing"; key: string; depth: 0 }
+  | { kind: "friend"; key: string; friend: Friend; depth: 0 }
   | {
       kind: "list" | "demo" | "bpSet";
       key: string;
@@ -64,7 +68,7 @@ export type Entry =
       key: string;
       depth: 0;
     };
-const lists = ["room", "list", "demo", "bpSet", "history"];
+const lists = ["room", "list", "demo", "bpSet", "history", "friend"];
 export const section = "section:";
 export const groupKey = (key: string) => "group:" + key;
 const noFolds: ReadonlyMap<string, boolean> = new Map();
@@ -211,11 +215,18 @@ export function useSourceEntries(
   const history = useHistoryLists(
     searching || !!folds.get(section + "history"),
   );
+  const shared = useFriendVault().value?.friends;
+  const friends = useMemo(() => libraries(shared), [shared]);
   const index = useMemo(
     () =>
       searching
         ? [
             ...listIndex(lib, [...room.values()]),
+            ...friends.map(({ memberId, displayName: name }) => {
+              const text = name.toLowerCase();
+              const key = friendSource(memberId);
+              return { key, name, text, words: " " + text, all: text };
+            }),
             ...[...history.sets, ...history.sessions].map(({ key, name }) => {
               const text = name.toLowerCase();
               const place =
@@ -231,9 +242,9 @@ export function useSourceEntries(
             }),
           ]
         : [],
-    [searching, lib, room, history],
+    [searching, lib, room, history, friends],
   );
-  const total = listCount(lib, practice, room);
+  const total = listCount(lib, practice, room) + friends.length;
   const connected = lib.catalog?.linked,
     natives = lib.catalog?.playlists,
     others = lib.catalog?.collections;
@@ -288,10 +299,11 @@ export function useSourceEntries(
           : [],
       ),
       folders: folders.length > 0,
+      friends: friends.length,
     });
     list.push({ key: "history", name: "History" });
     return list;
-  }, [lib, natives, practice, people, crowd, folders]);
+  }, [lib, natives, practice, people, crowd, folders, friends]);
   // The rows of each source, flat from the left edge.
   const parts = useMemo(() => {
     const parts = new Map<string, Entry[]>();
@@ -347,6 +359,15 @@ export function useSourceEntries(
     }
     parts.set("beatport", beatportEntries(lib.beatport, calm, isOpen));
     parts.set("paths", folderEntries(folders, isOpen));
+    parts.set(
+      "friends",
+      friends.map((friend) => ({
+        kind: "friend",
+        key: friendSource(friend.memberId),
+        friend,
+        depth: 0,
+      })),
+    );
     const historyRows: Entry[] = [];
     for (const [name, rows] of [
       ["Sets", history.sets],
@@ -373,6 +394,7 @@ export function useSourceEntries(
     parts.set("history", historyRows);
     return parts;
   }, [
+    friends,
     history,
     searching,
     crowd,
