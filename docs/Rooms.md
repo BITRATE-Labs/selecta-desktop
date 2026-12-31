@@ -46,15 +46,23 @@ Select the colored dot on your own row to pick **My DJ color**. Use a swatch or 
 
 ### React to a track or leave a message
 
-Open the smiley in the top bar or choose **React** in the listener player. Pick an emoji for the whole room, or pick a playing deck first. The deck number, title and DJ help you check the target. If the track changes, choose again. Reactions stay with that play of the track.
+Open the smiley in the top bar, or choose **React** in the listener player, and pick an emoji for the whole room. To react to one track, right-click its deck's title bar while it plays and pick one from the top row. In the listener player there is a smiley beside each deck under **Track details**. If the track changes first, the menu closes and nothing is sent. Reactions stay with that play of the track.
 
 ### Chat with the other DJs
 
 Open the smiley, type in **Message DJs** and press **Enter**. You can keep typing there. If the menu is closed, a new message appears briefly above the decks and a dot marks the smiley. Open it to read the last 24 messages you received or sent in this room. New arrivals don't get the earlier conversation.
 
-To point something out, **Alt-click** a spot on the desk, type a message and press **Enter**. You can also choose **Annotate** in the smiley menu and click the spot. Click somewhere else to move the draft or press **Esc** to cancel. The click leaves the control underneath alone. Other DJs see your message at the matching control in their layout, or the nearest shared area. This works with cursor sharing off.
+Between the messages, chat also shows when a DJ joins or leaves, loads or ejects a track, takes a loaded deck or becomes the owner. A track with a hidden title reads “a track”. Trying several tracks on one deck within 30 seconds leaves only the last. Activity never marks the smiley or pops up. Choose the clock at the top of the chat to hide it on this computer. If you join later, you see earlier joins and departures from the room history, but not earlier loads.
 
-To give a heads-up before a transition, pick a deck and choose **I’ll cut deck**. This sends a message only. Playback continues.
+Right-click a message and choose **Delete**, or use the button beside it, to delete it for every DJ. Its place then reads “Message deleted” with the author's name. You can delete your own. The owner and moderators can delete anyone's, after a confirmation that **Shift**-click skips. The clock checks who asks and never keeps the text.
+
+Right-click a name in the chat to add that DJ as a friend, give them a nickname, make a listener a DJ, add or remove the moderator role, or remove them from the room. You only see what you can do right now. With the keyboard, focus the chat, press **Up** to reach a name or a delete button, then **Enter** or the menu key.
+
+To make the other DJs look somewhere, **Alt-click** the spot. Two rings and your name show there on every DJ’s desk for a moment, without a sound. The middle mouse button does the same, except in a track list. You can also right-click the spot and choose **Ping**, or press the ping button beside the smiley and click the spot. You can ping four times a second. Outside a room, **Alt-click** only shows you your own rings.
+
+To add words, hold **Alt**, press the mouse on the spot and keep it still until the ring closes. Type a message and press **Enter**. You can also choose **Annotate** in the smiley menu and click the spot. Click somewhere else to move the draft or press **Esc** to cancel. The click leaves the control underneath alone. Other DJs see your message at the matching control in their layout, or the nearest shared area. This works with cursor sharing off.
+
+To give a heads-up before a transition, right-click the deck's title bar and choose **I’ll cut deck**. This sends a message only. Playback continues.
 
 Chat and annotations each allow up to 120 characters. Annotations and deck messages disappear after seven seconds. Sending a new one replaces your last one.
 
@@ -62,9 +70,9 @@ Chat and annotations each allow up to 120 characters. Annotations and deck messa
 
 Hold **Alt** and drag to circle a control or draw an arrow. Release to share the stroke for a few seconds, or press **Esc** before releasing to cancel. Dragging a track with **Alt** still loads it paused. Choose **Draw** in the smiley menu to draw over a track or playlist.
 
-Use **Alt + Shift + drag** or **Pin drawing** to keep a mark on the desk until you clear it or leave. Open the smiley and choose **Clear my drawings** to remove your marks. The owner and moderators can also choose **Clear all drawings** and confirm. Clearing drawings leaves chat and annotations alone.
+Use **Alt + Shift + drag** or **Pin drawing** to keep a mark on the desk until you clear it or leave. Right-click a stroke and choose **Remove drawing** to take away just that one. A pinned stroke of another DJ can only be removed by the owner or a moderator. To clear more, open the smiley and choose **Clear my drawings** to remove your marks. The owner and moderators can also choose **Clear all drawings** and confirm. Clearing drawings leaves chat and annotations alone.
 
-Only DJs receive chat, annotations and drawings, even in a public room. In **B2B → Room settings**, the owner or a moderator can turn off **Allow DJ messages and drawings** for the room. Turn off **Show DJ messages and drawings** to hide popups and drawings on your own desk. You can still open the smiley to read the chat.
+Only DJs receive chat, pings, annotations and drawings, even in a public room. In **B2B → Room settings**, the owner or a moderator can turn off **Allow DJ messages and drawings** for the room. Turn off **Show DJ messages and drawings** to hide popups, pings and drawings on your own desk. You can still open the smiley to read the chat.
 
 ### Point to a control
 
@@ -88,7 +96,7 @@ Use **Other DJs’ decks on this computer** to set the amount of detail. **Auto*
 - Wait for **Ready** and press **Play**. Any later move to audio that someone in the room does not have yet waits for it: a click, a beat or phrase jump, a cue, a saved loop, a loop, an instant double, from the screen, pads, keys or a controller. The current passage goes on, and everyone sees a dashed marker at the target. The move then happens by itself, on the beat it would have been on. Linked decks move together.
 - A beat jump adds to the one that waits: +16 and +16 is +32. Any other move replaces it. Pause, eject, scratching or a load cancels it. **Cue** stops a playing deck at once, and only the return waits. A held cue preview that you let go in time stays silent.
 - After two seconds the move no longer happens by itself and the marker stands still. Press the same button again or click the marker. A move on a stopped deck has no deadline. Pressing **Play** starts the two-second wait.
-- A track from another DJ starts as an outline. Its full waveform follows within moments, from the playhead outwards, while most of the sound is still on its way. With someone on 0.8.6 or older, each part fills in as its sound arrives.
+- A track from another DJ starts as an outline. Its full waveform follows within moments, from the playhead outwards, while most of the sound is still on its way.
 - The thin blue strip on the overview shows audio shared by active DJs. The separate stem strip shows local preparation. A jump needs a little audio on either side of the destination. Scratching stops where the audio ends.
 - To hear deck 2 privately, bring its channel fader down and light its headphone button. Check the separate output first. The first kick stays out of the master. When you're ready, raise the channel fader and swap the lows.
 - New rooms let all admitted DJs control the decks. Only the owner can turn off **Let all DJs control every deck** in **Room settings**. This setting gives spectators no additional controls. Moving a fader or transport leaves the assigned DJ in place.
@@ -205,7 +213,7 @@ The Selecta website plays a room in a desktop browser, from the public list or w
 
 When the room code changes, a listener who joined with the code follows the room to the new one. If their connection drops at the same time, the room keeps their place for four seconds so the same page can catch up. The old code stops admitting new people immediately. If the page still can't reconnect after four tries, ask the host for the current code.
 
-A browser joins at the current moment instead of replaying the set so far. It tells the clock so in its hello, and the clock then admits it as soon as it has the audio around each playhead, about a second of transfer. A listener's mix stays close to the desktop's, not the same: Auto gain starts fresh. If the host's had lifted a quiet set, the browser starts quieter by up to that lift (6 dB by default) and catches up within about 15 seconds. If the host's was cutting, the browser starts without the cut. The rest of the mix matches within a second of joining, but for key lock and effect tails.
+A browser joins at the current moment instead of replaying the set so far. It tells the clock so in its hello, and the clock then admits it as soon as it has the audio around each playhead, about a second of transfer. A listener's mix stays close to the desktop's, not the same: Auto gain starts fresh. If the host's had lifted a quiet set, the browser starts quieter by up to that lift (2 dB by default) and catches up within about 15 seconds. If the host's was cutting, the browser starts without the cut. Upward compression catches up within two seconds. The rest of the mix matches within a second of joining, but for key lock and effect tails.
 
 A browser DJ joins the same way. Once live, it asks the clock for the room's older moves, a few at a time. When it also has the whole tracks on the decks, it mixes the set again behind the mix it plays, at three times the speed, and takes over with a 5 ms fade. From then on it has the room's mix, as a desktop DJ has. If a track leaves the decks before its download is complete, the browser begins again with the oldest track still loaded. Both mixes together take at most two thirds of the audio thread's time: a slow computer needs longer, and one that can't mix faster than the room plays keeps the close mix. The browser's sound can still differ from the desktop's in the last bits: its maths functions are not those of Windows.
 
@@ -242,6 +250,7 @@ If the clock computer goes offline there is no automatic move to a second comput
 Every clock writes to **selecta.log** in its computer’s [Logs folder](manual.md#when-something-goes-wrong), also after the app that started it has closed. A room therefore has its full story in one file, on the computer that led it. Lines call people by role, such as `Dj(2)`, never by name, code or address. The clock’s lines begin with its own number, such as `room 4312.1:`, because two rooms can write to one file and each counts its people from `Dj(1)`.
 
 - Once a minute, and at each pause, refused press or drop, there is one line per person: round trip, seconds of audio held ahead on each playing deck, and the pages sent to them and requested from them. The speed counts only the time when pages were queued, without the round trip, and is left out if that was too short.
+- A deck pauses for everyone only before sound that has not reached the room's clock. When a DJ is late with sound the clock has, that DJ hears a gap and the music goes on for everyone else.
 - A pause, a refused press or a deck that waits over a second says which page was missing, and whether it was stuck at the supplier or on the way to a receiver. A page on the way can be held up at either end: the clock computer’s own upload carries every page. If the page only just reached the clock, the line says how long the supplier took. A held control makes one report a second.
 - A join says how long it took, how many pages arrived first and the size of the move history.
 - A burst of loads and fader moves does not end a link. While messages wait to leave, a newer fader position replaces the waiting one and an ejected track takes its pages with it. Moves the room accepted all arrive, in order. A link ends after three seconds of silence, after ten seconds in which nothing gets through, when a move has waited more than ten seconds although the link still moves, or when over 32 MB of room messages or 8 MB of audio wait. The last two are logged as too far behind. The app then connects again and joins at the current time, so one slow connection can't hold up the room's loads for long. While someone joins, the set so far may take as long as it needs, and what waited behind it has ten seconds to catch up.

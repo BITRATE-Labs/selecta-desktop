@@ -873,6 +873,15 @@ main[data-pane-rows][data-pane-rows] {
   max-width: 22%;
   flex-shrink: 2;
 }
+.song .mixNote {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
 .song .copyCount {
   margin-left: 0.35em;
   color: var(--muted);
@@ -947,9 +956,11 @@ main[data-pane-rows][data-pane-rows] {
   display: inline-grid;
   place-items: center;
   flex: none;
-  align-self: stretch;
-  width: min(var(--row-height), 24px);
+  /* Its hover box stays clear of the title, the marks and the row's edges. */
+  width: min(var(--row-height) - 4px, 22px);
+  height: min(var(--row-height) - 4px, 22px);
   min-height: 0;
+  margin-inline: 5px;
   padding: 0;
   color: var(--muted);
   opacity: 0;
@@ -1004,13 +1015,6 @@ main[data-pane-rows][data-pane-rows] {
   color: var(--accent);
   border: 1px solid var(--line);
 }
-.songs .resetResults button.muted {
-  color: var(--muted);
-}
-.songs .resetResults button:disabled {
-  opacity: 1;
-  background: transparent;
-}
 .songs .trackFooter {
   display: contents;
 }
@@ -1043,6 +1047,7 @@ main[data-pane-rows][data-pane-rows] {
   gap: 8px;
 }
 dialog.libraryMenu {
+  outline: 0;
   position: fixed;
   z-index: 100;
   inset: auto;
@@ -1155,19 +1160,6 @@ dialog.libraryMenu {
   font-size: 1.2rem;
   cursor: pointer;
   padding: 6px;
-}
-.trackOptions dl {
-  user-select: text;
-  font-size: 1.2rem;
-  padding: 6px;
-  display: grid;
-  gap: 5px;
-}
-.trackOptions dt {
-  color: var(--muted);
-}
-.trackOptions dd {
-  overflow-wrap: anywhere;
 }
 .xmlSetup p,
 .cueList p {
@@ -1667,6 +1659,42 @@ dialog:has(.duplicateTracks) {
 .libraryMenu .trackOptions button.bare[data-load] {
   color: var(--color);
 }
+.trackOptions kbd {
+  margin-left: auto;
+}
+.trackOptions > .reactionBar {
+  padding-bottom: 7px;
+}
+.deckRows {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid #333c4a;
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+}
+.deckPick {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 27px;
+  padding: 0 7px;
+  font-size: 1.2rem;
+  font-weight: 550;
+  color: #c3ccda;
+}
+.deckPick > span {
+  flex: 1;
+  margin-left: 4px;
+}
+.trackOptions .deckPick button {
+  flex: none;
+  width: 24px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
 .trackOptions button[data-load] b {
   background: var(--color);
   color: #071017;
@@ -1973,5 +2001,8 @@ div.keyPicker button:focus-visible {
   unicode-bidi: plaintext;
 }
 .referenceMatches button > span:last-child {
+  color: var(--accent);
+}
+button.bare[data-id="add-playing"][data-done] {
   color: var(--accent);
 }

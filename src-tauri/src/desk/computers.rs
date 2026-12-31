@@ -133,6 +133,8 @@ enum Reply {
     Open {
         frames: usize,
         bins: usize,
+        #[serde(default)]
+        loudness: Option<f32>,
     },
     /// The audio follows.
     Page,

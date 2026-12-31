@@ -32,7 +32,23 @@ const queries = new Map([
         "offset?, limit? Running set and queue, or heard passages with optional track.",
     },
   ],
+  [
+    "mixes",
+    {
+      actions: ["list"],
+      fields:
+        "track?, favorite?:boolean, offset?, limit? Mixes the DJ marked, newest first.",
+    },
+  ],
   ["schedule", { actions: ["list"], fields: "Scheduled mixer moves." }],
+  [
+    "transition",
+    {
+      actions: ["plan", "show", "list"],
+      fields:
+        "Work out a transition in bars without changing the desk. plan: decks:[{deck,track?,meet?,enter?,leave?,fader?,low?,mid?,high?}], moves:[{deck,control,to,bar,bars?}], lead?, name?. Bar 0 is the moment the drops meet. show: name?.",
+    },
+  ],
   [
     "drops",
     {
@@ -109,8 +125,8 @@ const organize = new Set([
 const confirmSettings = new Set([
   "agent",
   "view.agentMoves",
-  "assistant-control",
-  "assistant-audio",
+  "assistant",
+  "assistant.audio",
   "live_eject",
   "solo_fader",
   "stem_cache",
@@ -147,6 +163,7 @@ export function automatic(
       "bass_swap",
       "auto_mix",
       "schedule",
+      "transition",
       "live",
     ].includes(tool);
   }
@@ -154,6 +171,15 @@ export function automatic(
   return routineChange(tool, args);
 }
 
+const routine = new Map([
+  // Undo restores these. A bulk removal is proposed as a deletion.
+  ["marker", ["add", "move", "remove", "undo"]],
+  ["mixes", ["favorite", "unfavorite"]],
+  ["friend", ["request", "accept", "copy_link"]],
+  ["transfer", ["upload", "download", "pause", "resume", "unfollow"]],
+  ["cloud_playlists", ["sync"]],
+  ["transition", ["save"]],
+]);
 function routineChange(tool: string, args: Args) {
   const action = typeof args.action === "string" ? args.action : "";
   switch (tool) {
@@ -162,25 +188,15 @@ function routineChange(tool: string, args: Args) {
     case "metadata":
     case "set_drop":
       return true;
-    case "marker":
-      return ["add", "move"].includes(action);
     case "playlist":
       return organize.has(action);
     case "setting":
       return (
         typeof args.key === "string" && !confirmSettings.has(args.key.trim())
       );
-    case "friend":
-      return ["request", "accept", "copy_link"].includes(action);
     case "friend_access":
       return action === "set" && args.mode === "off";
-    case "transfer":
-      return ["upload", "download", "pause", "resume", "unfollow"].includes(
-        action,
-      );
-    case "cloud_playlists":
-      return action === "sync";
     default:
-      return false;
+      return routine.get(tool)?.includes(action) ?? false;
   }
 }

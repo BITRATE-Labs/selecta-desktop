@@ -25,7 +25,9 @@ const remote = (n, more = {}) =>
 function dry(songs, entries = []) {
   const jobs = [],
     edits = [],
-    lists = [];
+    lists = [],
+    skips = [],
+    looks = { count: 0 };
   const ctl = new globalThis.AbortController();
   const shelf = { complete: true, folders: [{ owner: null, entries }] };
   const work = {
@@ -33,7 +35,7 @@ function dry(songs, entries = []) {
     message: () => {},
     change: async (edit) => edits.push(edit),
     read: async () => ({ songs, demos: [hash(8)], practice: [hash(9)] }),
-    list: async () => shelf,
+    list: async () => (looks.count++, shelf),
     resolve: async (id) => (id === "rb:1" ? hash(1) : ""),
     transfer: async (job) => {
       jobs.push(job);
@@ -41,12 +43,21 @@ function dry(songs, entries = []) {
         entries.push(remote(parseInt(id, 16), { here: true }));
       for (const row of entries)
         if (job.entries?.includes(row.entry)) row.here = true;
-      return { transfers: [] };
+      return {
+        transfers: (job.ids ?? job.entries).map((key) => ({
+          key,
+          step: "done",
+        })),
+      };
     },
     lists: () => ["a", "b", "c"].map((key) => ({ key, ids: [] })),
-    follow: async (keys) => lists.push(...keys),
+    follow: async (keys) => {
+      lists.push(...keys);
+      return { skipped: [], uploaded: false };
+    },
+    skipped: (rows) => skips.push(rows),
   };
-  return { jobs, lists, edits, work, shelf, ctl };
+  return { jobs, lists, edits, work, shelf, ctl, skips, looks };
 }
 test("Vault displays eligible files in this batch separately from tracks to check", async () => {
   const { work, jobs } = dry(
@@ -155,7 +166,7 @@ test("pausing or switching accounts cancels pending writes; an incomplete listin
   assert.deepEqual(x.jobs, []);
   x.work.transfer = async () => ({ transfers: [] });
   x.shelf.complete = false;
-  await assert.rejects(reconcile(plan, x.work), /unavailable/);
+  await assert.rejects(reconcile(plan, x.work), /partial list/);
   assert.deepEqual(x.edits, []);
   x.work.read = async () => {
     x.ctl.abort();
@@ -164,14 +175,37 @@ test("pausing or switching accounts cancels pending writes; an incomplete listin
   await assert.rejects(reconcile(plan, x.work), (e) => e.name === "AbortError");
   assert.deepEqual(x.edits, []);
 });
-test("whole library does not claim success for files omitted by the queue", async () => {
+test("files left out are named without a problem, and an idle look lists the Vault once", async () => {
   const x = dry([file(1), file(2)]);
-  x.work.transfer = async () => ({ transfers: [] });
-  await assert.rejects(
-    reconcile({ ...emptyPlan, whole: true }, x.work),
-    /2 unavailable/,
-  );
+  const skipped = [
+    { id: hash(1), name: "One", reason: "long" },
+    { id: hash(2), name: "Two", reason: "format" },
+  ];
+  x.work.transfer = async () => ({ transfers: [], skipped });
+  // A followed playlist can leave out the same file again.
+  x.work.follow = async () => ({ skipped: [skipped[0]], uploaded: false });
+  await reconcile({ ...emptyPlan, whole: true }, x.work);
+  assert.deepEqual(x.skips, [skipped]);
   assert.deepEqual(x.edits, []);
+  assert.equal(x.looks.count, 1);
+});
+test("a finished upload lists the Vault once more, whoever sent it", async () => {
+  const plan = { ...emptyPlan, whole: true };
+  const x = dry(Array.from({ length: 1200 }, (_, i) => file(i + 100)));
+  await reconcile(plan, x.work);
+  assert.deepEqual([x.jobs.length, x.looks.count], [3, 2]);
+  const y = dry([file(1)], [remote(1)]);
+  y.work.follow = async () => ({ skipped: [], uploaded: true });
+  await reconcile(plan, y.work);
+  assert.deepEqual([y.jobs.length, y.looks.count], [0, 2]);
+});
+test("a file that cannot be found is named, and a download that has gone counts as unavailable", async () => {
+  const x = dry([{ id: "rb:9", artist: "Ana", title: "Rain" }]);
+  const plan = { ...emptyPlan, whole: true, downloads: ["gone"] };
+  await assert.rejects(reconcile(plan, x.work), /2 unavailable/);
+  assert.deepEqual(x.skips, [
+    [{ id: "rb:9", name: "Ana - Rain", reason: "missing" }],
+  ]);
 });
 
 test("a session pause holds checks between files and preserves the next file", async (t) => {
@@ -248,6 +282,28 @@ test("folders overlap without collapsing different files, the local edit takes p
   assert.equal(
     vaultRows(rows, local, "folder-0").items.get(hash(1)).vaultEntry,
     "shared",
+  );
+});
+
+test("only a track shared on its own can be taken off the list, before and after a download", () => {
+  const shelf = readVault({
+    complete: true,
+    folders: [
+      {
+        name: "Shared tracks",
+        owner: "Member",
+        entries: [
+          remote(1, { share: "g1" }),
+          remote(2, { share: "g2", here: true }),
+          remote(3),
+        ],
+      },
+    ],
+  });
+  const view = vaultRows(shelf.folders, new Map([[hash(2), file(2)]]), "all");
+  assert.deepEqual(
+    [1, 2, 3].map((n) => view.items.get(hash(n)).vaultShare),
+    ["g1", "g2", undefined],
   );
 });
 

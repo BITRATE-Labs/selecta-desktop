@@ -386,6 +386,7 @@ impl Coordinator {
             }
             let mut ready = Change::new(i, Op::Ready, len as f64).on(&d);
             ready.marks = d.first_grid(self.lib.first_grid(d.id));
+            ready.match_gain = self.lib.match_gain(c);
             self.commit(Actor::System, ready, None)?;
         }
         Ok(())

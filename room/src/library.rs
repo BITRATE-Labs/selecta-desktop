@@ -33,12 +33,16 @@ pub(super) struct Interest(Arc<AtomicBool>);
 pub(super) struct LoadJob {
     pub id: Id,
     interest: Weak<AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    asked: std::time::Instant,
 }
 impl Interest {
     pub fn job(&self, id: Id) -> LoadJob {
         LoadJob {
             id,
             interest: Arc::downgrade(&self.0),
+            #[cfg(not(target_arch = "wasm32"))]
+            asked: std::time::Instant::now(),
         }
     }
 }
@@ -54,7 +58,18 @@ impl LoadJob {
         self.interest.strong_count() != 0
     }
     pub fn prepare(&self, library: &Library) -> Result<Arc<Clip>> {
-        library.load_while(self.id, &|| self.current())
+        #[cfg(not(target_arch = "wasm32"))]
+        let begun = std::time::Instant::now();
+        let clip = library.load_while(self.id, &|| self.current())?;
+        // How long loads take in real use. Nothing about the track but its length.
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::log(format!(
+            "load: {} s of sound after {} ms, {} ms of them queued",
+            clip.frames() / RATE as usize,
+            self.asked.elapsed().as_millis(),
+            (begun - self.asked).as_millis()
+        ));
+        Ok(clip)
     }
 }
 
@@ -236,6 +251,12 @@ impl Library {
         let slot = self.drafts.lock().get(&id)?.clone();
         let result = slot.get()?.as_ref()?;
         result.grid_on(self.entries.read().get(&id)?)
+    }
+    /// What a deck that matches loudness gets with this track, if it is known.
+    pub fn match_gain(&self, clip: &Clip) -> Option<f32> {
+        clip.loudness()
+            .or_else(|| self.entries.read().get(&clip.id)?.loudness())
+            .map(loudness::gain)
     }
     pub fn load(&self, id: Id) -> Result<Arc<Clip>> {
         self.load_while(id, &|| true)

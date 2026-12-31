@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { complain } from "./api";
 import { on, type Flag } from "./flags";
+import { hasAssistant } from "./assistant/session";
 import {
   settings,
   rules,
@@ -15,7 +16,9 @@ export const desktop = "__TAURI_INTERNALS__" in window;
 const byKey = new Map(settings.map((x) => [x.key, x]));
 export const label = (key: string) => byKey.get(key)?.label ?? key;
 export const shown = (x: Setting) =>
-  (desktop || !x.desktop) && (!x.flag || on(x.flag as Flag));
+  (desktop || !x.desktop) &&
+  (!x.flag || on(x.flag as Flag)) &&
+  (!x.invited || hasAssistant());
 export const has = (key: string) => shown(byKey.get(key)!);
 
 /** One setting on the page. `id` lists its keys; the first names it for
