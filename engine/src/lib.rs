@@ -5,6 +5,7 @@ pub use beat_fx::BeatFx;
 pub mod color;
 pub use color::ColorFx;
 pub mod demo;
+pub mod loudness;
 pub mod mix;
 pub mod phrases;
 pub mod predict;

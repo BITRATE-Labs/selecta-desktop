@@ -132,6 +132,8 @@ impl Midi {
         }
         let input = MidiInput::new("Selecta port list")?;
         let output = MidiOutput::new("Selecta feedback list")?;
+        // A HID controller is one device for its controls and its lights.
+        let kontrols = super::runtime::kontrols();
         let inputs = input
             .ports()
             .into_iter()
@@ -141,6 +143,7 @@ impl Midi {
                     label: input.port_name(&p).ok()?,
                 })
             })
+            .chain(kontrols.iter().cloned())
             .collect();
         let outputs = output
             .ports()
@@ -151,6 +154,7 @@ impl Midi {
                     label: output.port_name(&p).ok()?,
                 })
             })
+            .chain(kontrols.iter().cloned())
             .collect();
         Ok(Choices {
             inputs,

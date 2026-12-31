@@ -22,6 +22,9 @@ struct Head {
     pos: f64,
     speed: f64,
     remaining: u32,
+    /// Mixer frames until a stop that is already planned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stops: Option<u64>,
     loop_in: f64,
     loop_out: f64,
     starts: u32,
@@ -128,10 +131,19 @@ impl Core {
     }
     pub fn motion(&self) -> Option<Motion> {
         let mode = self.mode.try_lock()?;
+        let mut stops = [None; DECKS];
         let (at, board, levels, review, seeks) = match &*mode {
             Mode::Active(session) => {
                 let live = session.live.try_lock()?;
-                (live.mix.frame, live.mix.board, live.mix.levels, None, None)
+                let mix = &live.mix;
+                for e in mix.pending() {
+                    for (stop, d) in stops.iter_mut().zip(&e.board.decks) {
+                        if stop.is_none() && !d.playing {
+                            *stop = Some(e.at.saturating_sub(mix.frame));
+                        }
+                    }
+                }
+                (mix.frame, mix.board, mix.levels, None, None)
             }
             Mode::Review(_, player) => {
                 let (history, cursor, playing, seeks) = {
@@ -164,6 +176,7 @@ impl Core {
                     0.
                 },
                 remaining: d.jog.frames,
+                stops: stops[i].filter(|_| d.playing),
                 loop_in: if regular { d.loop_in } else { 0. },
                 loop_out: if regular { d.loop_out } else { 0. },
                 starts: d.starts,

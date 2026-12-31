@@ -8,11 +8,15 @@ pub mod feedback;
 pub mod flx10;
 mod flx4;
 mod flx6;
+mod kontrol;
+mod numark;
 mod profile;
 #[cfg(test)]
 mod tests_ddj;
 #[cfg(test)]
 mod tests_denon;
+#[cfg(test)]
+mod tests_numark;
 #[cfg(test)]
 mod tests_xdj_az;
 mod xdj_az;

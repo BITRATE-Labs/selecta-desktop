@@ -57,6 +57,10 @@ pub(super) trait Source: Send + Sync + 'static {
     fn state(&self, prev: &mut Value);
     fn wave(&self, id: Id) -> Option<Vec<u8>>;
     fn cover(&self, id: Id) -> Option<Vec<u8>>;
+    /// The public logo or picture of a DJ on stage.
+    fn dj(&self, _logo: &str) -> Option<crate::services::Picture> {
+        None
+    }
     /// Master spectrum, 30 third-octave bands in dB. Only read when a page
     /// asks for it: the engine tap has one reader at a time. `heard` is where
     /// this reader stopped, so the short sound rows follow on from it.
@@ -576,7 +580,7 @@ impl Desk {
             if !enable {
                 ensure!(
                     !slot.as_ref().is_some_and(|s| s.direct.is_some()),
-                    "Stop the VRCDN stream first."
+                    "Stop the stream first."
                 );
                 slot.take();
             } else if let Some(link) = slot.as_mut() {
@@ -730,6 +734,7 @@ impl Source for Desk {
     fn state(&self, prev: &mut Value) {
         self.update_stage_mix(prev);
         self.visuals.write_links(prev, || self.stage_listing());
+        self.visuals.write_djs(prev);
     }
     fn wave(&self, id: Id) -> Option<Vec<u8>> {
         self.waveform(id).ok()
@@ -737,6 +742,9 @@ impl Source for Desk {
     fn cover(&self, id: Id) -> Option<Vec<u8>> {
         let row = self.lib.lookup(id).ok()?;
         crate::art::cover(&row.path, crate::art::Size::Stage)
+    }
+    fn dj(&self, logo: &str) -> Option<crate::services::Picture> {
+        self.services.dj_logo(&visuals::profile_of(logo)?)
     }
     /// The headphone analyser takes priority. The renderer can use deck
     /// waveform data until the master tap is available again.

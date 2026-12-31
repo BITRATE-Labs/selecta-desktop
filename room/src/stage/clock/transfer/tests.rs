@@ -5,6 +5,8 @@ mod health_tests;
 mod load_tests;
 #[path = "playing_seek_tests.rs"]
 mod playing_seek_tests;
+#[path = "studio_tests.rs"]
+mod studio_tests;
 #[path = "test_guests.rs"]
 mod test_guests;
 #[path = "test_room.rs"]
@@ -140,6 +142,7 @@ fn revised_edit_and_seek_preempt_stale_audio_without_arming_play() -> Result<()>
             peaks: vec![],
             audio: None,
             grid: None,
+            match_gain: None,
         },
     )?;
     act(&mut c, OWNER, 0, Op::Seek, 24. * PAGE as f64)?;
@@ -832,7 +835,7 @@ fn shared_load_requires_matching_consent_and_keeps_requester_in_control() {
     let mut c = room();
     let id = Id([44; 32]);
     assert!(c.command(OWNER, approve(1, 1, id)).is_err());
-    c.command(FRIEND, Msg::LibraryRequest(OWNER, 1, id, 0))
+    c.command(FRIEND, Msg::LibraryRequest(OWNER, 1, id, 0, true))
         .unwrap();
     assert!(c.command(OWNER, approve(2, 0, id)).is_err());
     assert!(c.command(OWNER, approve(3, 1, Id([45; 32]))).is_err());
@@ -849,20 +852,29 @@ fn shared_load_requires_matching_consent_and_keeps_requester_in_control() {
         grid: 960.,
         ..Default::default()
     });
+    c.cache
+        .get_mut(&key)
+        .unwrap()
+        .spec
+        .as_mut()
+        .unwrap()
+        .match_gain = Some(1.25);
     publish(&mut c, key, 0..12).unwrap();
+    // Its loudness too, because the requester matches it.
+    assert_eq!(c.board.decks[1].match_gain, Some(1.25));
     assert_eq!(c.board.tempo(1), Some(174.));
     assert_eq!(c.board.decks[1].has_grid, Some(true));
     assert!(c.command(OWNER, approve(5, 1, id)).is_err());
     c.settings.open_control = false;
     assert!(
-        c.command(OWNER, Msg::LibraryRequest(FRIEND, 1, id, 1))
+        c.command(OWNER, Msg::LibraryRequest(FRIEND, 1, id, 1, true))
             .is_err()
     );
-    c.command(FRIEND, Msg::LibraryRequest(OWNER, 0, id, 0))
+    c.command(FRIEND, Msg::LibraryRequest(OWNER, 0, id, 0, true))
         .unwrap();
     select(&mut c, FRIEND, 0, 46).unwrap();
     assert!(c.command(OWNER, approve(6, 0, id)).is_err());
-    c.command(FRIEND, Msg::LibraryRequest(OWNER, 2, id, 0))
+    c.command(FRIEND, Msg::LibraryRequest(OWNER, 2, id, 0, true))
         .unwrap();
     c.now += 30 * RATE as u64;
     assert!(c.command(OWNER, approve(7, 2, id)).is_err());

@@ -1,4 +1,9 @@
-import { parseLayout, type Zone } from "./stage-layout.ts";
+import {
+  impliesDjs,
+  parseLayout,
+  streamDjs,
+  type Zone,
+} from "./stage-layout.ts";
 import {
   addMark,
   addRoomCode,
@@ -9,7 +14,7 @@ import {
 import type { Inventory, VisualScene } from "./visual-show.ts";
 
 type Layer = VisualScene["zones"][number];
-type Switch = "room" | "waveforms" | "logo" | "ticker" | "startingSoon";
+type Switch = "room" | "waveforms" | "djs" | "logo" | "ticker" | "startingSoon";
 type Preset = "live" | "starting-soon";
 type Link = {
   available: boolean;
@@ -19,6 +24,7 @@ type Link = {
 const kinds = {
   room: "room-code",
   waveforms: "waveform",
+  djs: "djs",
   ticker: "last-track",
   startingSoon: "starting-soon",
   logo: "mark",
@@ -80,9 +86,20 @@ function bounds(
   return front ? screenRect(front, rect) : { rect };
 }
 
+// The top right of a screen, or all of a wide one.
+function djBounds(front: Zone | undefined, size: number[]) {
+  const w = front?.lw ?? size[0],
+    h = front?.lh ?? size[1];
+  const rect =
+    w > h * 2.6
+      ? [w * 0.03, h * 0.12, w * 0.94, h * 0.76]
+      : [w * 0.5, h * 0.05, w * 0.465, h * 0.45];
+  return front ? screenRect(front, rect) : { rect };
+}
+
 function addCaptionOrWave(
   layout: VisualScene,
-  key: "waveforms" | "ticker" | "startingSoon",
+  key: "waveforms" | "djs" | "ticker" | "startingSoon",
 ) {
   if (layout.zones.length >= 64) throw Error("Remove a layer first.");
   const { zones } = parseLayout(layout);
@@ -96,7 +113,9 @@ function addCaptionOrWave(
       ? "LastTrack"
       : key === "startingSoon"
         ? "StartingSoon"
-        : "Waveform";
+        : key === "djs"
+          ? "DJs"
+          : "Waveform";
   let id = base;
   for (let i = 1; zones.some((z) => z.id === id); i++) id = base + i;
   const ticker = key === "ticker",
@@ -105,7 +124,9 @@ function addCaptionOrWave(
     ? bounds(front, layout.size, 0.022, 0.044)
     : wave
       ? bounds(front, layout.size, 0.84, 0.32)
-      : bounds(front, layout.size, 0.5, 0.18);
+      : key === "djs"
+        ? djBounds(front, layout.size)
+        : bounds(front, layout.size, 0.5, 0.18);
   const layer: Layer = {
     id,
     content: kinds[key],
@@ -155,12 +176,18 @@ function showGroup(
   });
   return changed ? { ...layout, zones } : layout;
 }
+/** Give an older stream layout the DJ layer it already shows. */
+const withDjs = (layout: VisualScene): VisualScene =>
+  impliesDjs(layout)
+    ? { ...layout, djs: true, zones: [...layout.zones, streamDjs] }
+    : layout;
 function changeLayer(
   layout: VisualScene,
   key: Exclude<Switch, "logo">,
   on: boolean,
 ) {
   const matches = (z: Layer) => z.content === kinds[key];
+  if (key === "djs") layout = withDjs(layout);
   if (layout.zones.some(matches)) return showGroup(layout, matches, on);
   if (!on) return layout;
   return key === "room" ? addRoomCode(layout) : addCaptionOrWave(layout, key);
@@ -168,11 +195,11 @@ function changeLayer(
 
 export function scenePreset(layout: VisualScene, preset: Preset) {
   const live = preset === "live";
-  let next = changeLayer(layout, "startingSoon", !live);
+  let next = changeLayer(withDjs(layout), "startingSoon", !live);
   next = changeLayer(next, "waveforms", live);
   return showGroup(
     next,
-    (z) => credits(z) || z.content === "last-track",
+    (z) => credits(z) || z.content === "last-track" || z.content === "djs",
     live,
     true,
   );
@@ -210,6 +237,7 @@ export function sceneControls(
   const shown = {
     room: legacy ? !!link.code : layers.shown.has(kinds.room),
     waveforms: layers.shown.has(kinds.waveforms),
+    djs: impliesDjs(draft) || layers.shown.has(kinds.djs),
     logo: logoVisible(draft, logo, layers),
     ticker: layers.shown.has(kinds.ticker),
     startingSoon: layers.shown.has(kinds.startingSoon),

@@ -8,7 +8,8 @@ import { scene, chatControls } from "./assistant-fixture.mjs";
 
 const desk = await openDesk("assistant-align");
 const { install, e, until, shot, dispose, edge } = desk;
-const { q, click, send, done, confirm, boot, open } = chatControls(desk);
+const { q, click, send, done, confirm, boot, open, choose } =
+  chatControls(desk);
 const setup =
   scene +
   `
@@ -61,7 +62,6 @@ const setup =
   };
 }
 `;
-const auto = "[data-id=assistant-mode-auto]";
 const move = (args) => `tool("realign",${JSON.stringify(args)})`;
 const end = 'final("End of test")';
 const result = () => e("asked.at(-1).context.results.at(-1).result");
@@ -72,7 +72,7 @@ async function prepare(state = "", query = "") {
   await boot("member=align-" + ++member + "&decks=4" + query);
   await e(`{const decks=snap.view.board.decks;${state};snap.token++;0}`);
   await open();
-  await click(auto);
+  await choose("auto");
 }
 async function ask(question, ...steps) {
   const before = await e("writes.length");
@@ -253,7 +253,7 @@ try {
 
   // Ask every time still shows the move first. A swap during review stops it.
   await prepare("lay(100,100,99)");
-  await click("[data-id=assistant-mode-ask]");
+  await choose("ask");
   await send("smart sync 3", [move({ action: "smart", deck: 3 }), end].join());
   await until("!!" + q(confirm));
   assert.match(await e(q(".askConfirm") + ".innerText"), /Jump while playing/);
