@@ -1,4 +1,5 @@
 import { useId, useState, type CSSProperties, type ReactNode } from "react";
+import { Empty } from "./empty";
 import { DeckReact, ReactionPicker, type ReactTo } from "./reaction-picker";
 import "./listener-panel.css";
 
@@ -74,7 +75,11 @@ function Tracks({
 }) {
   return (
     <ul aria-label="Tracks on deck">
-      {!decks.some(Boolean) && <li>No tracks loaded yet.</li>}
+      {!decks.some(Boolean) && (
+        <li>
+          <Empty small icon="disc" name="No tracks loaded" />
+        </li>
+      )}
       {decks.map(
         (d, i) =>
           d && (

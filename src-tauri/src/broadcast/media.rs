@@ -26,7 +26,7 @@ pub(super) struct Clock {
     offset: f64,
 }
 impl Clock {
-    fn audio(&mut self, now: Instant) {
+    pub fn audio(&mut self, now: Instant) {
         if let Some(at) = self.at
             && now - at >= TICK
         {

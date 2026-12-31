@@ -3,7 +3,11 @@ import type { Keep } from "./selecta-vault";
 import { send } from "./api";
 import { startVault } from "./vault-state";
 import { Icon } from "./icons";
+import { SelectaMark } from "./selecta-mark";
+import { CloudThings } from "./cloud-pictures";
 import { browserMusic } from "./browser-music";
+import "./empty.css";
+import "./sign-in.css";
 
 export type Status = {
   configured: boolean;
@@ -12,8 +16,6 @@ export type Status = {
   scopes?: string[];
   /** Permissions this sign-in could still get. */
   more?: string[];
-  /** Kept on this computer until someone signs out. */
-  stays: boolean;
   pending: { code: string } | null;
   name?: string | null;
   member?: string | null;
@@ -56,12 +58,15 @@ export function SelectaSignIn({
   state,
   update,
   warn,
-  intro,
+  problem,
+  plain,
 }: {
   state: Status;
-  intro?: string;
   update: (next: Status) => void;
   warn: (problem: string) => void;
+  problem: string;
+  /** Under something the DJ was about to do: the button and the code only. */
+  plain?: boolean;
 }) {
   const [busy, work] = useState(false);
   const [copied, markCopied] = useState(false);
@@ -135,100 +140,86 @@ export function SelectaSignIn({
       work(false);
     }
   }
-  function approvalStatus() {
-    return (
-      <div className="selSignInStatus">
-        <span role="status" aria-live="polite">
-          {opened ? (
-            <>
-              <i />
-              Waiting for approval…
-            </>
-          ) : copied ? (
-            "Code copied"
-          ) : (
-            ""
-          )}
-        </span>
-        <button
-          className="bare"
-          data-id="selecta-cancel"
-          disabled={busy}
-          onClick={() => void act("cancel_sign_in")}
-        >
-          Cancel
-        </button>
-      </div>
-    );
-  }
-
-  if (code)
-    return (
-      <div className="selConnect" data-agent-secret>
-        <p>Paste this code in your browser to approve this computer.</p>
-        <div className="selCodeBox">
-          <output
-            className="selCode"
-            data-id="selecta-code"
-            aria-label="Sign-in code"
-            ref={output}
-          >
-            {code}
-          </output>
-          <button
-            className="bare"
-            data-id="selecta-copy"
-            aria-label="Copy code"
-            data-hint={copied ? "Copied" : "Copy code"}
-            disabled={busy}
-            onClick={() => void copyOrOpenCode(false)}
-          >
-            <Icon name={copied ? "check" : "copy"} size={18} />
-          </button>
-        </div>
-        {manual && (
-          <p className="selManual" role="alert">
-            Clipboard unavailable. Press Ctrl+C to copy the selected code, then
-            open your browser.
+  return (
+    <div className="signIn" data-agent-secret>
+      <div className="signInMain">
+        {!plain && (
+          <div className="signInBrand">
+            <SelectaMark />
+            <h2>Selecta Cloud</h2>
+          </div>
+        )}
+        {code && (
+          <div className="signInCode">
+            <output
+              data-id="selecta-code"
+              aria-label="Sign-in code"
+              ref={output}
+            >
+              {code}
+            </output>
+            <button
+              className="bare"
+              data-id="selecta-copy"
+              aria-label="Copy code"
+              data-hint={copied ? "Copied" : "Copy code"}
+              disabled={busy}
+              onClick={() => void copyOrOpenCode(false)}
+            >
+              <Icon name={copied ? "check" : "copy"} size={18} />
+            </button>
+          </div>
+        )}
+        {(problem || manual) && (
+          <p className="signInProblem" role="alert">
+            <Icon name="warning" size={16} />
+            {problem || "Clipboard unavailable · Ctrl+C"}
           </p>
         )}
-        <button
-          className={opened ? "selContinue" : "selContinue primary"}
-          data-id={manual ? "selecta-manual" : "selecta-page"}
-          disabled={busy}
-          onClick={() => void copyOrOpenCode(true, !manual)}
-        >
-          {manual
-            ? "Open browser"
-            : opened
-              ? "Copy + reopen browser"
-              : "Copy + open browser"}
-          <Icon name="outbound" size={16} />
-        </button>
-        {approvalStatus()}
+        {code ? (
+          <div className="signInButtons">
+            <button
+              className={opened ? "" : "primary"}
+              data-id={manual ? "selecta-manual" : "selecta-page"}
+              disabled={busy}
+              onClick={() => void copyOrOpenCode(true, !manual)}
+            >
+              {manual ? "Open browser" : "Copy and open browser"}
+              <Icon name="outbound" size={16} />
+            </button>
+            <button
+              className="bare"
+              data-id="selecta-cancel"
+              disabled={busy}
+              onClick={() => void act("cancel_sign_in")}
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <div className="signInButtons">
+            <button
+              className="primary"
+              data-id="selecta-connect"
+              disabled={busy}
+              onClick={() => void act("sign_in")}
+            >
+              {plain ? "Sign in to Selecta" : "Sign in"}
+            </button>
+          </div>
+        )}
+        {code && (
+          <span className="signInWaiting" role="status">
+            {opened && (
+              <>
+                <i className="busyRing" />
+                Waiting for approval…
+              </>
+            )}
+          </span>
+        )}
       </div>
-    );
-  return (
-    <div className="selConnect" data-agent-secret>
-      <p>
-        {intro ??
-          "Connect your playlists and Vault to this computer. You’ll get a code to enter in your browser."}
-      </p>
-      <button
-        className="selContinue primary"
-        data-id="selecta-connect"
-        disabled={busy}
-        onClick={() => void act("sign_in")}
-      >
-        {busy ? "Getting your code…" : "Sign in to Selecta"}
-        <Icon name="arrow" size={15} />
-      </button>
-      {!state.stays && (
-        <small>
-          <Icon name="lock" size={14} />
-          You’ll sign out when Selecta closes.
-        </small>
-      )}
+      {!plain && !code && <CloudThings />}
     </div>
   );
 }

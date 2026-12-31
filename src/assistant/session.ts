@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { validFindings } from "./findings";
 import type { Status } from "../selecta-account";
 import { send } from "../api";
+import { developmentBuild } from "../flags";
 import { localStorage } from "../window-storage";
 import { check, type Exchange, type Request, type Response } from "./turn";
 
@@ -9,6 +10,9 @@ type Session = { member: string; scopes: string[] };
 let session: Session | undefined;
 /** Invited, but this sign-in doesn't allow Ask yet. */
 let offer: string | undefined;
+/** A development build has a way to Ask in every state. Ask is by invitation,
+ * so a release shows it only to those who have it. */
+let signIn = false;
 const listeners = new Set<() => void>();
 function subscribe(fn: () => void) {
   listeners.add(fn);
@@ -28,15 +32,21 @@ function chatMember(info?: Status, scopes = info?.scopes) {
 }
 export function assistantSession(info?: Status) {
   const member = chatMember(info);
-  const offered = member ? undefined : chatMember(info, info?.more ?? []);
+  const every = developmentBuild();
+  const offered = member
+    ? undefined
+    : chatMember(info, every ? ["agent:chat"] : (info?.more ?? []));
+  const out = every && info?.configured === false && !info.lab;
   const scopes = info?.scopes ?? [];
   if (
     offer === offered &&
+    signIn === out &&
     session?.member === member &&
     (!member || session?.scopes.join() === scopes.join())
   )
     return;
   offer = offered;
+  signIn = out;
   session = member ? { member, scopes: [...scopes] } : undefined;
   for (const fn of listeners) fn();
 }
@@ -46,6 +56,8 @@ export const useAssistantSession = () =>
   useSyncExternalStore(subscribe, () => session);
 export const useAssistantOffer = () =>
   useSyncExternalStore(subscribe, () => offer);
+export const useAssistantSignIn = () =>
+  useSyncExternalStore(subscribe, () => signIn);
 export function account(owner: Session, signal: AbortSignal) {
   const valid = () => {
     check(signal);

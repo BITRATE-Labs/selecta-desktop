@@ -67,7 +67,12 @@ export async function checkSceneControls({ suite, desk, open, asked, says }) {
     '[...document.querySelectorAll(".vjMix li b")].some(b=>b.textContent==="Starting soon")',
   );
   await sceneList({ suite, desk, click, key });
-  // The offer to undo stands over the switches for a while.
+  // The offer to undo stands over the switches until the mouse has left it.
+  await suite.call("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: 5,
+    y: 5,
+  });
   await expect('!document.querySelector("[data-id=undo]")');
   await click('[data-agent="visuals.layout"]');
   await expect('document.querySelectorAll(".vjSceneControls").length===1');
@@ -106,6 +111,44 @@ export async function checkSceneControls({ suite, desk, open, asked, says }) {
     waves.map((z) => z.rect),
   );
   same(changes().length, 1);
+
+  // One press puts a scene on air, but never the DJ's face.
+  const face = {
+    ...{ id: "Face", content: "webcam", inset: 0, overlay: true },
+    rect: [900, 40, 320, 180],
+  };
+  const { revision, items } = desk.savedLayouts;
+  desk.savedLayouts = {
+    revision: revision + 1,
+    items: [
+      ...items,
+      {
+        id: "layout-" + (revision + 1),
+        name: "Face",
+        venue: "simple",
+        layout: { ...live, zones: [base, face] },
+      },
+    ],
+  };
+  await open(1366, 768);
+  const press = (n) =>
+    suite.call("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      ...{ key: "!", code: "Digit" + n, modifiers: 8 },
+    });
+  const shown = await says("take", () => press(1));
+  same(
+    shown.layout.zones.length,
+    desk.savedLayouts.items[0].layout.zones.length,
+  );
+  const before = changes().length;
+  await e(
+    'window.dispatchEvent(new CustomEvent("visual-action",{detail:"visuals.scene-3"}))',
+  );
+  await expect(
+    'document.querySelector(".vjSwitch .vjTake")?.textContent==="Take & show webcam"',
+  );
+  same(changes().length, before);
 }
 
 /** Add, rename, reorder, duplicate, update and delete, each as the desk hears it. */

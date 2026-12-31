@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Empty } from "./empty";
 import { send } from "./api";
 import { pollAccount, type Status } from "./selecta-account";
 import "./selecta.css";
@@ -7,12 +8,16 @@ const patience = 10 * 60_000;
 /** Adds permissions to the sign-in in use. The click that counts is the one in
  * the member's browser. Closing this only stops waiting for it. */
 export function AllowMore({
-  text,
+  name,
+  note,
+  small,
   scopes,
   done,
   warn,
 }: {
-  text: string;
+  name: string;
+  note?: string;
+  small?: boolean;
   scopes: string[];
   done: (next: Status) => void;
   warn: (problem: string) => void;
@@ -66,9 +71,13 @@ export function AllowMore({
   }
   return (
     <div className="allowMore" data-agent-secret>
-      <p>{text}</p>
-      <div>
-        <span role="status">{waiting && "Waiting for your browser…"}</span>
+      <Empty
+        icon="lock"
+        small={small}
+        state={waiting && "busy"}
+        name={waiting ? "Waiting for your browser…" : name}
+        note={!waiting && note}
+      >
         <button
           type="button"
           className={waiting ? "" : "primary"}
@@ -77,7 +86,7 @@ export function AllowMore({
         >
           {waiting ? "Cancel" : "Allow in browser"}
         </button>
-      </div>
+      </Empty>
     </div>
   );
 }
@@ -88,12 +97,15 @@ const areas = {
   playlists: "playlists",
   friends: "friends",
 };
-/** What this sign-in lacks besides Ask, which has its own place on the desk. */
+/** What this sign-in lacks besides Ask, which has its own place on the desk.
+ * One line above what does work, or in place of a tab it can't open. */
 export function AllowRest({
   more = [],
+  whole,
   ...rest
 }: {
   more?: string[];
+  whole: boolean;
   done: (next: Status) => void;
   warn: (problem: string) => void;
 }) {
@@ -104,11 +116,10 @@ export function AllowRest({
   if (!names.length) return null;
   return (
     <AllowMore
-      text={
-        "This sign-in doesn’t have full access to your " +
-        new Intl.ListFormat("en-GB").format(names) +
-        "."
+      name={
+        "No full access to your " + new Intl.ListFormat("en-GB").format(names)
       }
+      small={!whole}
       scopes={scopes}
       {...rest}
     />

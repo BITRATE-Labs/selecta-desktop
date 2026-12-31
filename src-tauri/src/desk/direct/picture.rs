@@ -4,7 +4,7 @@ use super::*;
 use crate::broadcast::{Block, Broadcast, Status, Target, overall};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use profiles::Profile;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 const NO_ENCODER: &str =
@@ -243,6 +243,7 @@ impl Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn the_native_check_disarms_a_stalled_start_without_a_status_request() {

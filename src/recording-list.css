@@ -29,14 +29,13 @@ dialog:has(> .popHead > .recordingsHeading) > .popScroll {
   gap: 8px;
   margin-left: auto;
 }
-.popHead:has(.recordingsHeading) + .popScroll > .bad,
-.recordingsEmpty {
+.popHead:has(.recordingsHeading) + .popScroll > .bad {
   margin: 0;
   padding: 10px 24px;
 }
-.recordingsEmpty {
-  color: var(--muted);
-  font-size: 1.3rem;
+.popHead:has(.recordingsHeading) + .popScroll:has(> .emptyState) {
+  display: flex;
+  flex-direction: column;
 }
 .recordingsHeading {
   display: flex;

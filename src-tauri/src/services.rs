@@ -29,9 +29,10 @@ thread_local! {
     pub(crate) static NEXT: std::cell::RefCell<Option<Services>> = const { std::cell::RefCell::new(None) };
 }
 impl Services {
-    /// `keep` allows a saved sign-in. Portable and rehearsal copies never
-    /// leave one behind.
-    pub fn new(root: &Path, scenario: &str, keep: bool) -> Self {
+    /// The sign-in is kept beside the library, in a portable copy too. Windows
+    /// seals it for this account, so the folder signs nobody in elsewhere.
+    /// Rehearsal copies never leave one behind.
+    pub fn new(root: &Path, scenario: &str) -> Self {
         #[cfg(test)]
         if let Some(prepared) = NEXT.take() {
             return prepared;
@@ -42,10 +43,11 @@ impl Services {
             | "connections-one" | "connections-review" => Mode::Lab(root.join("Fixtures")),
             _ => Mode::Offline,
         };
+        let keep = matches!(mode, Mode::Online) && !root.join(".isolated").exists();
         Self {
             selecta: selecta::Session::new(
                 matches!(mode, Mode::Lab(_)),
-                (keep && matches!(mode, Mode::Online)).then(|| root.join("Selecta.signin")),
+                keep.then(|| root.join("Selecta.signin")),
             ),
             mode,
             logos: Default::default(),

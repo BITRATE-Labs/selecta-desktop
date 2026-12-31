@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { send } from "./api";
+import { Empty } from "./empty";
 import { pollAccount, type Status } from "./selecta-account";
 import { AllowMore } from "./selecta-allow";
 import { vaultAccount } from "./vault-state";
@@ -55,7 +56,8 @@ export function VrdexConnection() {
   if (!allowed)
     return (
       <AllowMore
-        text="This sign-in doesn’t have full access to your friends."
+        small
+        name="No full access to your friends"
         scopes={["friends:read", "friends:write"]}
         done={vaultAccount}
         warn={warn}
@@ -74,7 +76,7 @@ export function VrdexConnection() {
           {link ? "Reconnect VRDex" : "Connect VRDex"}
         </button>
       ) : link.people.length === 0 ? (
-        <p>No VRDex profile</p>
+        <Empty small icon="people" name="No VRDex profile" />
       ) : (
         <fieldset disabled={busy} aria-label="VRDex profile">
           {link.people.map((p) => (

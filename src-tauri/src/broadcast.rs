@@ -124,6 +124,8 @@ impl Meter {
         self.samples.iter().map(|(_, n)| n).sum::<u64>() * 8 / 2000
     }
 }
+/// A keyframe with its decoder setup.
+type Still = (Arc<[u8]>, Arc<Vec<u8>>);
 #[derive(Default)]
 struct State {
     name: &'static str,
@@ -132,8 +134,8 @@ struct State {
     clock: media::Clock,
     queue: media::Queue,
     config: Option<Arc<[u8]>>,
-    /// The last keyframe with its decoder setup, and when a picture came.
-    still: Option<(Arc<[u8]>, Arc<Vec<u8>>)>,
+    /// The last keyframe, and when a picture came.
+    still: Option<Still>,
     drawn: Option<Instant>,
     held: bool,
     status: Status,
@@ -247,10 +249,9 @@ impl Shared {
         }
         state.drawn = Some(now);
         state.hold(false);
-        let (ts, reset) = state.clock.video(now, page_ms);
-        if reset {
-            state.queue.need_key = true;
-        }
+        // A stall moves the clock but breaks no picture. A new page or encoder
+        // sends its setup first, and that is what asks for a keyframe.
+        let (ts, _) = state.clock.video(now, page_ms);
         if state.queue.open {
             let header = if key { state.config.clone() } else { None };
             state.push(Packet {

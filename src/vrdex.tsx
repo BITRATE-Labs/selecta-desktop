@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Empty } from "./empty";
 import { send } from "./api";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
@@ -272,9 +273,7 @@ function EventCard({
           ))}
         </ol>
       ) : (
-        <p className="vrdexHint" data-id="vrdex-lineup">
-          No lineup yet
-        </p>
+        <Empty small icon="people" name="No lineup yet" id="vrdex-lineup" />
       )}
     </section>
   );

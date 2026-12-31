@@ -202,7 +202,7 @@ fn sign_in_is_approved_times_out_and_ends_from_either_side() {
     web.approve(&app, "ida", &[]).unwrap();
     web.later(Duration::from_secs(301));
     let said = app.says("selecta", json!({"op":"poll"}));
-    assert!(said.contains("not approved in time"), "{said}");
+    assert!(said.contains("has expired"), "{said}");
     settles("the key's return", || web.keys("ida") == 0);
 }
 
