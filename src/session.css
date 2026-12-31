@@ -162,6 +162,13 @@ dialog:has(> .popScroll > .inRoom) > .popHead {
   white-space: nowrap;
   border-radius: 5px;
 }
+.djInvite {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--amber);
+}
 .roomInvite .codeGroup {
   display: flex;
   align-items: center;
@@ -920,10 +927,10 @@ button.bare.roomBack {
   pointer-events: none;
   z-index: 4;
   inset-block: 0;
-  width: 2px;
-  transform: translateX(-1px);
-  background: repeating-linear-gradient(#ffd176 0 4px, #16110d 4px 7px);
-  box-shadow: 0 0 2px #000;
+  width: var(--jump-width);
+  transform: translateX(-50%);
+  background: repeating-linear-gradient(var(--jump) 0 4px, #16110d 4px 7px);
+  box-shadow: 0 0 0 var(--mark-edge) #070c14c0;
 }
 .overview button.seekRetry {
   position: absolute;

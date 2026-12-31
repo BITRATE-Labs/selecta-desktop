@@ -1,10 +1,12 @@
 mod outbox;
 mod ready;
+mod squeeze;
 use super::*;
 use crate::link::{Cipher, authenticate, authenticate_any, connect, connect_version};
 use crossbeam_channel::TrySendError;
 pub(super) use outbox::{Outbox, Packet};
 use ready::Event;
+pub(super) use squeeze::{Squeeze, Unsqueeze};
 use std::{
     io::ErrorKind,
     net::{TcpListener, TcpStream},
@@ -41,6 +43,9 @@ pub(super) struct Hello {
     pub callouts: bool,
     #[serde(default)]
     pub chat_and_pins: bool,
+    /// The guest reads packed moves (`Squeeze`).
+    #[serde(default)]
+    pub squeeze: bool,
 }
 
 pub(super) enum Input {
@@ -70,6 +75,8 @@ pub(super) struct Port {
     pub backfill: bool,
     pub callouts: bool,
     pub chat_and_pins: bool,
+    /// Moves leave packed. Set before the pump starts.
+    squeeze: bool,
     pub local: Ipv4Addr,
     pub remote: Ipv4Addr,
     /// Pages leave in slices on this lane.
@@ -140,6 +147,7 @@ impl Port {
             backfill: false,
             callouts: false,
             chat_and_pins: false,
+            squeeze: false,
             local: Ipv4Addr::LOCALHOST,
             remote: Ipv4Addr::LOCALHOST,
             paced: false,
@@ -243,6 +251,7 @@ fn lane(
         backfill: false,
         callouts: false,
         chat_and_pins: false,
+        squeeze: false,
         paced: bulk && stream.relayed(),
         outbox: Arc::new(Outbox::new(bulk)),
         close: Default::default(),
@@ -297,6 +306,7 @@ fn accept_lane<S: Transport>(
     port.backfill = hello.backfill && !hello.skip && !port.listener;
     port.callouts = hello.callouts;
     port.chat_and_pins = hello.chat_and_pins;
+    port.squeeze = hello.squeeze && !hello.bulk && ws.get_ref().relayed();
     let pump = Pump::new(&port, hello.pair, tx.clone(), Duration::ZERO);
     let pair = hello.pair;
     let what = if hello.bulk { "audio" } else { "controls" };
@@ -332,6 +342,7 @@ pub(super) fn dial(
             backfill: true,
             callouts: true,
             chat_and_pins: true,
+            squeeze: true,
         };
         if route.remote() {
             let stream = edge::guest(&route.relay_room())?;
@@ -386,6 +397,7 @@ struct Pump {
     pair: u64,
     bulk: bool,
     paced: bool,
+    squeeze: bool,
     close: Arc<AtomicBool>,
     outbox: Arc<Outbox>,
     tx: Sender<Input>,
@@ -404,6 +416,7 @@ struct Sending {
     slices: VecDeque<Frame>,
     sent: Instant,
     send_after: Instant,
+    squeeze: Option<Squeeze>,
 }
 
 struct Receiving {
@@ -411,6 +424,7 @@ struct Receiving {
     held: Option<Input>,
     heard: Instant,
     taken: Instant,
+    squeeze: Unsqueeze,
 }
 
 impl Pump {
@@ -421,6 +435,7 @@ impl Pump {
             pair,
             bulk: port.bulk,
             paced: port.paced,
+            squeeze: port.squeeze,
             close: port.close.clone(),
             outbox: port.outbox.clone(),
             tx,
@@ -472,11 +487,13 @@ impl Pump {
             slices: VecDeque::new(),
             sent: now,
             send_after: now,
+            squeeze: self.squeeze.then(Squeeze::new),
         };
         let mut receive = Receiving {
             held: None,
             heard: now,
             taken: now,
+            squeeze: Unsqueeze::default(),
         };
         while !self.close.load(Ordering::Acquire) {
             self.write_burst(ws, &mut cipher, &mut send)?;
@@ -492,6 +509,11 @@ impl Pump {
                         continue;
                     }
                     receive.taken = receive.heard;
+                    let bytes = if self.bulk {
+                        bytes
+                    } else {
+                        receive.squeeze.unpack(bytes)?
+                    };
                     receive.held = Some(self.decode(bytes)?);
                 }
                 Err(Error::Io(e))
@@ -542,7 +564,12 @@ impl Pump {
                 let Some(m) = self.next_packet(send, open, now) else {
                     break;
                 };
-                send.slices.extend(self.cut(cipher.seal(&m)?));
+                let packed = match &mut send.squeeze {
+                    Some(z) => z.pack(&m)?,
+                    None => None,
+                };
+                let sealed = cipher.seal(packed.as_deref().unwrap_or(&m))?;
+                send.slices.extend(self.cut(sealed));
             } else if !open {
                 break;
             }

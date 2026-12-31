@@ -28,6 +28,7 @@ impl Board {
         let pad_clock = self.pad_clock(&m);
         let live = self.live_mask();
         let moving = self.jog_mask();
+        let playing = self.mask(|_, d| d.playing);
         let beat = self.tempo_master.and_then(|i| self.beat(i));
         let prior_tempo = (m.op == Op::Grid).then(|| std::array::from_fn(|i| self.bpm(i)));
         let phases = std::array::from_fn::<_, DECKS, _>(|i| self.decks[i].phase_state(i));
@@ -47,7 +48,7 @@ impl Board {
         if let Some(clock) = pad_clock {
             self.recall_on_beat(&m, &clock);
         }
-        self.fader_on_start(who, &m);
+        self.fader_on_start(&m, playing);
         if m.op == Op::Play {
             self.master_on_play(&m);
         }
@@ -82,6 +83,11 @@ impl Board {
 
     fn check_gesture(&self, who: Actor, m: &Change) -> Result<()> {
         ensure!(!m.rim_only || m.op == Wheel, "Expected a jog wheel move");
+        ensure!(
+            m.glide
+                .is_none_or(|n| (GLIDE..=MAX_GLIDE).contains(&u32::from(n))),
+            "Invalid wheel timing"
+        );
         ensure!(
             m.destination.is_none_or(|j| m.replaces_partner()
                 && m.partner.is_some()
@@ -245,7 +251,7 @@ impl Board {
             "Release Cue and the waveform first"
         );
         ensure!(
-            !d.playing || (m.value == 1. && who == Actor::Solo),
+            !d.playing || m.value == 1.,
             "Pause this deck before ejecting"
         );
         let rev = d.rev.checked_add(1).context("Deck revision exhausted")?;
@@ -314,7 +320,7 @@ impl Board {
         );
         let marks = m.marks.context("Missing beatgrid")?;
         marks.validate(MAX_FRAMES)?;
-        let (fader, solo_fader) = self.fader_at_load(who, m);
+        let (fader, solo_fader) = self.fader_at_load(m);
         self.replacing(i);
         let d = &mut self.decks[i];
         *d = Deck {
@@ -328,6 +334,7 @@ impl Board {
             leader: if m.load.sync { i } else { i ^ 1 },
             fader,
             solo_fader,
+            match_gain: m.load.match_loudness.then_some(1.),
             start_at_zero: who == Actor::Solo && m.start_at_zero,
             ..d.vacated(m.rev)
         };
@@ -380,6 +387,9 @@ impl Board {
         let grid = m.marks.unwrap_or(d.marks);
         grid.validate(x as usize)?;
         d.marks = grid;
+        if let (Some(gain), Some(found)) = (&mut d.match_gain, m.match_gain) {
+            *gain = found;
+        }
         if m.marks.is_some() && d.has_grid.is_some() {
             d.has_grid = Some(true);
             d.no_tempo = false;
@@ -721,7 +731,13 @@ impl Deck {
             Transpose | Keyboard | PadFx => return self.note(m.op, x),
             EndScrub | ScrubTo => return self.drag(m),
             Wheel | Scrub | Touch | Reverse | Slip | LetGo => {
-                return self.wheel(m.op, x, m.jog_breaks_sync.is_some());
+                // Earlier takes had 10 ms, then 25 ms for every report.
+                let old = if m.jog_breaks_sync.is_some() {
+                    GLIDE
+                } else {
+                    480
+                };
+                return self.wheel(m.op, x, m.glide.map_or(old, u32::from));
             }
             LoopIn | LoopOut | ResizeLoop => return self.loop_edge(m.op, x, snap),
             CueLoop | Loop => return self.loop_control(m),
@@ -790,7 +806,7 @@ impl Deck {
             self.pos = at as f64;
         }
         if self.jog.pointer {
-            self.wheel(LetGo, 0., false)?;
+            self.wheel(LetGo, 0., 0)?;
         }
         Ok(())
     }
@@ -809,7 +825,7 @@ impl Deck {
             return self.pointer_target(x, p);
         }
         let speed = if x < self.pos { -1. } else { 1. };
-        self.wheel(Scrub, speed, false)?;
+        self.wheel(Scrub, speed, 0)?;
         self.pos = x;
         Ok(())
     }
@@ -825,6 +841,7 @@ impl Deck {
                     self.starts += 1;
                     if m.mute_on_load {
                         self.fader = 0.;
+                        self.solo_fader = Some(SoloFader::Waiting);
                     }
                 }
                 self.playing = landing.playing;

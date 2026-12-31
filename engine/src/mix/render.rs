@@ -109,6 +109,7 @@ impl Mixer {
                 d.parts = parts::ALL;
                 d.part_eq = false;
                 d.pad_fx = 0;
+                d.match_gain = None;
             }
             self.route(i, d, if on { parts::ALL } else { fx_parts });
         }
@@ -193,7 +194,7 @@ impl Mixer {
         let mut active = [0; DECKS];
         let mut count = 0;
         for (i, d) in self.board.decks.iter().enumerate() {
-            if self.line_on[i] || d.playing || !d.jog.empty() {
+            if self.line_on[i] || d.playing || !d.jog.empty() || self.settle[i].waits() {
                 active[count] = i;
                 count += 1;
             } else {
@@ -249,7 +250,7 @@ impl Mixer {
                 &self.clips[i],
                 routing.rates[i],
                 &mut self.readers[i],
-                fx_parts,
+                (b.heard_parts(i, &self.clips[i]), fx_parts),
                 b.follower_loop(i).unwrap_or(false),
             )
         };
@@ -259,6 +260,9 @@ impl Mixer {
         }
         let (mut sample, processed) =
             feed.beat_effect(&mut self.beat_delays[i], b.beat_fx, routing, i, routed);
+        if !line && !self.hard_stops {
+            self.settle[i].smooth(d, &mut sample);
+        }
         let scratch_gain = if d.jog.pointer {
             let gain = d.jog.pointer_gain();
             sample = sample.map(|x| x * gain);

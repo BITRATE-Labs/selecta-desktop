@@ -4,7 +4,7 @@ import { Activity, RoomHeader } from "./room-activity";
 import { JoinDecks } from "./room-deck-options";
 import { SaveStartupRoom } from "./startup-room";
 import { guestPreview, initialRoomVolume } from "./guest-preview";
-import { mayCloseRoom } from "./room-control";
+import { mayCloseRoom, withPeople } from "./room-control";
 import {
   desktopInvite,
   djLink,
@@ -55,6 +55,7 @@ function Invite({ room }: { room: Room }) {
   const [surface, chooseSurface] = useState<RoomSurface>("watch");
   const [manual, show] = useState("");
   const [failedCopy, copyFailed] = useState(false);
+  const [inviting, inviteDj] = useState(false);
   async function share(value: string) {
     copyFailed(false);
     try {
@@ -177,12 +178,21 @@ function Invite({ room }: { room: Room }) {
         </button>
       )}
       {invitation &&
-        button(
-          "Copy private DJ invite",
-          invitation,
-          "copy-dj-link",
-          "Anyone with this link can join as a DJ without approval.",
-        )}
+        (inviting ? (
+          <div className="djInvite" role="group" aria-label="DJ invite">
+            <span>Whoever opens it can play your decks</span>
+            {button("Copy DJ invite", invitation, "copy-dj-link")}
+          </div>
+        ) : (
+          <button
+            className="inviteButton"
+            data-id="invite-dj"
+            disabled={!room.online}
+            onClick={() => inviteDj(true)}
+          >
+            Invite a DJ…
+          </button>
+        ))}
       {failedCopy && (
         <span role="alert">Allow clipboard access to copy the DJ link.</span>
       )}
@@ -507,9 +517,12 @@ export function RoomSetup({
     if (joining && r.online && r.group) close();
   }, [joining, r.online, r.group, close]);
   const tracks = !!pending?.decks.some(Boolean);
-  const partial = r.group?.decks.some(
-    (d) => d && d.source === r.role && (!d.pages || d.prepared < d.pages),
-  );
+  const company = withPeople(r);
+  const partial =
+    company &&
+    r.group?.decks.some(
+      (d) => d && d.source === r.role && (!d.pages || d.prepared < d.pages),
+    );
   async function enter(
     cmd: string,
     code = invite,
@@ -921,7 +934,7 @@ export function RoomSetup({
             </div>
           ) : (
             <div className="roomButtons actionBar">
-              {!confirmLeave && canClose && (
+              {!confirmLeave && canClose && company && (
                 <button
                   className="bare roomDanger"
                   data-id="close-room"

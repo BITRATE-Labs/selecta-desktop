@@ -818,6 +818,7 @@ fn only_djs_can_send_and_receive_temporary_messages_and_cut_is_not_a_command() -
         Msg::Annotate(Annotation::Drawing {
             places: vec![(0, 300, 210)],
             points: vec![(-102, 73), (102, -73)],
+            times: vec![0, 700],
             pinned: false,
         })
     };

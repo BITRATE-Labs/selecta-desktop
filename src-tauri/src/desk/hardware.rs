@@ -417,7 +417,7 @@ thread_local! {
 }
 
 #[test]
-fn an_unconfirmed_audio_switch_waits_for_decks_rooms_and_inputs() -> Result<()> {
+fn an_unconfirmed_audio_switch_waits_for_decks_and_inputs() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let desk = Desk::new(
         dir.path().join("Data"),
@@ -451,9 +451,9 @@ fn an_unconfirmed_audio_switch_waits_for_decks_rooms_and_inputs() -> Result<()> 
         assert_eq!((check(true), check(false)), (automatic, true));
     }
     s.live.lock().recorder = None;
-    // Settings asks about sound only. A popup or Always also protects a room.
+    // A switch is only heard here. Another DJ's playing deck still counts.
     s.status.lock().role = Actor::Host;
-    assert!(!check(true) && check(false));
+    assert!(check(true) && check(false));
     s.status.lock().role = Actor::Solo;
     desk.audio.status.lock().choice.microphone = "Mic".into();
     assert!(check(true));
@@ -503,7 +503,7 @@ impl Desk {
         }
     }
     pub fn midi_gesture(&self, port: &str, g: Gesture) -> Result<()> {
-        input::from(InputSource::Midi, || self.perform_midi(port, g))
+        changes::asked(|| input::from(InputSource::Midi, || self.perform_midi(port, g)))
     }
     // Never turn a Snap release into Cue-off or strand a Cue that started
     // before the preference changed. Shift and monitor Cue have other routes.
@@ -534,17 +534,31 @@ impl Desk {
         self.control(Change::new(0, Op::SelectFx, f64::from(selected.index())))
     }
 
-    fn jog_distance(&self, i: usize, d: &Deck, name: &str, x: f64) -> Result<Option<f64>> {
+    fn turn_wheel(&self, i: usize, d: &Deck, name: &str, x: f64) -> Result<()> {
         if name == "bend" && d.jog.touch {
             self.control(Change::new(i, Op::LetGo, 0.).on(d))?;
         }
         let platter = !d.playing || (name == "wheel" && d.jog.touch);
         let jog = self.midi.prefs().jog;
-        Ok(self.pads.lock().turn_filters[i].motion(Instant::now(), jog, platter, x))
+        let turn = self.pads.lock().turn_filters[i].motion(Instant::now(), jog, platter, x);
+        let Some((distance, glide)) = turn else {
+            return Ok(());
+        };
+        let mut m = Change::new(i, Op::Wheel, distance).on(d);
+        m.glide = Some(glide);
+        self.control(m)
     }
 
     fn perform_midi(&self, port: &str, g: Gesture) -> Result<()> {
         let (side, name) = g.target.split_once('.').context("Unknown control")?;
+        if side == "visuals" {
+            if name == "hit-black" {
+                self.visuals.hold_black(g.down);
+            } else if g.down {
+                self.visual_action(name)?;
+            }
+            return Ok(());
+        }
         let i = if side == "mix" {
             0
         } else {
@@ -802,12 +816,7 @@ impl Desk {
                 self.pads.lock().turn_filters[i] = Default::default();
                 (Op::Touch, if g.down { 1. } else { 0. })
             }
-            "wheel" | "bend" => {
-                let Some(distance) = self.jog_distance(i, &d, name, x)? else {
-                    return Ok(());
-                };
-                (Op::Wheel, distance)
-            }
+            "wheel" | "bend" => return self.turn_wheel(i, &d, name, x),
             "scan" => (
                 Op::Seek,
                 (d.pos + x * beat(d.marks.bpm) * 0.125).clamp(0., (d.length as f64 - 1.).max(0.)),

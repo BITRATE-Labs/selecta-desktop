@@ -6,14 +6,19 @@ import type { Layout, Zone } from "./stage-layout.ts";
 const accent = "#76e7db";
 const panel = "rgba(6, 12, 20, 0.88)";
 
-export function startingSoon(ctx: Ctx, w: number, h: number) {
-  const size = Math.min(w * 0.08, h * 0.61);
+export function startingSoon(ctx: Ctx, w: number, h: number, text: string) {
+  const label = text || "Starting soon";
+  let size = Math.min(w * 0.08, h * 0.61);
   if (size < 1) return;
   ctx.font = face(size, 700);
+  const full = ctx.measureText(label).width + size * 1.2;
+  if (full > w) {
+    size *= w / full;
+    ctx.font = face(size, 700);
+  }
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const label = "Starting soon",
-    width = Math.min(w, ctx.measureText(label).width + size * 1.2);
+  const width = Math.min(w, ctx.measureText(label).width + size * 1.2);
   ctx.fillStyle = panel;
   ctx.beginPath();
   ctx.roundRect(

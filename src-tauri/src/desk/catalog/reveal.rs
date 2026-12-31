@@ -32,20 +32,23 @@ impl Desk {
     }
 
     pub(in crate::desk) fn reveal_track(&self, key: &str, epoch: Option<u64>) -> Result<Value> {
-        let path = self.reveal_path(key, epoch)?;
-        // Shell extensions run in an STA. Keep them off the audio and UI threads.
-        std::thread::Builder::new()
-            .name("show-track".into())
-            .spawn(move || {
-                with_shell_item(&path, |item| unsafe {
-                    SHOpenFolderAndSelectItems(item, None, 0)
-                })
-            })?
-            .join()
-            .map_err(|_| anyhow!("Could not open File Explorer."))?
-            .context("Could not select this file in File Explorer.")?;
+        show_in_explorer(self.reveal_path(key, epoch)?)?;
         Ok(Value::Null)
     }
+}
+
+pub(in crate::desk) fn show_in_explorer(path: PathBuf) -> Result<()> {
+    // Shell extensions run in an STA. Keep them off the audio and UI threads.
+    std::thread::Builder::new()
+        .name("show-file".into())
+        .spawn(move || {
+            with_shell_item(&path, |item| unsafe {
+                SHOpenFolderAndSelectItems(item, None, 0)
+            })
+        })?
+        .join()
+        .map_err(|_| anyhow!("Could not open File Explorer."))?
+        .context("Could not select this file in File Explorer.")
 }
 
 fn with_shell_item(

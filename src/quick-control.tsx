@@ -25,6 +25,7 @@ const controls = [
   "phrase_call",
   "smart_load",
   "solo_fader",
+  "match_loudness",
   "stop_memory",
   "stop_hot",
   "stop_loops",

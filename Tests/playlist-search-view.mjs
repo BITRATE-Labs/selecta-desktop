@@ -105,7 +105,7 @@ try {
     ...["AAlex9", "All tracks", "Zero hour", "After dark"],
     ...["Rekordbox", "Sets", "2026", "Peak time", "Openers"],
     ...["Closers", "Warm up", "Archive 0", "Crate 0", "Crate 1"],
-    ...["FFriend4", "All tracks", "Zebra", "Openers", "Apple"],
+    ...["FFriend4", "All tracks", "Zebra", "Openers", "Apple", "History"],
   ];
   same(await rows(), tree);
   // The field came with the shared lists and did not take the keys.
@@ -198,7 +198,7 @@ try {
   same(await rows(), []);
   same(
     await e(`document.querySelector("#sources-0 .sourceNoMatch").textContent`),
-    "No playlists found",
+    "No matches",
   );
   await key("Escape");
   await key("Escape");

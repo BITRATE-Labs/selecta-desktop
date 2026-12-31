@@ -3,7 +3,7 @@
 //! check and Hello, then sealed frames both ways. Nothing here does I/O.
 use super::*;
 use crate::link::Cipher;
-use socket::Hello;
+use socket::{Hello, Unsqueeze};
 
 pub const CONTROL: usize = 0;
 pub const AUDIO: usize = 1;
@@ -23,6 +23,7 @@ pub(super) struct Guest {
     pub out: VecDeque<(usize, Vec<u8>)>,
     sent: [f64; 2],
     heard: [f64; 2],
+    squeeze: Unsqueeze,
     pub handshake_ms: u64,
 }
 
@@ -35,6 +36,7 @@ impl Guest {
             out: VecDeque::new(),
             sent: [now; 2],
             heard: [now; 2],
+            squeeze: Unsqueeze::default(),
             handshake_ms: 0,
         }
     }
@@ -102,7 +104,11 @@ impl Guest {
                 let bytes = c.open(message())?;
                 self.lanes[lane] = Lane::Open(c);
                 if !bytes.is_empty() {
-                    return Ok(Some(bytes));
+                    return Ok(Some(if lane == CONTROL {
+                        self.squeeze.unpack(bytes)?
+                    } else {
+                        bytes
+                    }));
                 }
             }
         }
