@@ -337,8 +337,8 @@ pub trait Platform {
     }
     /// An explicit load replaces a pending check.
     fn settle(&self, _side: usize) {}
-    /// Any connected channel fader takes priority over software assistance.
-    fn has_channel_fader(&self) -> bool {
+    /// A connected controller sets this deck's channel fader.
+    fn has_channel_fader(&self, _side: usize) -> bool {
         false
     }
     /// This deck plays a switched-on line input instead of a file.

@@ -483,7 +483,6 @@ impl Desk {
         change.replace_before = (v["replace"] == true).then_some(before);
         change.off_master_only = v["offMasterOnly"] == true;
         change.mute_on_load = v["muteOnLoad"] == true;
-        change.solo_fader = v["soloFader"] == true;
         change.start_at_zero = v["startAtZero"] == true;
         change.marks = Some(row.marks);
         self.smart_load(v, || self.submit_control(s, change, approval))?;

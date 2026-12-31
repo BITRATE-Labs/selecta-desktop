@@ -288,7 +288,6 @@ export async function computerLoad(
     replace?: boolean;
     offMasterOnly?: boolean;
     muteOnLoad?: boolean;
-    soloFader?: boolean;
     allowRoom?: string;
     showTitle?: boolean;
   },

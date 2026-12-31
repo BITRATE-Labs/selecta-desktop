@@ -31,7 +31,8 @@ pub const ROOM: Network = Network {
     // 2.26 carries the gain that matches each track's loudness, lets DJs keep
     // Studio stems while someone listens, numbers chat messages so one can be
     // deleted, sends pings, and takes strokes of 384 points
-    // with the time from each point to the next.
+    // with the time from each point to the next. A load or a
+    // start can raise a closed fader while nobody else plays.
     minor: 26,
     min_minor: 26,
 };

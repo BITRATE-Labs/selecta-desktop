@@ -176,7 +176,7 @@ async function express(id, preferred) {
     [
       preferred,
       preferred,
-      preferred,
+      false,
       preferred,
       preferred ? "snap" : "wide",
       "done",
