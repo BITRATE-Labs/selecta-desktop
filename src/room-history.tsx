@@ -1,9 +1,9 @@
 import { memo } from "react";
 import type { RoomGroup } from "./desk-snapshot";
+import { visitVerbs } from "./chat-activity";
 import { Icon } from "./icons";
 
 type Visits = NonNullable<RoomGroup["visits"]>;
-const verbs = { created: "created the room", joined: "joined", left: "left" };
 const time = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
   minute: "2-digit",
@@ -39,7 +39,7 @@ const Event = memo(function Event({
       </time>
       <span>
         <strong>{name || (listener ? "A listener" : "A DJ")}</strong>{" "}
-        {verbs[kind]}
+        {visitVerbs[kind]}
         {name && listener && kind === "joined" ? " as a listener" : ""}
       </span>
     </li>

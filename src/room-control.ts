@@ -15,6 +15,17 @@ export function withDjs(room?: Room) {
   );
 }
 
+/** Anybody else is here, DJ or listener. Before the first roster arrives,
+ * assume so. Matches `Status::with_people` in room/src/lib.rs. */
+export function withPeople(room?: Room) {
+  if (!room?.group) return !!room && room.role !== "solo";
+  const { people } = room.group;
+  return (
+    !people.some((p) => p.role === room.role) ||
+    people.some((p) => p.role !== room.role)
+  );
+}
+
 function admitted(room?: Room) {
   const me = room?.group?.people.find((p) => p.role === room.role);
   return !!(

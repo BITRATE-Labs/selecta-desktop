@@ -35,12 +35,12 @@ try {
   {
     const bridge=window.__TAURI_INTERNALS__,run=bridge.invoke;
     window.activityChanges=[];
-    let preferences={enabled:false,tracks:false};
+    let preferences={enabled:true,tracks:false};
     bridge.invoke=async(cmd,a)=>{
       const r=a?.req;
       if(r?.cmd!=="discord_activity")return run(cmd,a);
       if(r.preferences){preferences=r.preferences;activityChanges.push(preferences);}
-      return {available:true,preferences,status:"idle"};
+      return {available:true,preferences,status:window.discord??"idle",shown:window.shown??null};
     };
   }`,
   );
@@ -48,9 +48,20 @@ try {
   await until('!!document.querySelector(".deck")');
   await settings();
   assert.deepEqual(await e("activityChanges"), []);
-  assert.equal(await e(modes + "[0].ariaPressed"), "true");
+  assert.equal(await e(modes + "[1].ariaPressed"), "true");
+  const status = row + '.querySelector("[role=status]")?.innerText';
+  assert.equal(await e(status), "Connecting…");
+  await e('window.discord="live";window.shown=[]');
+  await until(status + '==="On Discord: Selecta"');
+  await e('window.shown=["DJing in Test room","Duo · Tune","Join room"]');
   await choose(2);
+  await until(
+    status +
+      '==="On Discord: Selecta · DJing in Test room · Duo · Tune · Join room"',
+  );
   await shot("public-room");
+  await e('window.discord="offline";window.shown=null');
+  await until(status + '==="Discord unavailable"');
   await choose(1);
   await choose(0);
   assert.deepEqual(await e("activityChanges"), [
@@ -60,7 +71,7 @@ try {
   ]);
   assert.equal(await e(row + '.querySelector("[role=status]")===null'), true);
   console.log(
-    "Discord activity starts off. Room, optional track and clear actions passed.",
+    "Discord activity starts on. Optional track, room and clear actions passed.",
   );
 } finally {
   await dispose();

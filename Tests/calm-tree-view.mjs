@@ -112,6 +112,7 @@ try {
       "v Rekordbox600",
       "All Rekordbox",
       ...Array.from({ length: 10 }, (_, i) => "> Year " + i),
+      "> History",
     ];
     same(await rows(), closed);
     await shot("new-profile");

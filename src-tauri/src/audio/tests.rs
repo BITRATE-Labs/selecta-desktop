@@ -803,3 +803,22 @@ fn cue_never_folds_to_stereo() {
     route_frame(&mut s[..2], &f, 1);
     assert_eq!(&s[..2], &f.master);
 }
+
+#[test]
+fn nothing_is_reopened_while_music_a_sample_or_the_mic_is_on() {
+    let route = two_signals();
+    let controls = Mutex::default();
+    assert!(!remembered::silent(&route, &controls));
+    let Source::Live(live) = route.lock().clone() else {
+        unreachable!()
+    };
+    for deck in &mut live.lock().mix.board.decks {
+        deck.playing = false;
+    }
+    assert!(remembered::silent(&route, &controls));
+    controls.lock().mic = 1;
+    assert!(!remembered::silent(&route, &controls));
+    controls.lock().mic = 0;
+    live.lock().mix.board.sampler.mask = 1;
+    assert!(!remembered::silent(&route, &controls));
+}

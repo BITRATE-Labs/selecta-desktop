@@ -91,6 +91,7 @@ const excluded = [
   "selecta.asio.opening.v1",
   "selecta.asio.connect.v1.FLX4",
   "selecta-recording-labels-v1",
+  "selecta-recording-labels-v2",
   "selecta-reviewed-sets-v1",
   "selecta-desktop.desk.2",
   "selecta-desktop.desk.2.other.mode",
@@ -196,7 +197,7 @@ test("an interrupted track replacement restores removed, overwritten and newly a
     ...playlists,
     [phrase]: "[]",
     "selecta-drop-offsets-v2": "[]",
-    "selecta-mix-marks-v1": '[[{"id":"a","at":128}]]',
+    "selecta-mix-marks-v1": '[[{"id":"a","at":128,"favorite":true}]]',
     "selecta.gridReviews.v1": "[]",
   };
   const next = {

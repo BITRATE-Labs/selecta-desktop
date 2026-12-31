@@ -33,7 +33,7 @@ try {
     1000,
   );
   await call("Page.navigate", {
-    url: `http://127.0.0.1:${server.address().port}/index.html?library=20`,
+    url: `http://127.0.0.1:${server.address().port}/index.html?library=20&stems`,
   });
   await until(
     `${count(".deck[data-compact]")}===4 && ${count(".thinChannel")}===4`,
@@ -44,6 +44,36 @@ try {
   const thin = by("thin-channel-2");
   const wait = async () => {
     await delay(230);
+  };
+  // A level reads the same on a collapsed channel as on an open one.
+  const levelsMeet = async (label) => {
+    const spans = await e(`(()=>{
+      const span=(el)=>{const r=el.getBoundingClientRect();return [r.top,r.bottom]};
+      const thin=[...document.querySelectorAll(".thinMeter .vu")];
+      return {
+        open:[...document.querySelectorAll(".channelGain .vu")].map(span),
+        thin:thin.map(span),
+        // Each in the middle of its own strip, which is wide enough to press.
+        strips:[...document.querySelectorAll(".thinChannel")].map((el,n)=>{
+          const a=el.getBoundingClientRect(),b=thin[n].getBoundingClientRect();
+          return {width:a.width,off:(a.left+a.right-b.left-b.right)/2}}),
+        clicks:thin.every(el=>{const r=el.getBoundingClientRect();
+          return !!document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)?.closest(".thinChannel")}),
+      };
+    })()`);
+    assert.ok(spans.open.length && spans.thin.length, label);
+    for (const [top, bottom] of spans.thin) {
+      const [a, b] = spans.open[0];
+      assert.ok(
+        Math.abs(top - a) <= 1 && Math.abs(bottom - b) <= 1 && b - a > 20,
+        label + " " + JSON.stringify(spans),
+      );
+    }
+    assert.ok(
+      spans.clicks &&
+        spans.strips.every((x) => x.width >= 30 && Math.abs(x.off) <= 1),
+      label + " " + JSON.stringify(spans),
+    );
   };
   for (const [w, h] of [
     [1600, 1000],
@@ -59,6 +89,7 @@ try {
       "Compact deck waveform at " + w,
     );
     await shot("split-" + w);
+    await levelsMeet("Levels at " + w);
     for (const side of ["L", "R"])
       await selectionOutline(edge.page, '.deck[data-jog="' + side + '"]');
     assert.ok(
@@ -68,6 +99,36 @@ try {
       "Fold at " + w,
     );
   }
+  // Studio is ready here, and one other DJ keeps the deck on Instant.
+  const stems = (waiting, detail) =>
+    e(`(()=>{const d=snap.view.board.decks[0];
+      snap.stems={available:true,decks:n8(i=>i?null:{id:d.id,rev:d.rev,enabled:true,
+        preparing:false,ready:[{from:0,until:50}]})};
+      d.detail=${detail ? "{from:0,until:50}" : "null"};
+      snap.room.group.decks=n8(i=>i?null:{...(snap.room.group.decks?.[0]??{}),studio_waiting:${JSON.stringify(waiting)}});
+      snap.token++;dispatchEvent(new Event("desk-changed"))})()`);
+  const parts = by("parts-0");
+  await stems(["dj-2"], false);
+  await until(parts + '.classList.contains("studioWaiting")');
+  assert.equal(
+    await e(parts + ".dataset.hint"),
+    "Instant stems · Waiting for Friend",
+  );
+  await size(1600, 1000);
+  await shot("studio-waiting");
+  await e(parts + ".click()");
+  await until(by("stem-quality-0") + "?.offsetWidth>0");
+  assert.match(
+    await e(by("stem-quality-0") + ".innerText"),
+    /Instant here[\s\S]*Waiting for Friend/,
+  );
+  await shot("studio-waiting-panel");
+  await e(parts + ".click()");
+  await stems([], true);
+  await until("!" + parts + '.classList.contains("studioWaiting")');
+  await e(
+    "snap.stems=null;snap.room.group.decks=n8(()=>null);snap.view.board.decks[0].detail=null;snap.token++;dispatchEvent(new Event('desk-changed'))",
+  );
   const positions = () =>
     e(
       `[...document.querySelectorAll(".deckColumn")].map(col=>[...col.querySelectorAll(".deck")].map(d=>Number(d.dataset.point.slice(4))+1).join("")).join(" / ")`,
@@ -112,6 +173,7 @@ try {
     `${count(".thinChannel")}===3 && !!${fold}.closest(".deck").querySelector(".instruments")`,
   );
   await wait();
+  await levelsMeet("Levels with one deck expanded");
   await shot("expanded");
   await e(`${fold}.closest(".deck").querySelector(".trackInfo").dispatchEvent(
     new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:600,clientY:400})
