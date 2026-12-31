@@ -79,8 +79,8 @@ function initialLibrary(name: string) {
     name.startsWith("internet-") ||
     name.startsWith("pointers-")
   )
-    return ".emptyLibrary";
-  return name === "libraries-one" ? ".emptyLibrary,.song" : ".song";
+    return ".trackFooter .emptyState";
+  return name === "libraries-one" ? ".trackFooter .emptyState,.song" : ".song";
 }
 
 async function ready(name: string, notes: Report) {

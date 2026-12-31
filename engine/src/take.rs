@@ -27,7 +27,8 @@ use std::{
 /// From version 7 the writer joins level rows, writes nothing while nothing
 /// plays, and leaves out screens that only show the decks playing on.
 /// From version 8 Sync holds at any distance between two tempos.
-const REPLAY_VERSION: u32 = 9;
+/// Version 10 can have decks with a `match_gain`, which older apps ignore.
+const REPLAY_VERSION: u32 = 10;
 /// The most one WAV file holds, a little under 4 GiB.
 const PIECE_FRAMES: u64 = (u32::MAX as u64 - 4096) / 8;
 /// The longest a level row of sound lasts: 50 ms.

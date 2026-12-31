@@ -93,15 +93,17 @@ function markedPartners(
   file: Identity,
   groups: readonly Group[] = [],
 ) {
-  const marked = new Map<string, Set<Song>>();
+  const marked = new Map<string, Map<Song, boolean>>();
   for (const group of groups) {
+    const favorite = group.some((p) => p.favorite);
     const ids = group.filter((p) => !p.offMaster).map((p) => file(p.id));
     const partners = ids.flatMap((id) => seeds.get(id) ?? []);
     if (!partners.length) continue;
     for (const id of ids) {
       if (seeds.has(id)) continue;
-      const known = marked.get(id) ?? new Set();
-      for (const song of partners) known.add(song);
+      const known = marked.get(id) ?? new Map<Song, boolean>();
+      for (const song of partners)
+        known.set(song, favorite || !!known.get(song));
       marked.set(id, known);
     }
   }
@@ -345,16 +347,24 @@ function label(song: Song) {
   return (localCredit(song) && song.title) || "a playlist track";
 }
 
-function prior(pair: Pairs, marked?: Set<Song>): Recommendation | undefined {
+function prior(
+  pair: Pairs,
+  marked?: Map<Song, boolean>,
+): Recommendation | undefined {
   if (marked) {
-    const seed = Array.from(marked).sort((a, b) => a.id.localeCompare(b.id))[0];
+    const [seed, favorite] = Array.from(marked).sort(
+      ([a, x], [b, y]) => Number(y) - Number(x) || a.id.localeCompare(b.id),
+    )[0];
     const more =
       marked.size > 1 ? " · " + marked.size + " playlist tracks" : "";
     // Give each distinct marked partner a full vote, even for untagged tracks.
     return {
-      score: 96 * marked.size,
-      reason: "Marked mix with " + label(seed) + more,
-      badge: "marked",
+      score: 96 * marked.size + (favorite ? 200 : 0),
+      reason:
+        (favorite ? "Favorite mix with " : "Marked mix with ") +
+        label(seed) +
+        more,
+      badge: favorite ? "favorite" : "marked",
     };
   }
   if (pair.live)

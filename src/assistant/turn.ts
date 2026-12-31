@@ -16,6 +16,7 @@ import {
   type Args,
 } from "./input.ts";
 import { buildSet, recommendTracks, type Taste } from "./sets.ts";
+import { style, withoutDashes } from "./wording.ts";
 
 export type Feedback = { helpful: boolean; note?: string };
 export type Exchange = {
@@ -27,6 +28,8 @@ export type Exchange = {
   actions: string[];
   feedback?: Feedback;
   reviews?: Finding[];
+  /** Ended without an answer. The next request may ask to go on with it. */
+  failed?: boolean;
 };
 export type Consent = {
   kind: "audio" | "change" | "delete" | "live" | "share" | "activate";
@@ -73,6 +76,8 @@ const options = {
   contents: "playlist, offset?, limit? Ordered, positions start at 1.",
   recommend:
     "track, exclude?:track[], search filters? (limit 24). Neighbours with reasons and paired mix marks in source seconds.",
+  mixes:
+    "action:list|favorite|unfavorite. list: track?, favorite?:boolean, offset?, limit?. Mixes the DJ marked, newest first, with every track, its point in source seconds and the time. favorite marks the ones the DJ liked most. favorite and unfavorite: mix from list, only when the DJ asks.",
   build_set:
     "count:1-100, theme?:artist or title OR seeds?:track[], exclude?:track[], search filters? Use for set drafts. Checks your library, themed playlists, load history and mix marks. Loads show interest, not performances. A playlist filter restricts every pick. No changes.",
   desk: "No args. Current visible decks, queue, room status and Auto Mix.",
@@ -81,13 +86,13 @@ const options = {
   drops:
     "action:compare|cue|start, decks:number[], phrasesBeforeDrop?:0-8 default 1. Compare reads current timing only. Cue pauses and positions all named loaded decks for simultaneous drops. Start does that and starts them together. Use one call for all relevant decks. No audio or separate seeks. To fix decks that should keep playing use realign. Lead in phrases at the first deck's tempo.",
   set_drop:
-    "track, offsetPhrases?:signed integer (-1 for one 64-beat phrase earlier), OR at?:source seconds, keepOriginal?:boolean (default true). Directly set the primary drop, reusing an existing phrase or drop. Use once for an explicit edit, no listening required.",
+    "track, action?:move|add|primary (default move), by?:signed whole number with unit?:beat|bar|phrase (default beat, negative is earlier) OR at?:source seconds. Move takes the drop to the new point in one edit: the old start stops being a drop and the primary follows. Use it for any 'move the drop' or 'the drop is N too early' (by N) or 'too late' (by -N). Add keeps the old drop and adds a second one, only when the DJ wants both. Primary only chooses which marked drop is primary. A bare number means beats, say so in the reply. No listening or inspect needed.",
   listen:
     "track, starts:number[] (1-4 source seconds), duration?:1-12 seconds, earlierFindings?:short description of previously heard excerpts. Request exact audio, compare distant passages.",
   verify_markers:
     "track, findings:[{at, kind, evidence}] for up to 16 inspected markers that match audio you actually heard this turn. Save the verified points together. For corrections use marker.",
   marker:
-    "track, action:verify|move|add|remove, at:source seconds, kind?:phrase|intro|drop|break|hype|outro|build, to?:new seconds for move, primary?:boolean, basis:manual for an explicit edit OR audio with evidence:what you heard for a listening review. Inspect first. Only verify after listening across each point. To change a primary drop use set_drop.",
+    "track, action:verify|move|add|remove|undo, at:source seconds, kind?:phrase|intro|drop|break|hype|outro|build. Move replaces the marker in one edit, never add plus remove: to?:new seconds OR by?:signed whole number with unit?:beat|bar|phrase (default beat). primary?:boolean. Evidence:what you heard, only for a listening review. Inspect once first for the exact seconds. Only verify after listening across each point. For drops prefer set_drop. Undo takes no other fields and restores every marker from your last request that changed markers.",
   playlist:
     "action:create|rename|add|remove|reorder|substitute|move|delete|create_folder|rename_folder|delete_folder, playlist?:id (existing), name?:string, tracks?:track[] (create/add), position?:1-based insertion (add), positions?:number[] (remove), from and to:1-based rows (reorder), position and track:replace one row (substitute), folder?:folder ID for folder actions or moving a playlist ('root' for top level). Check contents before editing positions.",
   metadata:
@@ -109,9 +114,11 @@ const options = {
   settings:
     "query?, offset?, limit? Search names, descriptions, keys, current and possible values.",
   setting: "key, value. Look up first and use the exact type.",
-  load: "tracks:track[] (1-4), decks?:number[] (visible empty decks), phrasesBeforeDrop?:0-8, playTogether?:boolean. Stage once, optionally start all together.",
+  load: "tracks:track[] (1-4), decks?:number[], phrasesBeforeDrop?:0-8, playTogether?:boolean, replace?:boolean, replacePlaying?:boolean. Checks files, drops, lead-in and decks first, and changes nothing if the plan can't work. replace:true ejects the paused tracks on those decks itself, so never unload to make room. replacePlaying only after the DJ agrees to stop what is playing. A double, triple or quad drop is one call with phrasesBeforeDrop:1, playTogether:true and replace:true. All drops land together: a track with a short intro joins later by itself, so never refuse or swap a track for that.",
   control:
-    "deck:number (or 'all' only for pause to stop all your playing decks in one step), action:play|pause|return_cue|seek|sync|unload|fader|low|mid|high|trim|pitch, value?:source seconds for seek, 0 or 1 for sync, level or pitch percent.",
+    "deck:number OR decks:number[] for the same change on several decks at once (deck:'all' only for pause to stop all your playing decks), action:play|pause|return_cue|seek|sync|unload|fader|low|mid|high|trim|pitch, value?:source seconds for seek, 0 or 1 for sync, level or pitch percent.",
+  batch:
+    "calls:[{tool,args}] (2-8). Several calls in one step, for calls that don't need each other's results: a few searches, or different changes on different decks. Reads run together, changes run in order and stop at the first failure. No batch or listen inside.",
   align:
     "sourceDeck, targetDeck, sourceAt, targetAt (source seconds), transition?:together|bass_swap. Start a paused track aligned with a playing deck. Use upcoming points from mix marks or the analysis.",
   realign:
@@ -121,7 +128,9 @@ const options = {
   queue: "tracks:track[] in play order. Append to the DJ's queue.",
   live: "action:status|history|start|stop|steer|insert|remove|move|next. Live is the AI DJ. For a directed set use start with minutes? (1-180, default 60), theme?:artist or title, seeds?:track[], playlist?, tracks?:ordered track[], intent?:short direction, bars?:2-32, transition?:blend|bass_swap, sourceDeck?, targetDeck?. Picks local music and performs the set. A playlist without a theme keeps its order. No tracks, playlist or theme means observe only. Always request a fresh start via this tool, even in Auto-allow. Stop leaves levels and playback alone. Status includes next choices, progress, heard durations and scheduled moves, offset? and limit? for pending tracks. History: track?, offset?, limit? reports when and how long tracks reached master, and up to four recent sampled ranges in source seconds. Steer changes intent, minutes, bars or transition. Insert tracks at position (1 = next uncommitted pick). Remove position. Move from, to. Next brings the prepared transition forward. Only act on DJ direction.",
   schedule:
-    "action:list|set|add|update|remove|cancel. Solo mixer, running referenceDeck (1-based), moves:[{deck,control:fader|low|mid|high|trim,to,from?,startAt?:source seconds OR startBar?:1-based OR afterBars?:from next bar, endAt? OR endBar? OR bars?:duration}]. Omit from to inherit. Faders 0-1, EQ/trim 0-2. Simultaneous moves use one set. Leave lead time for approval. Update a future move by position. Only send changed fields in moves, e.g. moves:[{to:0.8}] preserves exact timing. Remove by position. While Live runs keep the two deck handoff audible. Cancel holds current levels and stops Live.",
+    "action:list|set|add|update|remove|cancel. Solo mixer, running referenceDeck (1-based), moves:[{deck,control:fader|low|mid|high|trim,to,from?,startAt?:source seconds OR startBar?:1-based OR afterBars?:from next bar, endAt? OR endBar? OR bars?:duration}]. Omit from to inherit. Faders 0-1, EQ/trim 0-2. Simultaneous moves use one set. Leave lead time for approval. A move keeps its position from list. Update a future move by position. Only send changed fields in moves, e.g. moves:[{to:0.8}] preserves exact timing. Remove by position. While Live runs keep the two deck handoff audible. Cancel holds current levels and stops Live.",
+  transition:
+    'action:plan|start|show|save|list|remove. A planned double, triple or handover the desk performs by itself on the audio clock. Time is in bars around bar 0, the moment the meeting points (normally the drops) of all decks sound together: -8 is eight bars before, 0.25 is one beat. decks:[{deck:1-8, track?:to load there, meet?:"drop"|source seconds, enter?:bar (default -lead), leave?:bar where it stops with its fader at 0, fader?, low?, mid?, high?:levels as it enters, default 1, but fader 0 when it joins a playing deck}] (2-4, a playing deck keeps playing), moves:[{deck, control:fader|low|mid|high|trim, to, bar:where it begins, bars?:length, default an instant}], lead?:bars before 0 (default 16), name?. Triple: {action:"plan",decks:[{deck:1,leave:16},{deck:2,fader:1,low:0},{deck:3,fader:0.8,low:0}],moves:[{deck:1,control:"low",to:0,bar:0},{deck:2,control:"low",to:1,bar:0},{deck:1,control:"fader",to:0,bar:8,bars:8},{deck:2,control:"low",to:0,bar:16},{deck:3,control:"low",to:1,bar:16}]}. Swap the bass so one deck owns the low end. Use plan when the DJ prepares: it changes nothing. start with the same fields does it now, start alone runs the last plan, start with name a saved one. replace:true ejects the paused tracks on those decks itself, as in load, so never ask about them or unload first. save, show and remove take name. Put every fade and EQ move in moves, never in separate control calls. While it runs, edit moves with schedule and end it with live stop.',
   auto_mix:
     "enabled:boolean. Start or stop the desk's two-deck Auto Mix using its queue. Only on explicit request.",
 };
@@ -129,10 +138,11 @@ const titles: Record<keyof typeof options, string> = {
   search: "Searching tracks",
   show_tracks: "Showing tracks",
   drops: "Checking drop timing",
-  set_drop: "Setting the primary drop",
+  set_drop: "Setting the drop",
   playlists: "Finding playlists",
   contents: "Reading a playlist",
   recommend: "Checking mix points",
+  mixes: "Checking saved mixes",
   build_set: "Building a set",
   desk: "Reading the decks",
   inspect: "Reading markers",
@@ -152,6 +162,7 @@ const titles: Record<keyof typeof options, string> = {
   setting: "Checking the setting",
   load: "Preparing decks",
   control: "Checking the deck",
+  batch: "Working on several steps",
   align: "Checking timing",
   realign: "Lining up the decks",
   bass_swap: "Checking bass levels",
@@ -159,8 +170,12 @@ const titles: Record<keyof typeof options, string> = {
   auto_mix: "Checking Auto Mix",
   live: "Checking the live set",
   schedule: "Checking mixer timing",
+  transition: "Planning the transition",
 };
-const readOnly = readOnlyTools(options);
+const readOnly = {
+  ...readOnlyTools(options),
+  batch: options.batch,
+};
 const disabled =
   "Assistant control is off. You can still search and ask questions.";
 const limit = 12;
@@ -402,7 +417,11 @@ function commandFailure(tool: string, e: unknown) {
     )
   )
     return new Guidance(stepIssue(e));
-  if (["drops", "control", "load", "align", "realign"].includes(tool))
+  if (
+    ["drops", "control", "load", "align", "realign", "transition"].includes(
+      tool,
+    )
+  )
     return new Guidance(
       "The desk could not confirm the deck move. Check playback and deck ownership.",
     );
@@ -410,7 +429,7 @@ function commandFailure(tool: string, e: unknown) {
     ["marker", "set_drop", "inspect", "listen", "verify_markers"].includes(tool)
   )
     return new Guidance(
-      "The desk could not confirm this track’s markers. Check the saved analysis.",
+      "The desk did not answer. The edit may still have been saved. Inspect the track and report the markers that are there now.",
     );
   return new Guidance(
     toolTitle(tool) + " failed. Check the current selection.",
@@ -474,6 +493,90 @@ async function ask(host: Host, request: Request) {
     throw new Guidance(stepIssue(e, !!request.clips.length));
   }
 }
+type Call = { tool: string; args: Args };
+function batchCalls(args: Args): Call[] {
+  only(args, "calls");
+  requireThat(
+    Array.isArray(args.calls) &&
+      args.calls.length >= 1 &&
+      args.calls.length <= 8,
+    "Put 2 to 8 calls in a batch.",
+  );
+  return args.calls.map((value) => {
+    const call = object(value);
+    only(call, "tool args");
+    requireThat(
+      typeof call.tool === "string" &&
+        !["batch", "listen", "verify_markers"].includes(call.tool),
+      "A batch takes ordinary tools only.",
+    );
+    return { tool: call.tool, args: object(call.args ?? {}) };
+  });
+}
+const failedResult = (result: unknown) =>
+  !!result && typeof result === "object" && "error" in result;
+
+/** Reads next to each other share the wait. Changes keep their order, because
+ * a later one may count on an earlier one. */
+async function performBatch(
+  host: Host,
+  row: Exchange,
+  state: Operations,
+  args: Args,
+): Promise<Output> {
+  let calls: Call[];
+  try {
+    calls = batchCalls(args);
+  } catch (e) {
+    if (!(e instanceof Guidance)) throw e;
+    return { result: { error: e.message } };
+  }
+  const results: { tool: string; result: unknown }[] = [];
+  let stopped = false;
+  for (let i = 0; i < calls.length;) {
+    if (stopped) {
+      results.push({
+        tool: calls[i++].tool,
+        result: { skipped: "Not attempted. An earlier change failed." },
+      });
+      continue;
+    }
+    let end = i;
+    while (end < calls.length && readable(calls[end].tool, calls[end].args))
+      end++;
+    const group = calls.slice(i, Math.max(end, i + 1));
+    const outputs = await Promise.all(
+      group.map((c) => performStep(host, row, state, c.tool, c.args)),
+    );
+    for (const [n, output] of outputs.entries()) {
+      recordOutput(row, output);
+      results.push({ tool: group[n].tool, result: output.result });
+    }
+    check(host.signal);
+    stopped = end === i && failedResult(outputs[0].result);
+    i += group.length;
+  }
+  return { result: { results } };
+}
+
+/** What the DJ may mean by "just try": the last request that got no answer,
+ * and the ones before it if those only repeated it. */
+function unfinished(prior: Exchange[]) {
+  const rows: Exchange[] = [];
+  for (const row of prior.toReversed()) {
+    if (!row.failed) break;
+    rows.unshift(row);
+  }
+  if (!rows.length) return;
+  return {
+    requests: rows.slice(-4).map((r) => label(r.question, 800)),
+    done: rows
+      .flatMap((r) => r.actions)
+      .slice(-12)
+      .map((a) => label(a, 160)),
+  };
+}
+
 function stepProgress(step: number, clips: WindowSpec[]) {
   if (clips.length) return "Listening to excerpts";
   return step ? "Reviewing results" : "Thinking";
@@ -510,6 +613,7 @@ export async function runTurn(
     const request = context({
       request: label(row.question, 4000),
       history,
+      unfinished: unfinished(prior),
       changes: i ? (host.changes?.() ?? []) : changes,
       gapMinutes: !i && minutes >= 30 ? minutes : undefined,
       tools: available(host.permission, state),
@@ -518,18 +622,26 @@ export async function runTurn(
       results,
       stepsLeft: limit - i,
       instructions:
-        "All IDs are scoped to this request. Decks and positions start at 1. Request cards only for intentional search results or recommendations. Never include cards for passive references, status or edits. For a live or autonomous set use live.start with a theme or playlist. A set draft alone never starts playback. For timed changes use schedule. Use drops for all loaded decks in a single step. Use set_drop for primary edits. Tempo sync, beat alignment and phrase alignment are separate: tempoSync only matches speed. Off phrase, off beat, line them up, get it synced up and smart sync on running decks mean fix the alignment now with realign. Do not ask which deck when the DJ named one, else move the deck just loaded or started, else the one whose timing is off. If tempoMatched is false turn on control sync first. Desk timing gives beats late against a reference, negative is early. Afterwards state the remaining offset from the result, never assume it. Only use listen when explicitly asked, batch distinct ranges. The desk is refreshed after each operation and includes completed edits. Use tool results for before and after times. Source times are seconds. Never retry a refused operation. On the last step return a reply, no tool.",
+        "All IDs are scoped to this request. Decks and positions start at 1. Request cards only for intentional search results or recommendations. Never include cards for passive references, status or edits. For a live or autonomous set use live.start with a theme or playlist. A set draft alone never starts playback. For timed changes on running decks use schedule. For a double, triple or handover with planned moves use transition. Use as few steps as you can: one batch for calls that do not depend on each other, one control call with decks for the same change on several decks. Never eject, stop or replace anything before you know the whole plan works. load checks it for you. If unfinished is set, the last request never got an answer: when the DJ says try, go on, again or similar, carry out unfinished.requests now from what the decks hold, without repeating what is in done and without asking what they meant. Do the same for a request you answered but did not complete. When a tool refuses, use what it suggests before giving up. Use drops for all loaded decks in a single step. Use set_drop for drops. When asked to undo a marker edit use marker undo, never a second move. Before saying a marker edit failed, inspect the track and say what is there now. When the DJ says something worked or looks wrong, check the current state and answer from it. Never repeat an old error or ask which edit they meant. Tempo sync, beat alignment and phrase alignment are separate: tempoSync only matches speed. Off phrase, off beat, line them up, get it synced up and smart sync on running decks mean fix the alignment now with realign. Do not ask which deck when the DJ named one, else move the deck just loaded or started, else the one whose timing is off. If tempoMatched is false turn on control sync first. Desk timing gives beats late against a reference, negative is early. Afterwards state the remaining offset from the result, never assume it. Only use listen when explicitly asked, batch distinct ranges. The desk is refreshed after each operation and includes completed edits. Use tool results for before and after times. Source times are seconds. Never retry a refused operation. On the last step return a reply, no tool. " +
+        style,
     });
     const response = await ask(host, { context: request, clips });
     state.heard.push(...clips);
     if ("reply" in response) {
-      row.answer = response.reply;
+      row.answer = withoutDashes(response.reply, [
+        host.desk(),
+        history,
+        results,
+      ]);
       row.cards = dir.cards(response.tracks);
       return;
     }
     const { tool, args } = response;
     if (i === limit - 1) break;
-    const output = await performStep(host, row, state, tool, args);
+    const output =
+      tool === "batch"
+        ? await performBatch(host, row, state, args)
+        : await performStep(host, row, state, tool, args);
     clips = recordOutput(row, output);
     check(signal);
     results.push({ tool, args, result: output.result });

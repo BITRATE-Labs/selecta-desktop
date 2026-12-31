@@ -172,8 +172,8 @@ test("pairing is local, ephemeral and never echoes an unexpected reply", async (
   const ws = pair();
   const profiles = await cast.command({ action: "list" });
   assert.deepEqual(profiles, [
-    { id: 1, name: "Main", service: "VRCDN", kbps: 3000, venue: "simple" },
-    { id: 2, name: "Backup", service: "Twitch", kbps: 3000, venue: "simple" },
+    { id: 1, name: "Main", service: "VRCDN", kbps: 3500, venue: "simple" },
+    { id: 2, name: "Backup", service: "Twitch", kbps: 3500, venue: "simple" },
   ]);
   await assert.rejects(cast.command({ action: "save" }), /profiles/);
   ws.receive("error", { message: "ABCD1234EFGH" });

@@ -72,6 +72,8 @@ type RoomPerson = {
   access: string;
   live: boolean;
   connected: boolean;
+  color?: [number, number, number] | null;
+  profile?: { id: string; slug: string } | null;
 };
 // A side is a logical deck, independent of screen order. A reload of the
 // same file is still a new performance of that track.

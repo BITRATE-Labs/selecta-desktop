@@ -6,6 +6,7 @@ mod live_mapping;
 mod marker_storage;
 mod midi_latency;
 mod originals;
+mod small_answers;
 mod track_edits;
 mod unlock_tracks;
 

@@ -52,13 +52,9 @@ fn original_cues_restore_their_look_and_pad_without_losing_a_local_cue_or_note()
     c.local_cue(id, 4500, Some(3), "New".into())?;
     let local = c.local.get_mut(&id).unwrap();
     local.hidden.insert("orig-a".into());
-    local.styles.insert(
-        "orig-a".into(),
-        CueStyle {
-            ink: Ink::Violet,
-            icon: Symbol::Drop,
-        },
-    );
+    local
+        .styles
+        .insert("orig-a".into(), CueStyle::new(Ink::Violet, Symbol::Drop));
     let notes = c.notes.entry(id.to_string()).or_default();
     notes.on.entry("orig-a".into()).or_default().text = "Keep".into();
     let choices = c.originals(&d);
