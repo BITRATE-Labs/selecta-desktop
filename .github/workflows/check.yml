@@ -42,6 +42,8 @@ jobs:
         run: node Tests/replace-load-view.mjs
       - name: Check that every icon has words or a hint
         run: node Tests/icon-hints-view.mjs
+      - name: Keep the waveforms readable
+        run: node Tests/wave-size-view.mjs
       - name: Check session history across room changes
         run: node Tests/room-history-view.mjs
       - name: Fetch the approved browser Vault worker

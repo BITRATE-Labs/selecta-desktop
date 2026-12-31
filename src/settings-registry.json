@@ -851,7 +851,7 @@
     "page": "layout.Waves",
     "usage": true,
     "min": 84,
-    "max": 360,
+    "max": 640,
     "per": "page",
     "at": {
       "stack": 144,

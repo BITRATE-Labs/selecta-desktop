@@ -66,5 +66,14 @@
     "after": "default",
     "tell": true,
     "says": ["On", "Off"]
+  },
+  {
+    "id": "0.8.9-wave-height",
+    "key": "view.waveHeight",
+    "was": 144,
+    "for": "everyone",
+    "after": "default",
+    "tell": true,
+    "says": ["Set by hand", "Fits the screen and the number of decks"]
   }
 ]

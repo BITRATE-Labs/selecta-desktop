@@ -228,7 +228,7 @@ export function App({
     textSize,
     stacked,
   } = useDeskView(s, lib);
-  const { layout, patch, style, preset } = deskView;
+  const { layout, patch, style, preset, expandLibrary } = deskView;
   const prefs = usePreferences();
   const profiles = useProfiles(s);
   const { customize, preferences, settings, setSettings, openSettings } = prefs;
@@ -366,7 +366,7 @@ export function App({
   useController(
     navigate,
     { modal, menu, customize },
-    { layout, patch },
+    { layout, patch, expandLibrary },
     maximumZoom,
     browser,
     byId,

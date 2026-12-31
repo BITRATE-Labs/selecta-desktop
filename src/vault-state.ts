@@ -462,7 +462,8 @@ async function run() {
         },
       skipped: (skipped) => publish({ skipped }),
     });
-    if (!signal.aborted) publish({ note: "Up to date" });
+    const full = cloud.skipped.some((row) => row.reason === "full");
+    if (!signal.aborted) publish({ note: full ? "Vault full" : "Up to date" });
   } catch (e) {
     if (!signal.aborted) {
       report(e);

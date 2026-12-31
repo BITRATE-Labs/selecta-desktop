@@ -46,11 +46,12 @@ const fixture =
        return structuredClone(plan);
      case "list":
        if(window.holdListing)await new Promise(y=>window.finishListing=()=>y());
-       return {complete:true,folders:[{name:"Synthetic",owner:null,entries:structuredClone(shelf)}]};
+       return {complete:true,usage:window.usage??{usedBytes:9860000000,limitBytes:50000000000},folders:[{name:"Synthetic",owner:null,entries:structuredClone(shelf)}]};
      case "keep":return {...idle,skipped:[
        {id:"a",name:"Test Artist / Whole night",reason:"long"},
        {id:"b",name:"Test Artist / Second night",reason:"long"},
        {id:"c",name:"Test Artist / Jingle",reason:"format"},
+       {id:"e",name:"Test Artist / No room",reason:"full"},
        {id:"d",name:"Test Artist / Odd file",reason:"refused",note:"This FLAC file is damaged"},
      ]};
      case "status":case "progress":case "stop":return idle;
@@ -103,6 +104,8 @@ try {
     await e('document.querySelector(".current .song").textContent'),
     /Sample 0000/,
   );
+  const usage = "document.querySelector('.vaultUsage').textContent";
+  assert.equal(await e(usage), "9.8 of 50 GB");
   await shot("vault-library");
   await event(0, "contextmenu", { button: 2, clientX: 455, clientY: 465 });
   await id("check-release");
@@ -229,7 +232,7 @@ try {
   await until("plan.whole&&plan.long===true");
   // Files left out are no problem. Their names are one click away.
   await until(
-    "document.querySelector('.vaultPolicy [role=status]')?.textContent==='Up to date'",
+    "document.querySelector('.vaultPolicy [role=status]')?.textContent==='Vault full'",
   );
   assert.deepEqual(
     await e(
@@ -238,12 +241,15 @@ try {
     [
       "Not a WAV, AIFF, FLAC or MP3 file: 1",
       "Over 20 minutes: 2",
+      "Vault full: 1",
       "This FLAC file is damaged: 1",
     ],
   );
+  await shot("vault-full");
   await e(
     "(()=>{const n=document.querySelector('[data-skip=long]');n.open=true;n.scrollIntoView({block:'center'})})()",
   );
+  assert.equal(await e(usage), "Vault full · 9.8 of 50 GB");
   await shot("vault-skipped");
   assert.deepEqual(
     edge.logs.filter((l) => /Exception|TypeError/.test(l)),

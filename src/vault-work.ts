@@ -1,7 +1,7 @@
 // The account plan records intent. Presence comes from the exact file IDs
 // returned by the Vault and from a fresh look at this computer each run.
 import type { Library, Song } from "./api";
-import type { Folder, Stored } from "./selecta-data";
+import type { Folder, Stored, Usage } from "./selecta-data";
 import type { Moves } from "./selecta-vault";
 import {
   checkpoint,
@@ -46,7 +46,7 @@ export function checking(plan: Plan) {
     : "Checking " + count + " playlists…";
 }
 
-export type Shelf = { folders: Folder[]; complete: boolean };
+export type Shelf = { folders: Folder[]; complete: boolean; usage?: Usage };
 
 const exact = /^(?!0{64})[a-f0-9]{64}$/;
 const local = (t: Song) =>

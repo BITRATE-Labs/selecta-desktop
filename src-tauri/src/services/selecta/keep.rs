@@ -2,7 +2,7 @@
 //! Nothing here starts by itself or chooses a track.
 use super::*;
 use selecta_engine::{Entry, Id, audio_id::AudioFacts, scan};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     io::{Seek, SeekFrom},
@@ -138,6 +138,14 @@ pub(crate) struct Folder {
 pub(crate) struct Listing {
     pub folders: Vec<Folder>,
     pub complete: bool,
+    pub usage: Option<Usage>,
+}
+/// What the member stores and may store. The website counts uploads under way.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Usage {
+    pub used_bytes: u64,
+    pub limit_bytes: u64,
 }
 /// An interrupted download. It continues only for the same stored object.
 #[derive(Default)]
@@ -450,6 +458,7 @@ impl Services {
         let mut out = Listing {
             folders: vec![],
             complete: true,
+            usage: None,
         };
         // The root lists folders only, so it stays out of the result.
         let mut waiting = vec![(None, String::new(), None)];
@@ -472,6 +481,8 @@ impl Services {
                         .get_mut("sharedTracks")
                         .map(Value::take)
                         .unwrap_or_default();
+                    // Missing while the website counts an older Vault.
+                    out.usage = Usage::deserialize(&page["usage"]).ok();
                 }
                 let rows = |key: &str| {
                     page[key]
