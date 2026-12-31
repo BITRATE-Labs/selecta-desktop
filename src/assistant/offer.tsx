@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../icons";
 import { AllowMore } from "../selecta-allow";
 import type { Status } from "../selecta-account";
-import { SelectaMark } from "../selecta-mark";
+import AskButton from "./ask-button";
 import { vaultAccount } from "../vault-state";
 import "./panel.css";
 
@@ -28,20 +28,11 @@ export default function Offer({ allowed }: { allowed: () => void }) {
   }
   return (
     <>
-      <button
-        type="button"
+      <AskButton
         ref={button}
-        data-id="assistant"
-        data-agent-secret=""
-        aria-label="Assistant"
-        aria-pressed={open}
-        className="bare askToggle"
+        open={open}
         onClick={open ? close : () => show(true)}
-        data-hint="Assistant"
-      >
-        <SelectaMark />
-        <span>Ask</span>
-      </button>
+      />
       {open &&
         createPortal(
           <aside
@@ -70,7 +61,8 @@ export default function Offer({ allowed }: { allowed: () => void }) {
               </button>
             </div>
             <AllowMore
-              text="Ask can find music, build sets and run the decks with you. It sends your questions and deck details to OpenAI."
+              name="Ask"
+              note="Sends your questions and deck details to OpenAI"
               scopes={chat}
               done={done}
               warn={warn}

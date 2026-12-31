@@ -99,7 +99,7 @@ Choose **Library → Beatport → Sign in → Sign in to Beatport**. Beatport’
 
 If you set up your own Beatport application ID, sign-in uses your normal browser instead.
 
-On an installed copy, **Stay signed in** lets Windows protect a saved refresh token. Leave this off for a single session. The sign-in window’s cookies are deleted either way. Portable sign-in always ends when you quit. **Disconnect** stops transfers and clears the saved connection. Local matching and [browser purchases](https://support.beatport.com/hc/en-us/articles/4412668129428-How-do-I-download-multiple-tracks-at-once) also work without signing in here.
+**Stay signed in** lets Windows protect a saved refresh token. Leave this off for a single session. The sign-in window’s cookies are deleted either way. **Disconnect** stops transfers and clears the saved connection. Local matching and [browser purchases](https://support.beatport.com/hc/en-us/articles/4412668129428-How-do-I-download-multiple-tracks-at-once) also work without signing in here.
 
 Account features were checked with an offline service. Live sign-in, provider responses and download access remain unverified. This build does not stream subscription tracks.
 

@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { localStorage } from "./window-storage.ts";
 import { onAir } from "./broadcast";
 import { askToEnd } from "./end-request";
@@ -387,7 +388,7 @@ export function Takes({
         </p>
       )}
       {busy ? (
-        <p role="status">Opening recording…</p>
+        <Empty state="busy" name="Opening recording…" />
       ) : pending ? (
         <ReviewQuestion
           pending={pending}
@@ -415,11 +416,7 @@ export function Takes({
               actions={actions}
             />
           ) : (
-            !error && (
-              <p role="status" className="recordingsEmpty">
-                Finding recordings…
-              </p>
-            )
+            !error && <Empty state="busy" name="Finding recordings…" />
           )}
         </>
       )}

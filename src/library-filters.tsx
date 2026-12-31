@@ -764,7 +764,7 @@ export function usePaneFilters(view: PaneView, syncButton: ReactNode) {
           >
             {checking && rows.length > 0 && (
               <span
-                className="libraryBusy"
+                className="busyRing"
                 role="status"
                 aria-label="Loading tracks"
               />

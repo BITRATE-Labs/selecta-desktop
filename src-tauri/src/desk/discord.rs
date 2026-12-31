@@ -65,6 +65,9 @@ fn application_id() -> Option<String> {
         .or_else(|| option_env!("SELECTA_DISCORD_APPLICATION_ID").map(str::to_owned))?;
     (cfg!(windows) && valid_id(&id)).then_some(id)
 }
+pub(crate) fn built_in() -> bool {
+    option_env!("SELECTA_DISCORD_APPLICATION_ID").is_some_and(valid_id)
+}
 fn valid_id(id: &str) -> bool {
     (17..=20).contains(&id.len())
         && !id.starts_with('0')

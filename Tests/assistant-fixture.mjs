@@ -50,7 +50,7 @@ export const scene =
     const req=a.req;
     if(req.cmd==="selecta"){
       audit.push(req.op);
-      if(req.op==="session"||req.op==="account")return {configured:true,stays:true,pending:null,member,vault:false,lab:false,scopes:ask.has("ordinary")?[]:["agent:chat"]};
+      if(req.op==="session"||req.op==="account")return {configured:true,pending:null,member,vault:false,lab:false,scopes:ask.has("ordinary")?[]:["agent:chat"]};
       if(req.member!==member)throw Error("Wrong member");
       if(req.op==="assistant_access")return {enabled:granted};
       if(!granted)return {enabled:false};

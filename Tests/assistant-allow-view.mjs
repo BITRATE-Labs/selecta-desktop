@@ -12,7 +12,7 @@ const account = `
   window.reads=0;
   window.opened=[];
   window.approved=false;
-  window.info={configured:!ask.has("out"),stays:true,pending:null,lab:ask.has("lab"),vault:false,member:"test-owner",scopes:[],more:[]};
+  window.info={configured:!ask.has("out"),pending:null,lab:ask.has("lab"),vault:false,member:"test-owner",scopes:[],more:[]};
   bridge.invoke=async(cmd,a)=>{
     const req=a?.req;
     if(cmd!=="request"||req.cmd!=="selecta")return original(cmd,a);
@@ -59,13 +59,25 @@ try {
     assert.equal(await e("!!" + q(toggle)), false, who);
     assert.equal(await e('audit.includes("assistant_access")'), false, who);
   }
+  // A development build has Ask in every state, on the way to having it.
+  await boot("dev&out");
+  await until("!!" + q(toggle));
+  await shot("assistant-dev-out");
+  await click(toggle);
+  await until("!!" + q("[data-id=selecta-connect]"));
+  await shot("assistant-dev-sign-in");
+  await boot("dev");
+  await until("!!" + q(toggle));
+  await click(toggle);
+  await until("!!" + q(allow));
+  await shot("assistant-dev-ordinary");
   await boot("invited");
   await until("!!" + q(toggle));
   await click(toggle);
   await until("!!" + q(allow));
   assert.match(
     await e(q(offer) + ".innerText"),
-    /sends your questions and deck details to OpenAI/,
+    /Sends your questions and deck details to OpenAI/,
   );
   assert.ok(await e(q(allow) + '.closest("[data-agent-secret]")!==null'));
   await shot("assistant-offer");
@@ -115,6 +127,17 @@ try {
   await send("Hello", 'final("Ready.")');
   await done("Ready.");
   await shot("assistant-allowed");
+  // Allowed, but the service gives no answer: still there, and asks again.
+  await boot("dev&invited");
+  await until("!!" + q(toggle));
+  await e("approved=true;granted=false");
+  await click(toggle);
+  await click(allow);
+  await until("!!" + q(toggle + "[data-off]"));
+  await shot("assistant-dev-off");
+  await e("granted=true");
+  await click(toggle);
+  await until('!!document.querySelector(".askPanel form")');
   // Allowed after an earlier Cancel. The next press finds it.
   await boot("invited");
   await until("!!" + q(toggle));
