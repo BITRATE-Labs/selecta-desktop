@@ -69,9 +69,9 @@ The stacked waveform keeps a faint outline of the full track when you remove a p
 
 Prepare tracks before a busy set. Studio accepts tracks up to 20 minutes and waits for memory when needed. While Selecta warns that the sound is cutting out or close to it, preparing pauses. It goes on when the warning ends.
 
-In a room, each desktop prepares its own stems from buffered audio, even on another DJ’s deck. **Waiting for audio** means the section hasn’t finished loading. The room clock switches a section to **Studio** only when everyone connected has matching stems and has Studio selected. **Ready** can still mean **Instant here**.
+In a room, each desktop prepares its own stems from buffered audio, even on another DJ’s deck. **Waiting for audio** means the section hasn’t finished loading. The room clock switches a section to **Studio** only when everyone connected has prepared it with the same version of the stem engine and has Studio selected. Until then the deck’s part buttons have an amber border, and **Separation** names who it is waiting for.
 
-If someone joins mid-set, the room uses **Instant** until the newcomer catches up. A browser listener or anyone choosing **Instant** keeps the room on Instant.
+If someone joins mid-set, the room uses **Instant** until the newcomer catches up. A DJ in a browser or a DJ choosing **Instant** keeps the room on Instant. Listeners don’t, except on a deck they play or a track they supplied. They hear Instant where the DJs have Studio, and they always hear the bass and the instruments together there.
 
 ## What does the fifth knob do?
 

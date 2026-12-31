@@ -106,6 +106,8 @@ struct Numbers {
     playing: usize,
     beat: audio::Beat,
     online: bool,
+    /// Nobody else is in the room.
+    alone: bool,
     leading: bool,
     behind_ms: u64,
     /// There and back, and the room's buffer, in milliseconds.
@@ -560,6 +562,7 @@ impl Desk {
                 let room = s.status.lock();
                 if let Some(g) = &room.group {
                     n.online = room.online;
+                    n.alone = !room.with_people();
                     n.room = room.online.then_some([room.rtt_ms, room.lead_ms]);
                     n.sending = !g.transfers.is_empty();
                     n.leading = g.timing.leader == Some(room.role);

@@ -122,7 +122,7 @@ impl Memories {
     ) -> (bool, bool) {
         let now = self.second;
         // Between sets nobody needs to hear about the battery.
-        let on = playing || n.online;
+        let on = playing || n.online && !n.alone;
         let left = n.minutes.filter(|_| n.recording);
         // Single spikes neither raise the warning nor keep it up.
         let often = |limit| self.loads.iter().filter(|x| **x >= limit).count() >= 3;

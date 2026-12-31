@@ -39,6 +39,7 @@ const scene =
       width:b.width,hasIcon:getComputedStyle(badge, "::after").content!=="none",
       filled:css.backgroundColor===css.borderLeftColor,
       title:hasTitle?Math.round(n.width):0,
+      plate:!title || getComputedStyle(title).backgroundColor!=="rgba(0, 0, 0, 0)",
       inBounds:b.left>=r.left && b.right<=needle.left-8 && b.top>=r.top-1 && b.bottom<=r.bottom+1 &&
         (!hasTitle||(n.left>=r.left && n.right<=b.left-3 && n.top>=r.top-1 && n.bottom<=r.bottom+1)),
       independent:!badge.closest(".waveName") && getComputedStyle(badge.parentElement).backgroundColor==="rgba(0, 0, 0, 0)",
@@ -87,6 +88,7 @@ try {
   await install(scene);
   await navigate("library=300&playing");
   await until('document.querySelectorAll(".waveName").length===4');
+  assert.ok(await e("labels().every((l) => l.plate)"), "titles stay readable");
   await size(1366, 768);
   await until('document.querySelector(".waveName span")?.offsetWidth>0');
   const { x, y, id, side } = await e(`(() => {
@@ -203,6 +205,19 @@ try {
   await set(position, 50);
   await set(offset, 25);
   await shot("options");
+  // A press on the desk closes the panel. One inside it does not.
+  const down = (at) =>
+    e(
+      `void document.querySelector("${at}").dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,button:0}))`,
+    );
+  const panel = '!!document.querySelector(".preferences")';
+  await down(".preferences .prefsHead");
+  assert.equal(await e(panel), true);
+  await down(".mixer");
+  await until("!document.querySelector('.preferences')");
+  await e('document.querySelector(".layoutButton").click()');
+  await until(panel);
+  await press("options-Waves");
   await press("pref-waveNames");
   await until('!document.querySelector(".waveName")');
   await inspect();

@@ -7,6 +7,8 @@ use super::*;
 pub struct LoadOptions {
     pub sync: bool,
     pub lock: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub match_loudness: bool,
 }
 impl LoadOptions {
     pub fn empty(&self) -> bool {

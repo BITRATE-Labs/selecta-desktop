@@ -10,10 +10,12 @@ import { fitColumns } from "./column-fit";
 import { chosen, subscribeSettings } from "./settings-store";
 import { shown, type Shelf } from "./library-state";
 
+/** A list of mixes keeps its width for the other track and the positions. */
 export function useColumns(
   p: Shelf,
   tree: RefObject<HTMLDivElement | null>,
   playlistNotes: boolean,
+  mixes: boolean,
 ) {
   const automatic = useSyncExternalStore(
     subscribeSettings,
@@ -37,8 +39,13 @@ export function useColumns(
     [saved, automatic, width, scale, p.sizes, p.sort.by],
   );
   const visible = useMemo(
-    () => (playlistNotes ? fields : fields.filter((k) => k !== "playlistNote")),
-    [fields, playlistNotes],
+    () =>
+      mixes
+        ? fields.filter((k) => k === "bpm" || k === "key")
+        : playlistNotes
+          ? fields
+          : fields.filter((k) => k !== "playlistNote"),
+    [fields, playlistNotes, mixes],
   );
   return { fields, visible, automatic };
 }
