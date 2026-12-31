@@ -23,7 +23,7 @@ import { TitleLogo } from "./title-logo";
 import { request } from "./window-tools";
 import { useUpdates } from "./updates";
 import { useUnseenNotes } from "./whats-new";
-import { PlayRequests } from "./audience";
+import { JoinAttention, JoinRequests } from "./join-requests";
 import { keys, withKey } from "./shortcuts";
 import { useBarFit } from "./fit-bar";
 import "./caption.css";
@@ -206,7 +206,8 @@ export function Caption({
         </button>
       </div>
       {children}
-      <PlayRequests />
+      <JoinRequests bar />
+      <JoinAttention />
       <UpdateButton open={openUpdate} />
     </header>
   );

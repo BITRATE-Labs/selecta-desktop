@@ -188,9 +188,10 @@ Choose **Join** to enter as a **listener**. No code is needed:
 - Room reactions float briefly in the title bar. Track reactions appear by the matching deck. You can still click through them. On the DJ desk, turn off **Show reactions on this computer** to hide both. Each person can send one reaction per second, up to eight per second for the room. A busy connection may skip a reaction to keep the music moving.
 - The owner can click **Make DJ** beside a named listener to give them access to all decks. With room-wide control off, **All decks** on a DJ’s row toggles their individual access. Turning it off keeps them in the room as a DJ. Individual grants end when the DJ leaves, ownership changes or the owner switches the room-wide setting. Library sharing is separate.
 - Updated rooms show the supplying DJ’s memory cues, hot cue slots and Smart Cue positions on each deck. They stay with that selection, even if someone else takes control. Cue names and private notes stay local.
-- **Request to play** sends your name to the owner and moderators. The panel shows **Waiting for the host**. If they decline, you see **The host said not now** and can ask again after a minute.
+- **Request to play** sends your name to the owner and moderators. The panel shows **Waiting for the host**. **Cancel** takes the request back. If they decline, you see **The host said not now** and can ask again after a minute. Each further request in vain adds a minute, up to 15.
 - Loading a track or pressing Play, Cue or a pad on a deck you could use as a DJ opens **Join as DJ?**. **Ask to play** waits for the host. In a room with **Automatically approve new DJ requests** the button is **Join and load** or **Join and play**. Selecta does what you started once you are a DJ. Close the window to drop it. Knobs, faders and jog wheels never open it.
-- The owner or a moderator sees **Name asks to play · Accept · Decline** in the title bar. It never opens a dialog. **Accept** makes the listener a DJ who can take a free deck like anyone else. At most eight requests wait at once.
+- The owner, the moderators and the leader see each request over the bottom of the library, or over the title bar while the library is closed. It never covers a deck or takes the keyboard, and it stays until one of them answers. While another app is in front, Selecta’s taskbar button flashes. **Accept** makes the listener a DJ who can take a free deck like anyone else. At most eight requests wait at once.
+- **Never** asks once more and then refuses this person for good: also under another name, after they come back, and in later rooms that you own. They see the same as after **Decline**. The menu beside a listener has it too, as **Never let ask to DJ…**. The owner finds the list under **Never ask to DJ** in the room settings and can choose **Undo**. Selecta knows the app or browser, not the person: another computer, another Selecta profile or cleared browser data is someone new. **Remove from room** and unlisting the room still work then.
 - Even without a request, a DJ can give a deck to a named listener with **Pass deck**. The listener plays only that deck.
 
 The owner and moderators control **Allow requests to play** and **Allow reactions**, both on by default. They can set them when starting a room and change them in the **B2B** panel. Turning requests off clears the waiting requests.
@@ -317,7 +318,7 @@ Hard limits keep an unadvertised public room from running up a bill:
 | Abandoned leader | closed after 30 minutes without any lanes | relay |
 | Listed rooms | 100 | relay |
 | Listeners per room | 8 | leader's clock |
-| Waiting requests to play | 8, one per person, one minute after a decline | leader's clock |
+| Waiting requests to play | 8, one per app. After each in vain a longer wait, 1 to 15 minutes | leader's clock |
 | Reactions | 1 a second per person, 8 a second per room | leader's clock |
 | Message size | 2 MiB | relay |
 

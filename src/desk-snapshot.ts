@@ -161,6 +161,8 @@ export type RoomGroup = {
     auto_approve: boolean;
   };
   requests?: Role[];
+  /** Only on the owner's desk. */
+  nevers?: import("./room-nevers").Nevers;
   reactions?: {
     id: number;
     role: Role;

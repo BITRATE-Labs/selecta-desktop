@@ -277,7 +277,7 @@ impl Clock {
         // A listener can ask to play, and can play only a deck someone
         // deliberately passed to them.
         match msg {
-            Msg::Manage(Manage::Request) => true,
+            Msg::Manage(Manage::Request | Manage::Withdraw | Manage::Handle { .. }) => true,
             Msg::Action { m, .. } => self.board.decks.get(m.side).is_some_and(|d| {
                 d.owner == Some(who)
                     || (matches!(m.op, Op::Claim | Op::Decline)

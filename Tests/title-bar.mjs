@@ -124,7 +124,7 @@ window.look=(must)=>{
       if (box.left<r.left-1||box.right>r.right+1||box.bottom>r.bottom+1||box.top<r.top-1) bad.push("Voice invitation action is cut");
     }
   }
-  const all=[...head.querySelectorAll("button,select,[role=timer],.brand strong,.recordModes small,.playRequest,.visualsWord,.badge")].filter(shown);
+  const all=[...head.querySelectorAll("button,select,[role=timer],.brand strong,.recordModes small,.visualsWord,.badge")].filter(shown);
   if(!learn&&!all.some(x=>x.matches(".brand strong")&&x.innerText.startsWith("Selecta")))bad.push("Selecta is hidden");
   const brand=head.querySelector(".brand");
   if(brand&&shown(brand)){
@@ -247,7 +247,7 @@ try {
     );
     await e(`put(${JSON.stringify(room)},${record})`);
     await until(
-      `!!document.querySelector('[data-id="${recordButton(record, performance)}"]')&&!!document.querySelector("header .playRequest")===${room === "full"}
+      `!!document.querySelector('[data-id="${recordButton(record, performance)}"]')&&!!document.querySelector("header .joinRequests")===${room === "full"}
        &&!!document.querySelector('[data-id="voice-join"],[data-id="voice-options"]')===${!!room}&&!!document.querySelector(".performanceClock")===${performance}
        &&(${JSON.stringify(room)}!=="pair"||document.querySelectorAll(".roomFaces>span").length===2)`,
     );

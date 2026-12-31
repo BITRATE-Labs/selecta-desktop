@@ -450,7 +450,11 @@ fn manage(s: &Session, g: &View, listing: Option<&str>, words: &[&str], line: &s
     let settings = &g.settings;
     let answer = |accept| -> Result<()> {
         let target = *g.requests.first().context("No request to answer")?;
-        s.manage(Manage::Answer { target, accept })
+        s.manage(Manage::Answer {
+            target,
+            accept,
+            never: false,
+        })
     };
     let set = |requests, reactions| {
         s.manage(Manage::Settings {

@@ -215,7 +215,12 @@ try {
   );
   await mouse(name(7), "right");
   await until("!!q('[data-id=deck-access-dj-2]')");
-  assert.deepEqual(await items(), ["Nickname", "Make DJ", "Remove from room…"]);
+  assert.deepEqual(await items(), [
+    "Nickname",
+    "Make DJ",
+    "Never let ask to DJ…",
+    "Remove from room…",
+  ]);
   await shot("listener-menu");
   await click('[data-id="deck-access-dj-2"]');
   await until("changes.length===3");

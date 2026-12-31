@@ -1027,3 +1027,26 @@ dialog:has(.invitePreview)::backdrop {
 .roomEnded p:empty {
   display: none;
 }
+.neverList ul {
+  margin: 0;
+  padding: 0;
+  max-height: 14rem;
+  overflow: auto;
+  list-style: none;
+}
+.neverList li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+.neverList li > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.neverList time {
+  color: var(--muted);
+}

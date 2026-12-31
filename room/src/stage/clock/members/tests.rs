@@ -295,6 +295,7 @@ fn listen(c: &mut Clock, i: u32, name: &str) {
     let p = c.participants.get_mut(&Actor::Dj(i)).unwrap();
     p.person.access = Access::Listener;
     p.person.name = name.into();
+    c.known(Actor::Dj(i), Id([i as u8; 32]));
 }
 #[test]
 fn only_the_same_listener_with_the_code_can_resume_at_the_previous_address() -> Result<()> {
@@ -380,6 +381,7 @@ fn listeners_cannot_steer_the_room_until_a_deck_is_passed_to_them() -> Result<()
         Manage::Answer {
             target: LISTENER,
             accept: true,
+            never: false,
         },
     ] {
         assert!(c.command(LISTENER, Msg::Manage(m)).is_err());
@@ -542,6 +544,7 @@ fn automatic_answers_need_owner_consent_and_an_eligible_new_request() -> Result<
         Manage::Answer {
             target: LISTENER,
             accept: false,
+            never: false,
         },
     )?;
     assert!(c.command(LISTENER, Msg::Manage(Manage::Request)).is_err());
@@ -587,7 +590,8 @@ fn named_listeners_ask_to_play_and_a_decline_changes_nothing_on_the_decks() -> R
             DJ,
             Manage::Answer {
                 target: LISTENER,
-                accept: true
+                accept: true,
+                never: false,
             }
         )
         .is_err()
@@ -598,6 +602,7 @@ fn named_listeners_ask_to_play_and_a_decline_changes_nothing_on_the_decks() -> R
         Manage::Answer {
             target: LISTENER,
             accept: false,
+            never: false,
         },
     )?;
     assert_eq!((c.seq, format!("{:?}", c.board.decks)), (seq, board));
@@ -627,12 +632,13 @@ fn named_listeners_ask_to_play_and_a_decline_changes_nothing_on_the_decks() -> R
         listen(&mut c, i, "Fan");
         let _ = c.manage(Actor::Dj(i), Manage::Request);
     }
-    assert_eq!(c.asks.len(), MAX_ASKS);
+    assert_eq!(c.asks.len(), asking::MAX_ASKS);
     c.manage(
         OWNER,
         Manage::Answer {
             target: LISTENER,
             accept: true,
+            never: false,
         },
     )?;
     assert_eq!(c.access(LISTENER), Access::Member);
@@ -667,6 +673,7 @@ fn an_accepted_listeners_desk_gets_its_audio_again() -> Result<()> {
         Manage::Answer {
             target,
             accept: true,
+            never: false,
         },
     )?;
     assert!(!back(&mut c, 91)?);

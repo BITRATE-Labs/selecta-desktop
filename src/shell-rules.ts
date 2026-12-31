@@ -110,6 +110,8 @@ export type RoomRead =
         people: RoomPerson[];
         settings?: RoomSettings;
         requests?: string[];
+        nevers?: import("./room-nevers").Nevers;
+        timing?: { leader: string | null };
         reactions?: {
           id: number;
           role: string;
@@ -125,12 +127,17 @@ export type Feed = {
   live: boolean;
   name: string;
   settings: RoomSettings | null;
+  nevers?: import("./room-nevers").Nevers;
   count: number;
   names: string[];
-  incoming: { role: string; name: string }[];
+  /** May answer requests: the owner, a moderator or the leader. */
+  host: boolean;
+  incoming: { role: string; name: string; person?: RoomPerson }[];
   ask: Ask;
   // Our own request has appeared in the room's list.
   queued: boolean;
+  // We took it back. That is not an answer.
+  withdrawn: boolean;
   // Highest reaction id shown or skipped as backlog.
   seen: number;
 };
@@ -142,9 +149,11 @@ export const outside: Feed = {
   settings: null,
   count: 0,
   names: [],
+  host: false,
   incoming: [],
   ask: "idle",
   queued: false,
+  withdrawn: false,
   seen: -1,
 };
 export function readRoom(
@@ -181,9 +190,10 @@ export function readRoom(
           from: name(x.role),
           ...(x.deck && { deck: x.deck }),
         }));
+  const { withdrawn } = prev;
   let { ask, queued } = prev;
   if (asks.includes(r.role)) {
-    ask = "pending";
+    ask = withdrawn ? "idle" : "pending";
     queued = true;
   } else if (queued) {
     queued = false;
@@ -191,7 +201,7 @@ export function readRoom(
     ask =
       me?.access !== "listener"
         ? "accepted"
-        : g.settings?.requests === false
+        : withdrawn || g.settings?.requests === false
           ? "idle"
           : "declined";
   }
@@ -201,11 +211,21 @@ export function readRoom(
     live: !!me?.live,
     name: me?.name ?? "",
     settings: g.settings ?? null,
+    nevers: g.nevers,
     count: listeners.length,
     names: listeners.map(display).filter(Boolean),
-    incoming: asks.map((role) => ({ role, name: name(role) })),
+    host:
+      me?.access === "owner" ||
+      me?.access === "moderator" ||
+      (me?.access === "member" && g.timing?.leader === r.role),
+    incoming: asks.map((role) => ({
+      role,
+      name: name(role),
+      person: g.people.find((p) => p.role === role),
+    })),
     ask,
     queued,
+    withdrawn,
     seen: fresh ? top : Math.max(top, prev.seen),
   };
   return { feed, bubbles };

@@ -54,6 +54,8 @@ DJs in a room, including those who join later, can see when it started and the l
 
 When a host turns on **Offer my theme to guests**, the room receives the current light or dark palette, deck colors and vocal bar color. The host’s logo stays on their device. Each guest previews and selects colors locally.
 
+When you ask to play as a listener, your app sends the room a handle: a code made from a key on your computer and one from the room’s owner. That owner’s rooms recognize your app by it, so that **Never** and the wait between requests work. Other owners get a different handle and can’t compare them. The computer that keeps time for the room sees it too. With **Never**, the owner’s computer keeps the handle, your name and the date until the owner chooses **Undo**.
+
 **Private rooms** (the default) are encrypted with a key that comes from the room code. The relay and its operator can see connection addresses, timing and how much data moves. They can't read the music, track titles, names or deck moves. Everyone in the room hears what you play and can record it. That includes the decoded audio of any track you load or preview in the room.
 
 **Public rooms** are different. When an owner lists a room, the room name, the owner's DJ name and the listener count are public, along with when it started and its app version. The listing also publishes a listener key so anyone can join. Anyone who reads the list can use that key, including the relay operator. With it they could read what the room sends to listeners: deck moves, names, track titles and audio. Don't list a room you want to keep private.

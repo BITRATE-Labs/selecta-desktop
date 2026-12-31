@@ -638,6 +638,15 @@ mod entropy {
         let bytes: [u8; 32] = unsafe { *seed.cast() };
         RNG.with_borrow_mut(|r| *r = Some(StdRng::from_seed(bytes)));
     }
+    /// See `selecta_room::stage::ask_as`.
+    ///
+    /// # Safety
+    /// `key` points at 32 bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn asker(key: *const u8) {
+        // SAFETY: see the function contract.
+        selecta_room::stage::ask_as(unsafe { *key.cast() });
+    }
     fn fill(dest: &mut [u8]) -> bool {
         RNG.with_borrow_mut(|r| r.as_mut().map(|r| r.fill_bytes(dest)).is_some())
     }

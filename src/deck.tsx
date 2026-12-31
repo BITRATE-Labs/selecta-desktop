@@ -26,7 +26,12 @@ export function Zoom({
   maximum: number;
 }) {
   return (
-    <div className="zoom" role="group" aria-label="Waveform zoom">
+    <div
+      className="zoom"
+      role="group"
+      aria-label="Waveform zoom"
+      data-hint="Waveform zoom"
+    >
       <Icon name="waves" size={16} />
       <button
         data-id="zoom-out"

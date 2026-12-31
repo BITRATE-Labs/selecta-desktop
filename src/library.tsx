@@ -1,3 +1,4 @@
+import { JoinRequests } from "./join-requests";
 import { bands } from "./workspace-splits";
 import { SideLibrary } from "./library-resize";
 import { createPortal } from "react-dom";
@@ -540,6 +541,7 @@ export const Browser = memo(function Browser({
       inert={!layout.library}
       aria-label="Library"
     >
+      <JoinRequests />
       {paneSelector()}
       <div
         className="paneGrid"

@@ -2,6 +2,7 @@
 use super::*;
 use socket::{Bytes, Input, Packet, Port};
 use std::{net::TcpListener, sync::atomic::AtomicUsize};
+mod asking;
 mod connect;
 mod dispatch;
 mod handoff;
@@ -319,7 +320,7 @@ struct Clock {
     rotation: usize,
     settings: Settings,
     asks: Vec<Actor>,
-    cooldown: HashMap<Actor, u64>,
+    asking: asking::Asking,
     reactions: (u64, u32),
     annotations: (u64, u32),
     drawings: (u64, u32),
@@ -573,6 +574,7 @@ impl Clock {
         let Ok(public) = socket::pack(roster) else {
             return;
         };
+        let own = self.quiet_rosters(roster);
         let mut changed = false;
         if let Msg::Roster { people, .. } = roster {
             for person in people {
@@ -586,7 +588,9 @@ impl Clock {
         }
         let performers = changed.then(|| socket::pack(roster).ok()).flatten();
         for peer in self.participants.values().filter(|p| p.person.connected) {
-            if peer.person.live && peer.person.access != Access::Listener {
+            if let Some(data) = own.get(&peer.person.role) {
+                peer.ports.bytes(data);
+            } else if peer.person.live && peer.person.access != Access::Listener {
                 peer.ports.bytes(performers.as_ref().unwrap_or(&public));
             } else {
                 peer.ports.bytes(&public);
@@ -683,6 +687,7 @@ impl Clock {
             .retiring
             .retain(|(when, _)| when.elapsed() < Duration::from_secs(1));
         self.finish_poll();
+        self.answer_quietly();
         self.progress_handoff();
         self.quiet_mic();
         self.pending
@@ -706,7 +711,7 @@ impl Clock {
     fn depart(&mut self, who: Actor) {
         self.cancel_waits(who);
         self.pointers.forget(who);
-        self.asks.retain(|a| *a != who);
+        self.asker_left(who);
         self.settings.deck_grants.retain(|a| *a != who);
         if let Some(slots) = &mut self.settings.split_decks {
             slots.remove(&who);

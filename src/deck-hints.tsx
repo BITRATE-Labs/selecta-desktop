@@ -6,9 +6,16 @@ export function hint(label: string, text?: string) {
   return { "data-hint": label, "aria-description": text };
 }
 
+// A button with only an icon shows the name it already has.
+const iconName = (el: HTMLElement) =>
+  el.innerText.trim() ? null : el.getAttribute("aria-label");
+const hintOf = (el: HTMLElement) => el.dataset.hint ?? iconName(el);
+
 // data-hint-clip shows the element's own text, only while it is cut off.
 function hinted(el: Element): HTMLElement | null {
+  const button = el.closest<HTMLElement>("button[aria-label]");
   const found = el.closest<HTMLElement>("[data-hint],[data-hint-clip]");
+  if (button && !button.contains(found) && iconName(button)) return button;
   if (!found || found.dataset.hint != null) return found;
   if (found.scrollWidth > found.clientWidth) return found;
   return found.parentElement && hinted(found.parentElement);
@@ -70,7 +77,7 @@ export function DeckHints() {
     if (!anchor) return;
     const observer = new MutationObserver(() => refresh((n) => n + 1));
     observer.observe(anchor, {
-      attributeFilter: ["aria-description", "data-hint"],
+      attributeFilter: ["aria-description", "aria-label", "data-hint"],
     });
     return () => observer.disconnect();
   }, [anchor]);
@@ -121,7 +128,7 @@ export function DeckHints() {
             el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0;
           if (
             hintAddsInfo(
-              button.dataset.hint ?? button.textContent ?? "",
+              hintOf(button) ?? button.textContent ?? "",
               button.innerText,
               detail,
               clipped(button),
@@ -201,7 +208,7 @@ export function DeckHints() {
           : undefined
       }
     >
-      <strong>{anchor.dataset.hint ?? anchor.textContent}</strong>
+      <strong>{hintOf(anchor) ?? anchor.textContent}</strong>
       {!anchor.hasAttribute("data-key-hint") && detail}
     </div>,
     anchor.closest("dialog[open],:popover-open") ?? document.body,
