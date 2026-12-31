@@ -224,7 +224,7 @@
   },
   "load.muted": {
     "label": "Smart mute",
-    "words": "start muted live load waveform snap fader down silent catch volume zero",
+    "words": "start muted live load fader down silent catch volume zero",
     "section": "decks",
     "default": false,
     "page": "decks",
@@ -254,8 +254,16 @@
     "native": true
   },
   "solo_fader": {
-    "label": "Raise a closed fader when playing solo",
+    "label": "Raise a closed fader when nothing else plays",
     "words": "auto volume raise fader closed zero channel solo one track play keyboard mouse load full maximum 100 percent jump sparkles",
+    "section": "decks",
+    "page": "decks",
+    "usage": true,
+    "native": true
+  },
+  "match_loudness": {
+    "label": "Match track loudness",
+    "words": "normalize normalise volume level quiet loud gain trim replaygain lufs same",
     "section": "decks",
     "page": "decks",
     "usage": true,
@@ -579,6 +587,26 @@
     "hold": true,
     "external": true
   },
+  "assistant": {
+    "label": "Ask",
+    "words": "ai assistant chat auto allow permission control turn off",
+    "section": "privacy",
+    "desktop": true,
+    "invited": true,
+    "page": "privacy",
+    "hold": true,
+    "external": true
+  },
+  "assistant.audio": {
+    "label": "Let Ask listen without confirming",
+    "words": "ai assistant audio excerpts permission openai astra",
+    "section": "privacy",
+    "desktop": true,
+    "invited": true,
+    "page": "privacy",
+    "hold": true,
+    "external": true
+  },
   "agent": {
     "label": "Agent control",
     "words": "ai agent mcp api automation",
@@ -600,7 +628,7 @@
     "usage": true
   },
   "live_eject": {
-    "label": "Skip confirmation when ejecting a playing track (Solo)",
+    "label": "Skip confirmation when ejecting a playing track (no other DJ)",
     "words": "eject",
     "section": "decks",
     "advanced": true,
@@ -2168,7 +2196,7 @@
   },
   "room.showAnnotations": {
     "label": "Show DJ messages and drawings",
-    "words": "notes chat message DJs smiley annotate point deck cut B2B draw sketch pen ink highlight alt click drag shift pin clear drawings",
+    "words": "notes chat message DJs smiley annotate ping point deck cut B2B draw sketch pen ink highlight alt click hold drag shift pin clear drawings",
     "section": "rooms",
     "page": "rooms",
     "default": true,
@@ -2177,8 +2205,14 @@
   "room.chatDock": {
     "label": "DJ chat position",
     "words": "chat sidebar messages left right beside library full height",
-    "default": "menu",
+    "default": "library-right",
     "values": ["menu", "left", "right", "library-left", "library-right"],
+    "hold": true
+  },
+  "room.chatActivity": {
+    "label": "Show activity in DJ chat",
+    "words": "chat joined left loaded track deck feed log",
+    "default": true,
     "hold": true
   },
   "room.hideReactions": {
@@ -2188,7 +2222,7 @@
   },
   "vrdex.pictures": {
     "label": "Show profile pictures",
-    "default": false,
+    "default": true,
     "page": "vrdex",
     "usage": true
   },
@@ -2360,7 +2394,7 @@
   },
   "visuals.dock": {
     "label": "Deck monitor",
-    "default": "off",
+    "default": "both-left",
     "usage": true,
     "values": [
       "off",
@@ -2376,7 +2410,7 @@
   },
   "visuals.monitorLayout": {
     "label": "Waveform monitor layout",
-    "default": "side-by-side",
+    "default": "master-above",
     "values": ["side-by-side", "master-above", "visuals-above"]
   },
   "visuals.snap": {

@@ -1,7 +1,6 @@
+/* Red with a dot is on air. A button that ends it turns red under the pointer. */
 .castEnd,
 .endSetButton {
-  color: #ffaca7;
-  border: 1px solid #88504f;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -9,18 +8,25 @@
   padding-inline: 0.65rem;
   flex: none;
 }
-button.castEnd {
-  width: 3.4rem;
-  height: 3.2rem;
-  min-width: 30px;
-  min-height: 28px;
-  color: #ffaaa5;
-  padding: 0;
-  background: #421f27;
+.castButton + .castEnd {
+  margin-left: 5px;
 }
-button.castEnd:hover {
+:is(.castEnd, .endSetButton):hover:not(:disabled) {
   background: #81363b;
+  border-color: #a64e4e;
   color: #fff;
+}
+/* The same window from the question to the summary, at one height. */
+.finishSet {
+  display: flex;
+  flex-direction: column;
+  min-height: 11rem;
+}
+.finishSet > .roomButtons {
+  margin-top: auto;
+}
+.finishSet > [role="status"] {
+  margin: auto;
 }
 .finishSet p {
   line-height: 1.5;
@@ -36,19 +42,46 @@ button.castEnd:hover {
   border-color: currentColor;
   white-space: nowrap;
 }
+.castButton .castName {
+  display: inline-block;
+  vertical-align: bottom;
+  font-weight: inherit;
+  max-width: 13em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .castButton[data-state="live"],
 .castPanel .castStop {
   color: #ff9994;
   border-color: #a64e4e;
+}
+.castButton[data-state="live"] {
+  background: #4d202a;
+  color: #ffd6db;
+  border-color: #8e3a4f;
 }
 .castButton[data-state="live"]::before {
   content: "";
   display: inline-block;
   width: 0.58em;
   height: 0.58em;
-  background: currentColor;
+  background: #ff4d5e;
   border-radius: 50%;
   margin-right: 0.38em;
+}
+.streamNotice {
+  padding: 12px 16px;
+  font-size: 1.1rem;
+}
+.streamNotice strong {
+  white-space: nowrap;
+}
+.streamNotice:not([data-state="stopped"]) {
+  background: #2b2414;
+  border-color: var(--amber);
+}
+body:has([data-id="record-stopped"]) .streamNotice {
+  margin-top: 4em;
 }
 dialog:has(.castPanel) {
   width: min(43rem, 95vw);
@@ -156,8 +189,11 @@ dialog[open]:has(.castPreview) {
   color: var(--muted);
   line-height: 1.5;
 }
-.castPanel .castProgram {
+.castPanel .castProgram,
+.castPanel .castProgram p {
   color: var(--ink);
+}
+.castPanel .castProgram {
   background: rgba(0, 0, 0, 0.22);
   padding: 10px 12px;
   border-radius: 5px;
@@ -165,13 +201,79 @@ dialog[open]:has(.castPreview) {
 .castPanel [role="alert"] {
   color: var(--amber);
 }
-.castPanel .castPrimary {
+:is(.castPanel, .streamNotice) .castPrimary {
   background: var(--accent);
   color: #0a1420;
   font-weight: 650;
 }
 .castPanel button {
   min-height: 32px;
+}
+.castDetail {
+  white-space: pre-line;
+}
+.castOutput {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 8px;
+  padding: 10px 12px;
+  background: rgba(0, 0, 0, 0.22);
+  border-radius: 5px;
+}
+.castOutput > :not(:first-child, .castRemove) {
+  grid-column: 1 / -1;
+}
+.castOutput > label:first-child:not(:has(+ .castRemove)) {
+  grid-column: 1 / -1;
+}
+.castPanel .castRemove {
+  display: grid;
+  place-items: center;
+  align-self: end;
+  width: 32px;
+  padding: 0;
+}
+.castPanel .castAdd {
+  align-self: flex-start;
+}
+.castProgram > .castOutputs {
+  margin: 0 0 8px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.castOutputs {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+.castOutputs li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 7em);
+  gap: 12px;
+  padding: 3px 0;
+}
+.castOutputs li > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.castOutputs li > :last-child {
+  grid-column: -2;
+  text-align: right;
+}
+.castOutputs li:not([data-state]) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.castOutputs li:not([data-state]) > :last-child {
+  color: var(--muted);
+}
+.castOutputs [data-state="live"] > :nth-child(2) {
+  color: #ff9994;
+}
+.castOutputs li:is([data-state="reconnecting"], [data-state="failed"]) {
+  color: var(--amber);
 }
 .castActions,
 .castMeter {
@@ -194,6 +296,21 @@ dialog[open]:has(.castPreview) {
 }
 .castMeter summary {
   cursor: pointer;
+}
+.castMeter table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  color: var(--muted);
+}
+.castMeter :is(th, td) {
+  padding: 2px 0 2px 12px;
+  font-weight: inherit;
+  text-align: right;
+}
+.castMeter tr > :first-child {
+  padding-left: 0;
+  text-align: left;
 }
 .castSpout {
   border-top: 1px solid var(--line);

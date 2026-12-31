@@ -38,6 +38,7 @@ if(ask.has("fresh"))localStorage.clear();else {
  localStorage.setItem("selecta-setup-v1","done");
  if(!ask.has("features"))localStorage.setItem("selecta.feature.vault-sync-v1","done");
 }
+if(ask.has("firstset"))localStorage.removeItem("selecta-performance-setup-v1");else if(window===top)localStorage.setItem("selecta-performance-setup-v1","done");
 if(ask.has("name"))localStorage.setItem("selecta-room-name",ask.get("name"));
 if(ask.has("startroom"))localStorage.setItem("selecta-startup-room-v1",JSON.stringify({version:1,dj:"BASIC",name:"BASIC",listed:false,requests:true,autoApprove:false,openControl:false,reactions:true}));
 localStorage.setItem("selecta.text.v1",ask.get("text")??"100");
@@ -185,7 +186,7 @@ const reply=(req)=>{
   case "audio_devices": return [];
   case "takes": return [];
   case "asio_drivers": return new Promise(r=>setTimeout(r,+(ask.get("slow")??0),["DDJ-FLX10 ASIO"]));
-  case "features": case "flags": case "labs": return {kind:"release",on:{...(ask.has("flx")?{flx:true,asio:true}:{}),...(ask.has("visuals")?{stage:true}:{})},list:[]};
+  case "features": case "flags": case "labs": return {kind:"release",development:ask.has("dev"),on:{...(ask.has("flx")?{flx:true,asio:true}:{}),...(ask.has("stems")?{stems:true}:{}),...(ask.has("visuals")?{stage:true}:{})},list:[]};
   case "midi": return {profile:{},ports:[],settings:{},mapping:{controls:{}},check:null};
  }
  return null;

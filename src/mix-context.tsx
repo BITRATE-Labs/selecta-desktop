@@ -33,7 +33,20 @@ import {
   mixConfirmation,
   type Group,
 } from "./mix-marks";
+import {
+  followOffer,
+  isFavorite,
+  markPoints,
+  mixId,
+  offerHold,
+  offerStands,
+  withFavorite,
+  type Offer,
+} from "./favorite-mix";
+import { Icon } from "./icons";
+import "./mix-context.css";
 const storage = "selecta-mix-marks-v1";
+const changed = "mix-marks-changed";
 function read(): Group[] {
   const groups = JSON.parse(localStorage.getItem(storage) ?? "[]");
   if (
@@ -54,6 +67,16 @@ export function savedMixes() {
     return [];
   }
 }
+function store(groups: Group[]) {
+  localStorage.setItem(storage, JSON.stringify(groups));
+  window.dispatchEvent(new Event(changed));
+}
+/** False when the mark is gone. */
+export function changeFavoriteMix(mix: Group, on: boolean) {
+  const next = withFavorite(read(), mix, on);
+  if (next) store(next);
+  return !!next;
+}
 export const MasterFilterContext = createContext({ key: "", tempo: "" });
 export const PlaylistPlayback = createContext<Playing[]>([]);
 export const MixContext = createContext({
@@ -72,20 +95,36 @@ export const MixContext = createContext({
     drops: [] as ReturnType<typeof upcomingDrops>,
   },
 });
-export const MarkContext = createContext<() => void>(() => {});
+/** "favorite" is set while a press stars the mix that was just marked. */
+export const MarkContext = createContext<{
+  press: () => void;
+  favorite?: boolean;
+}>({ press: () => {} });
 export const PlayedContext = createContext<ReadonlySet<string>>(new Set());
 export function MarkMix({ playing }: { playing: boolean }) {
-  const mark = useContext(MarkContext);
+  const { press, favorite } = useContext(MarkContext);
+  const offered = favorite !== undefined;
+  const label = offered ? "Favorite mix" : "Mark mix";
   return (
     <button
       className="bare"
       data-id="mark-mix"
-      aria-label="Mark mix"
-      data-hint="Mark all playing tracks · ◆ On master · ◇ Off master"
-      disabled={!playing}
-      onClick={mark}
+      aria-label={label}
+      aria-pressed={favorite}
+      data-hint={
+        offered
+          ? favorite
+            ? "Remove from favorites"
+            : "Add to favorites"
+          : "Mark all playing tracks · ◆ On master · ◇ Off master"
+      }
+      disabled={!playing && !offered}
+      onClick={press}
     >
-      <i style={{ color: "var(--accent)" }}>◆</i> <span>Mark mix</span>
+      <i>{offered ? <Icon name="star" size={14} fill={favorite} /> : "◆"}</i>
+      <span className="steadyLabel" data-widest="Favorite mix">
+        {label}
+      </span>
     </button>
   );
 }
@@ -119,10 +158,31 @@ export function MixProvider({
   children: ReactNode;
 }) {
   const [groups, setGroups] = useState<Group[]>(savedMixes);
-  useEffect(
-    () => watchTrackStorage(storage, () => setGroups(savedMixes())),
-    [],
-  );
+  const [offer, setOffer] = useState<Offer>();
+  useEffect(() => {
+    const refresh = () => {
+      const groups = savedMixes();
+      setGroups(groups);
+      setOffer((o) => followOffer(o, groups));
+    };
+    window.addEventListener(changed, refresh);
+    const stop = watchTrackStorage(storage, refresh);
+    return () => {
+      window.removeEventListener(changed, refresh);
+      stop?.();
+    };
+  }, []);
+  useEffect(() => {
+    if (!offer?.held) return;
+    const timer = setTimeout(
+      () => setOffer((o) => o && { ...o, held: false }),
+      offerHold,
+    );
+    return () => clearTimeout(timer);
+  }, [offer]);
+  // Once it went back to Mark mix, the same phrase starts over.
+  if (offer && !offerStands(offer, markPoints(board.decks, songs)))
+    setOffer(undefined);
   const ids = JSON.stringify(
     board.decks.filter((d) => d.length).map((d) => d.id),
   );
@@ -144,10 +204,10 @@ export function MixProvider({
     artist = song?.artist ?? "";
   const localSong = song?.remote ? undefined : song;
   const genre = localSong?.meta?.Genre ?? "";
-  const styles = useMemo(
-    () => localSong?.tagGroups?.map((t) => t.name) ?? [],
-    [localSong?.tagGroups],
+  const styleKey = JSON.stringify(
+    localSong?.tagGroups?.map((t) => t.name) ?? [],
   );
+  const styles = useMemo(() => JSON.parse(styleKey) as string[], [styleKey]);
   const energy = localSong?.energy;
   const delayKey = useMemo(
     () =>
@@ -186,13 +246,22 @@ export function MixProvider({
     () => ({ groups, ids: loaded, tags: display.tags, reference }),
     [groups, loaded, display.tags, reference],
   );
-  function save(groups: Group[]) {
-    localStorage.setItem(storage, JSON.stringify(groups));
-    setGroups(groups);
+  function offerFavorite(mix: Group) {
+    setOffer({ mix, points: markPoints(board.decks, songs), held: true });
+  }
+  function favorite({ mix }: Offer) {
+    try {
+      if (changeFavoriteMix(mix, !isFavorite(mix)))
+        setOffer((o) => o && { ...o, held: true });
+      else setOffer(undefined);
+    } catch {
+      complain("Could not save the mix mark on this device");
+    }
   }
   function mark() {
     const line = (i: Side) => external(audio, i);
-    const group = capture(
+    const when = Date.now();
+    const group: Group = capture(
       board.decks,
       songs,
       (side) => onMaster(board, side, line),
@@ -206,26 +275,26 @@ export function MixProvider({
           line(i),
         );
       },
-    );
+    ).map((p) => ({ ...p, when }));
     if (!group.length) return;
     try {
       const old = read();
       const key = markKey(group);
-      if (old.some((g) => markKey(g) === key)) {
+      const marked = old.find((g) => markKey(g) === key);
+      if (marked) {
+        offerFavorite(marked);
         complain(mixConfirmation(group, true));
         return;
       }
-      save([group, ...old]);
-      const snapshot = JSON.stringify(group);
+      store([group, ...old]);
+      offerFavorite(group);
+      const id = mixId(group);
       offerUndo({
         text: mixConfirmation(group),
         async undo() {
           // Another window may have added a mark since this toast appeared.
           // Match the exact snapshot. markKey ignores position and peak.
-          const latest = read();
-          const i = latest.findIndex((g) => JSON.stringify(g) === snapshot);
-          if (i < 0) setGroups(latest);
-          else save(latest.toSpliced(i, 1));
+          store(read().filter((g) => mixId(g) !== id));
         },
       });
     } catch {
@@ -238,7 +307,16 @@ export function MixProvider({
         <MixContext.Provider value={value}>
           <PlayedContext.Provider value={played}>
             <MasterFilterContext.Provider value={masterValue}>
-              <MarkContext.Provider value={mark}>
+              <MarkContext.Provider
+                value={
+                  offer
+                    ? {
+                        press: () => favorite(offer),
+                        favorite: isFavorite(offer.mix),
+                      }
+                    : { press: mark }
+                }
+              >
                 {children}
               </MarkContext.Provider>
             </MasterFilterContext.Provider>

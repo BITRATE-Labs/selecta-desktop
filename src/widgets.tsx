@@ -554,7 +554,7 @@ const Rail = memo(function Rail(props: FaderProps) {
       data-pickup={pickup}
       aria-description={
         pitch && !muted
-          ? (props.pickup != null
+          ? (props.pickup != null && props.pickup >= min && props.pickup <= max
               ? "Move to the amber mark to pick up the tempo. "
               : "") + "Shift + drag for fine tempo."
           : attr["aria-description"]
@@ -565,19 +565,18 @@ const Rail = memo(function Rail(props: FaderProps) {
       <div className="railBase">
         <i className="scale" />
         <i className="track" />
+        <b className="cap" style={capStyle(fraction, pitch)} />
         {props.pickup != null && (
-          <i
-            className="pickup"
-            style={{
-              top:
-                Math.min(
-                  99,
-                  Math.max(1, ((props.pickup - min) / (max - min)) * 100),
-                ) + "%",
-            }}
+          // Where the tempo really is, at the end of the rail if it is beyond.
+          <b
+            aria-hidden="true"
+            className="cap effectiveCap"
+            style={capStyle(
+              Math.min(1, Math.max(0, (props.pickup - min) / (max - min))),
+              pitch,
+            )}
           />
         )}
-        <b className="cap" style={capStyle(fraction, pitch)} />
         {ghost != null && (
           <b
             aria-hidden="true"

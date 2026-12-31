@@ -43,9 +43,15 @@ impl Desk {
     pub(super) fn library_view(self: &Arc<Self>, v: &Value) -> Result<Value> {
         if let Some(delta) = v["since"]
             .as_u64()
-            .and_then(|since| self.playlist_delta(since))
+            .and_then(|since| self.small_answer(since))
         {
             return Ok(delta);
+        }
+        if let Some(known) = v["known"]
+            .as_u64()
+            .and_then(|known| self.known_collection(known))
+        {
+            return Ok(known);
         }
         Ok(self.collection())
     }

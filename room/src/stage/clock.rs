@@ -2,6 +2,7 @@
 use super::*;
 use socket::{Bytes, Input, Packet, Port};
 use std::{net::TcpListener, sync::atomic::AtomicUsize};
+mod asking;
 mod connect;
 mod dispatch;
 mod handoff;
@@ -180,6 +181,7 @@ struct Pending {
 #[derive(Clone, Copy)]
 struct LibraryRequest {
     replace: Option<LibraryReplacement>,
+    match_loudness: bool,
     owner: Actor,
     id: Id,
     rev: u64,
@@ -224,6 +226,7 @@ struct Peer {
     chatted: Option<u64>,
     mark_edits: (u64, u32),
     drawn: (u64, u32),
+    pinged: (u64, u32),
     mark_revision: u64,
     /// A listener who joined with the room code, not from the public list.
     coded: bool,
@@ -302,6 +305,10 @@ struct Clock {
     order: u64,
     roster_changed: bool,
     load_changed: bool,
+    /// Who keeps each deck on Instant stems, as last told.
+    studio_waiting: [Vec<Actor>; DECKS],
+    /// Someone went live and hasn't been told where the decks have Studio.
+    studio_joined: bool,
     dirty: bool,
     last: u64,
     last_load: u64,
@@ -313,11 +320,13 @@ struct Clock {
     rotation: usize,
     settings: Settings,
     asks: Vec<Actor>,
-    cooldown: HashMap<Actor, u64>,
+    asking: asking::Asking,
     reactions: (u64, u32),
     annotations: (u64, u32),
     drawings: (u64, u32),
+    pings: (u64, u32),
     marks: VecDeque<RoomMessage>,
+    chat: VecDeque<annotations::Said>,
     mark_revision: u64,
 }
 /// Each listener costs the leader's upload and relay messages. See
@@ -565,6 +574,7 @@ impl Clock {
         let Ok(public) = socket::pack(roster) else {
             return;
         };
+        let own = self.quiet_rosters(roster);
         let mut changed = false;
         if let Msg::Roster { people, .. } = roster {
             for person in people {
@@ -578,7 +588,9 @@ impl Clock {
         }
         let performers = changed.then(|| socket::pack(roster).ok()).flatten();
         for peer in self.participants.values().filter(|p| p.person.connected) {
-            if peer.person.live && peer.person.access != Access::Listener {
+            if let Some(data) = own.get(&peer.person.role) {
+                peer.ports.bytes(data);
+            } else if peer.person.live && peer.person.access != Access::Listener {
                 peer.ports.bytes(performers.as_ref().unwrap_or(&public));
             } else {
                 peer.ports.bytes(&public);
@@ -675,6 +687,7 @@ impl Clock {
             .retiring
             .retain(|(when, _)| when.elapsed() < Duration::from_secs(1));
         self.finish_poll();
+        self.answer_quietly();
         self.progress_handoff();
         self.quiet_mic();
         self.pending
@@ -698,7 +711,7 @@ impl Clock {
     fn depart(&mut self, who: Actor) {
         self.cancel_waits(who);
         self.pointers.forget(who);
-        self.asks.retain(|a| *a != who);
+        self.asker_left(who);
         self.settings.deck_grants.retain(|a| *a != who);
         if let Some(slots) = &mut self.settings.split_decks {
             slots.remove(&who);

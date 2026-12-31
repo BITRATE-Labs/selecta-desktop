@@ -114,7 +114,7 @@ impl App {
     /// What the website has to know about a file, as this app reports it.
     fn facts(&self, id: Id) -> Value {
         let path = self.desk.lib.lookup(id).unwrap().path;
-        json!(selecta_engine::audio_id::audio_facts(&path).unwrap())
+        json!(selecta_engine::audio_id::audio_facts(&path, &|| true).unwrap())
     }
     fn song(&self, name: &str, seconds: u32, seed: u32) -> Id {
         let path = self.root.path().join(name);
@@ -202,8 +202,38 @@ fn sign_in_is_approved_times_out_and_ends_from_either_side() {
     web.approve(&app, "ida", &[]).unwrap();
     web.later(Duration::from_secs(301));
     let said = app.says("selecta", json!({"op":"poll"}));
-    assert!(said.contains("not approved in time"), "{said}");
+    assert!(said.contains("has expired"), "{said}");
     settles("the key's return", || web.keys("ida") == 0);
+}
+
+#[test]
+#[ignore = "needs the website's desktop bridge"]
+fn a_permission_is_added_without_another_sign_in() {
+    let _turn = TURN.lock();
+    let web = Website::start();
+    let app = web.app();
+    app.selecta(json!({"op":"sign_in"}));
+    web.approve(&app, "ida", &["vault:write"]).unwrap();
+    app.selecta(json!({"op":"poll"}));
+    let state = app.selecta(json!({"op":"account"}));
+    assert_eq!(state["more"], json!(["vault:write"]));
+    let page = app.desk.services.allow_page(&["vault:write"]).unwrap();
+    assert_eq!(page.path(), "/library/keys/allow");
+    let (_, token) = page.query_pairs().next().unwrap();
+    let request = json!({"token":token});
+    // Somebody else's link does nothing.
+    web.signed_in("pia");
+    let theirs = web.ask("pia", "keyAccess:request", request.clone());
+    assert!(theirs.is_null());
+    let theirs = web.try_as("pia", "mutation", "keyAccess:allow", request.clone());
+    assert!(theirs.is_none());
+    let mine = web.ask("ida", "keyAccess:request", request.clone());
+    assert_eq!(mine["scopes"], json!(["vault:write"]));
+    web.tell("ida", "keyAccess:allow", request);
+    let state = app.selecta(json!({"op":"account"}));
+    let scopes = state["scopes"].as_array().unwrap();
+    assert!(scopes.contains(&json!("vault:write")) && state["more"] == json!([]));
+    assert_eq!(web.keys("ida"), 1);
 }
 
 #[test]
@@ -550,7 +580,7 @@ fn a_room_contact_can_receive_one_track_and_the_owner_can_revoke_it() {
     let web = Website::start();
     let owner = web.signed_in("sender");
     let viewer = web.signed_in("receiver");
-    let song = owner.song("Example - Test.wav", 1, seed());
+    let song = owner.song("Example - Test.wav", 12, seed());
     let extra = owner.song("Example - Another.wav", 1, seed());
     owner.vault(json!({"op":"keep","member":owner.me(),"ids":[song,extra]}));
     let files = owner.vault(json!({"op":"list","member":owner.me()}));
@@ -599,6 +629,14 @@ fn a_room_contact_can_receive_one_track_and_the_owner_can_revoke_it() {
     let mut forward = grant.clone();
     forward["member"] = json!(viewer.me());
     assert!(viewer.send("selecta", forward).is_err());
+    // The recipient takes it off their own list. The owner can share it again.
+    let share = &shared["entries"][0]["share"];
+    assert_eq!(share, &granted["shareId"]);
+    let dismiss =
+        json!({"member":viewer.me(),"op":"friend_track_dismiss","args":{"shareId":share}});
+    viewer.selecta(dismiss);
+    assert_eq!(viewer.vault(json!({"op":"list"}))["folders"], json!([]));
+    let granted = owner.selecta(grant.clone());
     let close =
         json!({"member":viewer.me(),"op":"friend_room_update","args":{"card":card,"close":true}});
     viewer.selecta(close);
@@ -618,6 +656,83 @@ fn a_room_contact_can_receive_one_track_and_the_owner_can_revoke_it() {
     assert!(owner.send("selecta", grant).is_err());
     assert_eq!(viewer.vault(json!({"op":"list"}))["folders"], json!([]));
     assert!(viewer.desk.lib.lookup(song).is_ok());
+}
+
+/// The bridge stores this song in five parts.
+#[test]
+#[ignore = "needs the website's desktop bridge"]
+fn a_long_file_reaches_a_group_and_a_friend_unchanged() {
+    let _turn = TURN.lock();
+    let web = Website::start();
+    let (owner, guest) = (web.signed_in("gwen"), web.signed_in("hugo"));
+    let song = owner.song("Example - Long.wav", 24, seed());
+    let bytes = fs::read(owner.desk.lib.lookup(song).unwrap().path).unwrap();
+    owner.vault(json!({"op":"keep","ids":[song]}));
+    let shelf = owner.vault(json!({"op":"list"}));
+    let kept = &shelf["folders"][0]["entries"][0];
+    let grant = json!({"entryId":kept["entry"]});
+    let grant = owner
+        .desk
+        .services
+        .selecta_post("api/vault/download", &grant);
+    let parts = grant.unwrap()["partUrls"].as_array().map(Vec::len);
+    assert_eq!(parts, Some(5), "Set SELECTA_BRIDGE_PART_BYTES=1048576");
+    // The answer to the upload already named the same file.
+    let files = &owner.desk.collection()["catalog"]["selecta_files"];
+    assert_eq!(files[song.to_string()], kept["file"]);
+
+    let tell = |name: &str, args: Value| web.tell("gwen", name, args);
+    let group = tell("groups:create", json!({"name":"Crew"}));
+    let slot = tell(
+        "groups:addVaultEntry",
+        json!({"groupId":group,"entryId":kept["entry"]}),
+    );
+    let link = tell("groups:link", json!({"groupId":group}));
+    web.tell("hugo", "groups:join", link);
+    let new = json!({"name":"Night","groupId":group,"requestId":"test-request-for-a-group"});
+    let list = tell("playlists:create", new);
+    let item = json!({"ref":{"kind":"file","fileId":kept["file"]},"groupEntryId":slot["entryId"]});
+    tell(
+        "playlists:edit",
+        json!({"crateId":list,"expectedRevision":0,"name":"Night","items":[item]}),
+    );
+    let shown = guest.selecta(json!({"op":"get","crateId":list}));
+    let row = &shown["items"][0];
+    let pick = json!({"crateId":list,"groupId":group,"revision":shown["revision"],
+        "entryId":row["entryId"],"groupEntryId":slot["entryId"],"fileId":kept["file"],
+        "fileSha":song,"sizeBytes":bytes.len()});
+    guest.send("selecta_download", pick).unwrap();
+    let copy = guest.desk.lib.lookup(song).unwrap().path;
+    assert!(fs::read(copy).unwrap() == bytes);
+
+    // A friend can play it without a download.
+    let link = web.tell("hugo", "sharing:ensureFriendLink", json!({}));
+    owner.selecta(json!({"op":"friend_request","code":link}));
+    let request = guest.selecta(json!({"op":"friends"}))["incoming"][0]["requestId"].clone();
+    guest.selecta(json!({"op":"friend_accept","requestId":request}));
+    let friend = |app: &App, op: &str, args: Value| {
+        app.selecta(json!({"op":format!("friend_vault_{op}"),"member":app.me(),"args":args}))
+    };
+    let state = friend(
+        &owner,
+        "set",
+        json!({"expectedRevision":0,"change":{"all":"browse"}}),
+    );
+    friend(
+        &owner,
+        "refresh",
+        json!({"expectedRevision":state["revision"],"expectedVersion":state["version"],
+            "digest":"ab".repeat(32),"total":1,"offset":0,"tracks":[{
+                "entryId":kept["entry"],"fileSha":song,"title":"Long","artist":"Example"}]}),
+    );
+    let found = friend(
+        &guest,
+        "list",
+        json!({"ownerId":owner.me(),"cursor":null,"search":""}),
+    );
+    let target = json!({"ownerId":owner.me(),"copyId":found["tracks"][0]["copyId"]});
+    let (ext, heard) = guest.desk.services.friend_audio(&target).unwrap();
+    assert!(ext == "wav" && heard == bytes, "{found}");
 }
 
 fn verify_viewer_access(owner: &App, viewer: &App) {

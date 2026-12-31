@@ -97,7 +97,7 @@ impl Mixer {
             clip: self.clips[i].as_deref()?,
             pos: d.pos,
             speed,
-            scale: gain * d.trim * d.mid,
+            scale: gain * d.input_gain() * d.mid,
         })
     }
 
