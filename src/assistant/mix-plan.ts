@@ -1,6 +1,7 @@
 import type { Deck, Side } from "../api";
 import type { transitions } from "./sets.ts";
 import {
+  numbered,
   onDeck,
   type Draft,
   type MixerControl,
@@ -248,7 +249,7 @@ function move(
   start: number,
   end: number,
   to: number,
-): Move {
+): Omit<Move, "position"> {
   return { deck: onDeck(side, d), control, start, end, from: d[control], to };
 }
 export function crossfade(
@@ -282,7 +283,7 @@ export function crossfade(
       move(target, b, "low", start, end, 1),
     );
   }
-  return { reference: onDeck(source, a), steps };
+  return { reference: onDeck(source, a), steps: numbered(steps) };
 }
 export function closing(
   side: Side,
@@ -302,7 +303,7 @@ export function closing(
   );
   return {
     reference: onDeck(side, deck),
-    steps: [move(side, deck, "fader", begin, end, 0)],
+    steps: numbered([move(side, deck, "fader", begin, end, 0)]),
   };
 }
 export function describeMoment(m: Moment) {

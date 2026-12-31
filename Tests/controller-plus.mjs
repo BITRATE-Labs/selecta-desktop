@@ -8,6 +8,7 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { expectedSource } from "./expected-source.mjs";
+import { logText } from "./take-log.mjs";
 export function plusEvidence(root, crate) {
   const read = (name) =>
     fs
@@ -122,7 +123,8 @@ export function plusEvidence(root, crate) {
   const moves = actions(".actions"),
     levels = actions("");
   const jsonl = (file) =>
-    read(sub + file + ".jsonl")
+    logText(path.join(root, sub + file + ".jsonl"))
+      .trim()
       .split(/\r?\n/)
       .map(JSON.parse);
   const events = jsonl("moves"),

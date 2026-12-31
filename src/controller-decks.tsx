@@ -283,12 +283,7 @@ export function ControllerDecks({
               ))}
             </div>
           )}
-          {!model && (
-            <p>
-              These assignments apply to learned left and right controls.
-              Connect a controller to set its deck order.
-            </p>
-          )}
+          {!model && <p>No controller connected</p>}
         </>
       )}
       {error && (

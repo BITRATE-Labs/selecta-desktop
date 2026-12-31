@@ -30,12 +30,36 @@ export const targets = [..."abcdefgh", "left", "right"]
       .filter((k) => side.length > 1 || side < "e" || k !== "dual")
       .map((k) => side + "." + k),
   )
-  .concat(Object.keys(controls.mix).map((k) => "mix." + k));
+  .concat(
+    (["mix", "visuals"] as const).flatMap((zone) =>
+      Object.keys(controls[zone]).map((k) => zone + "." + k),
+    ),
+  );
 export const modeOf = (target: string) => {
   const [zone, name] = baseTarget(target).split(".");
-  return (
-    (zone === "mix" ? controls.mix : controls.deck) as Record<string, string>
-  )[name];
+  const list = zone === "mix" || zone === "visuals" ? zone : "deck";
+  return (controls[list] as Record<string, string>)[name];
+};
+/** The shader scenes by the names they have in Visuals. */
+const visualNames: Record<string, string> = {
+  "hit-black": "Hold for blackout",
+  next: "Next visual",
+  ...Object.fromEntries(
+    Array.from({ length: 8 }, (_, i) => [
+      "scene-" + (i + 1),
+      "Scene " + (i + 1),
+    ]),
+  ),
+  "show-glitch": "Broken signal",
+  "show-ink": "Ink",
+  "show-lens": "Lens",
+  "show-liquid": "Liquid",
+  "show-logo": "Broken mirror",
+  "show-orrery": "Orrery",
+  "show-star": "Collapse",
+  "show-terrain": "Edge of now",
+  "show-tunnel": "Breakneck",
+  "show-undertow": "Undertow",
 };
 export const midiNames: Record<string, string> = {
   nextleft: "Next deck on left",
@@ -68,7 +92,7 @@ export const midiNames: Record<string, string> = {
   elapsed: "Elapsed time",
   remaining: "Remaining time",
   syncmaster: "Tempo source",
-  reset: "Lock tempo fader at zero",
+  reset: "Tempo reset",
   range: "Tempo range",
   keysync: "Key Sync",
   keyreset: "Reset key",
@@ -206,6 +230,7 @@ export function zoneName(zone: string) {
   if (zone === "left") return "Left side";
   if (zone === "right") return "Right side";
   if (zone === "mix") return "Mixer";
+  if (zone === "visuals") return "Visuals";
   return zone ? "Deck " + letter("abcdefgh".indexOf(zone)) : "All";
 }
 export function bindingName(key: string) {
@@ -220,5 +245,6 @@ export function bindingName(key: string) {
       "Page " + (Number(page) + 1),
     ].join(" · ");
   }
-  return zoneName(deck) + " · " + (midiNames[control] ?? control);
+  const names = deck === "visuals" ? visualNames : midiNames;
+  return zoneName(deck) + " · " + (names[control] ?? control);
 }

@@ -1,5 +1,6 @@
 import type { Snapshot } from "./api";
 import type { UpdateState } from "./updates";
+import { withPeople } from "./room-control.ts";
 
 /** Match the native desk again before closing. A newly started deck or take
  * is never covered by an earlier confirmation. */
@@ -15,10 +16,9 @@ export function localSession(s: Snapshot) {
 
 export function updateBlock(s: Snapshot, streaming: boolean | undefined) {
   if (streaming === undefined) return "Checking stream status…";
-  if (streaming) return "Stop the VRCDN stream before updating.";
+  if (streaming) return "Stop the stream before updating.";
   if (s.review) return "Return to the decks before updating.";
-  if (s.room && (s.room.group || s.room.role !== "solo"))
-    return "Leave the room before updating.";
+  if (withPeople(s.room)) return "Leave the room before updating.";
   if (s.importing?.active)
     return "Finish or cancel the import before updating.";
   if (s.record && !s.recordings?.active) return "Checking recording status…";

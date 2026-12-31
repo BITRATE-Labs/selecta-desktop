@@ -1,5 +1,6 @@
 // Main-thread side of a listener: two WebSockets per connection attempt
 // (controls and audio pages, as on the desktop) and the audio graph.
+import { asker } from "./asker";
 import workletUrl from "./worklet.ts?worker&url";
 import { refusal, socketUrl } from "./relay";
 import type { DeckTarget, RoomRead } from "../../src/shell-rules";
@@ -159,6 +160,7 @@ export class Listening {
       processorOptions: {
         module,
         seed: crypto.getRandomValues(new Uint8Array(32)),
+        asker: asker(),
         code: bytes(this.code),
         name: bytes(this.options.name ?? ""),
         check: !!this.options.silence,

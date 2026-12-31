@@ -1,6 +1,7 @@
 use super::*;
 use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};
+use std::time::SystemTime;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 fn hash(data: &[u8]) -> String {
@@ -101,9 +102,15 @@ fn release_probe_reports_only_the_compiled_build_and_channel() {
     let report: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let channel =
         production().map(|(url, key)| json!({"feed": url.as_str(), "key": hex::encode(key)}));
+    let features = &report["features"];
+    assert_eq!(features["updates"], channel.is_some());
+    for name in ["ask", "discord", "usage"] {
+        assert!(features[name].is_boolean(), "{name}");
+    }
     assert_eq!(
         report,
-        json!({"build": Build::default(), "channel": channel, "kind": crate::flags::kind()})
+        json!({"build": Build::default(), "channel": channel, "kind": crate::flags::kind(),
+            "features": features})
     );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     assert!(report_channel(dir.path()).is_err());
@@ -251,6 +258,147 @@ fn failed_boot_recovers_and_active_release_is_verified_on_every_start() {
         fs::read(f.dir.path().join("Selecta.exe")).unwrap(),
         b"original"
     );
+}
+/// Windows keeps a file that is open this way, such as a running program.
+fn hold(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    fs::OpenOptions::new().read(true).share_mode(1).open(path)
+}
+#[test]
+fn earlier_versions_go_once_the_new_one_has_started() -> Result<()> {
+    let f = Fixture::new();
+    let top = &f.store.top;
+    let base = Version::parse(&Build::default().app)?;
+    let moment = || {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        SystemTime::now()
+    };
+    let update = |app: &str| -> Result<(PathBuf, Build)> {
+        moment();
+        let (release, zip) = f.report(app, None);
+        f.prepare(&release, &zip)?;
+        let dir = f.store.next(&base, false).context("No update")?;
+        Ok((dir, release.release))
+    };
+    let (one, first) = update("39.0.1")?;
+    f.store.started(&one, &first)?;
+    let (two, second) = update("40.0.1")?;
+    // The new version has no window yet, so the next start opens the first.
+    f.store.tidy(&two, moment());
+    f.store.tidy(f.dir.path(), moment());
+    f.store.tidy(&one, moment());
+    assert!(two.exists());
+    assert_eq!(f.store.next(&base, false), Some(one.clone()));
+
+    f.store.started(&two, &second)?;
+    let foreign = top.join("f".repeat(64));
+    let [stopped, running] = ["check-1", "check-2"].map(|name| top.join(name));
+    for (dir, file) in [(&foreign, "Notes.txt"), (&stopped, "download.zip")] {
+        fs::create_dir(dir)?;
+        fs::write(dir.join(file), b"x")?;
+    }
+    let start = moment();
+    moment();
+    fs::create_dir(&running)?;
+    fs::write(running.join("download.zip"), b"x")?;
+    // Downloaded, but the DJ has not chosen it yet.
+    let (offer, zip) = f.report("41.0.1", None);
+    f.prepare(&offer, &zip)?;
+    f.store.cancel()?;
+    let held = hold(&one.join("Selecta.exe"))?;
+    f.store.tidy(&two, start);
+    assert!(!one.join("LICENSE").exists() && one.join("SHA256SUMS.txt").exists());
+    drop(held);
+    f.store.tidy(&two, start);
+    assert!(!one.exists() && !stopped.exists());
+    assert!(two.exists() && foreign.exists() && running.exists());
+    assert!(top.join(&offer.archive).exists());
+    assert_eq!(f.store.next(&base, false), Some(two));
+    Ok(())
+}
+#[test]
+fn only_marked_folders_without_links_or_data_go() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let programs = dir.path();
+    let base = programs.join("Selecta");
+    let music = programs.join("Music");
+    fs::create_dir(&music)?;
+    fs::write(music.join("Track.wav"), b"x")?;
+    for (name, inside) in [
+        ("Selecta", "docs"),
+        ("Selecta.before-0.8.9", "docs"),
+        ("Selecta.next-0.8.9-77", "docs"),
+        ("Selecta.before-data", "Versions/a/data"),
+        ("Selecta.before-link", "docs"),
+        ("Selecta.before-unknown", "docs"),
+        ("Selecta-other", "docs"),
+    ] {
+        let folder = programs.join(name);
+        fs::create_dir_all(folder.join(inside))?;
+        fs::write(folder.join(inside).join("file"), [0; 1025])?;
+        if name != "Selecta.before-unknown" {
+            fs::write(folder.join("Selecta.install"), b"")?;
+        }
+    }
+    let junction = |link: &Path| {
+        std::process::Command::new("cmd.exe")
+            .args(["/C", "mklink", "/J"])
+            .args([link, &music])
+            .output()
+    };
+    fs::write(music.join("Selecta.install"), b"")?;
+    assert!(
+        junction(
+            &programs
+                .join("Selecta.before-link")
+                .join("docs")
+                .join("link")
+        )?
+        .status
+        .success()
+    );
+    assert!(
+        junction(&programs.join("Selecta.before-junction"))?
+            .status
+            .success()
+    );
+    cleanup::beside(&base);
+    let mut left: Vec<_> = fs::read_dir(programs)?
+        .map(|e| Ok(e?.file_name().into_string().unwrap()))
+        .collect::<Result<_>>()?;
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            "Music",
+            "Selecta",
+            "Selecta-other",
+            "Selecta.before-data",
+            "Selecta.before-junction",
+            "Selecta.before-link",
+            "Selecta.before-unknown"
+        ]
+    );
+    assert!(music.join("Track.wav").exists());
+
+    // Windows' list of apps follows only the copy it names.
+    let key = format!(r"Software\Selecta-test-{:016x}", rand::random::<u64>());
+    let user = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    let entry = user.create_subkey(&key)?.0;
+    entry.set_value("InstallLocation", &base.as_os_str())?;
+    entry.set_value("DisplayVersion", &"0.8.8")?;
+    let other = cleanup::register(&key, &programs.join("Selecta-other"), "9.9.9");
+    let version = entry.get_value::<String, _>("DisplayVersion");
+    let own = cleanup::register(&key, &base, "0.8.9");
+    let updated = entry.get_value::<String, _>("DisplayVersion");
+    let size = entry.get_value::<u32, _>("EstimatedSize");
+    user.delete_subkey(&key)?;
+    assert!(other.is_err() && own.is_ok());
+    assert_eq!(
+        (version?, updated?, size?),
+        ("0.8.8".into(), "0.8.9".into(), 2)
+    );
+    Ok(())
 }
 #[test]
 fn a_damaged_choice_file_is_not_off() {

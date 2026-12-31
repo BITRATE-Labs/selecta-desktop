@@ -4,6 +4,7 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { logText } from "./take-log.mjs";
 const hash = (b) => createHash("sha256").update(b).digest("hex");
 const read = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
 export function sampleOracle(folder, crate, room) {
@@ -20,8 +21,7 @@ export function sampleOracle(folder, crate, room) {
   const body = fs.readFileSync(path.join(folder, "master.wav")).subarray(68);
   const meta = read(path.join(folder, "take.json"));
   assert.equal(body.length, 8 * meta.frames);
-  const events = fs
-    .readFileSync(path.join(folder, "moves.jsonl"), "utf8")
+  const events = logText(path.join(folder, "moves.jsonl"))
     .trim()
     .split(/\r?\n/)
     .map(JSON.parse);

@@ -2,7 +2,7 @@
 //! The first exe remains the launcher. A pending version gets one boot attempt.
 //! It becomes active only after its window has been created successfully.
 use super::*;
-use std::io::Write;
+use std::{io::Write, time::SystemTime};
 use tempfile::{Builder, NamedTempFile};
 const PENDING: &str = "pending.json";
 const STARTING: &str = "starting.json";
@@ -123,6 +123,26 @@ impl Store {
     fn matches(&self, dir: &Path, release: &Release, build: &Build) -> bool {
         self.top.join(&release.archive) == dir && &release.release == build
     }
+    /// Once this version is the active one, no start falls back to an earlier
+    /// one. The original program still opens if this one is damaged.
+    pub fn tidy(&self, dir: &Path, start: SystemTime) {
+        let named = |slot| self.read(slot).ok().map(|(r, _)| r.archive);
+        if named(ACTIVE).is_none_or(|active| self.top.join(active) != dir) {
+            return;
+        }
+        let Ok(unpacked) = fs::metadata(dir).and_then(|m| m.created()) else {
+            return;
+        };
+        // A later download can wait for the DJ's choice without any slot.
+        let kept = [named(STARTING), named(PENDING)];
+        cleanup::sweep(&self.top, "SHA256SUMS.txt", |name, made| {
+            made < unpacked && manifest::digest(name) && !kept.iter().flatten().any(|k| k == name)
+        });
+        // Selecta closed during these downloads.
+        cleanup::sweep(&self.top, "download.zip", |name, made| {
+            made < start && name.starts_with("check-")
+        });
+    }
     pub fn started(&self, dir: &Path, build: &Build) -> Result<()> {
         if let Ok((pending, _)) = self.read(STARTING)
             && self.matches(dir, &pending, build)
@@ -221,10 +241,23 @@ fn start(command: &mut std::process::Command, dir: &Path) -> std::io::Result<()>
 }
 pub(crate) fn started(dir: &Path) -> Result<()> {
     let base = selecta_room::version::portable_base(dir);
-    if base != dir
-        && let Some((_, key)) = production()
-    {
-        Store::new(base, key).started(dir, &Build::default())?
+    let store = production()
+        .filter(|_| base != dir)
+        .map(|(_, key)| Store::new(base, key));
+    if let Some(store) = &store {
+        store.started(dir, &Build::default())?
     }
+    let (dir, now) = (dir.to_owned(), SystemTime::now());
+    // A start never waits for this, or fails because of it.
+    let _ = std::thread::Builder::new()
+        .name("old-versions".into())
+        .spawn(move || {
+            if let Some(store) = store {
+                store.tidy(&dir, now)
+            }
+            if selecta_room::version::installed(&dir) {
+                cleanup::installed(selecta_room::version::portable_base(&dir))
+            }
+        });
     Ok(())
 }

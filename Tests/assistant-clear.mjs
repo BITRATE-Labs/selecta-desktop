@@ -22,7 +22,7 @@ async function checkCompactPrompt({ e, until, size }) {
       await until(`(() => {
         const panel = report('.askPanel'), form = report('.askPanel form');
         const controls = document.querySelectorAll('.askHeader button, .askClear button');
-        return controls.length === 9 && (!form.height || form.bottom <= panel.bottom)
+        return controls.length === 6 && (!form.height || form.bottom <= panel.bottom)
           && [...controls].every(b => {
             const r = b.getBoundingClientRect();
             return r.right <= panel.right && r.bottom <= panel.bottom

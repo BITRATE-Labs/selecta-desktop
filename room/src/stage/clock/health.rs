@@ -139,6 +139,8 @@ pub(super) struct Health {
     minute: u64,
     /// Decks without the audio they need: since when, and the next line.
     waits: [Option<(Key, u64, u64)>; DECKS],
+    /// Until when a gap in this deck belongs to the one already reported.
+    gaps: [u64; DECKS],
     /// When this may be logged again, and how many were left out.
     held: HashMap<(&'static str, usize), (u64, u32)>,
     /// One slow person, or None for several at once: last time and count.
@@ -382,6 +384,29 @@ impl Clock {
         ));
         self.people(deck);
         self.slow(&blame.late);
+    }
+    /// A playing deck went on without these DJs, who lack its next page. They
+    /// are told once, not at every tick or late page.
+    pub(super) fn gap(
+        &mut self,
+        side: usize,
+        key: Key,
+        pages: impl Iterator<Item = usize> + Clone,
+    ) {
+        let known = self.now < self.health.gaps[side];
+        self.health.gaps[side] = self.now + 5 * SECOND;
+        if known {
+            return;
+        }
+        for (&who, p) in &self.participants {
+            if p.active()
+                && p.person.access != Access::Listener
+                && pages.clone().any(|j| !self.cached_by(who, key, j))
+            {
+                p.send(&Msg::Notice(media::late(side)));
+            }
+        }
+        self.trouble("gap in deck", side + 1, Some(side), key, pages);
     }
     /// Follow waiting decks, log everyone once a minute, tell the leader.
     pub(super) fn watch(&mut self) {

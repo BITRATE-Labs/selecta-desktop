@@ -54,7 +54,6 @@ export function interruption(s: Snapshot) {
     sounding(s),
     // Selecta's own recording carries on through a switch.
     s.record && !s.recordings?.automatic && "Your recording is open.",
-    s.room && s.room.role !== "solo" && "You are in a live room.",
   ]
     .filter(Boolean)
     .join(" ");

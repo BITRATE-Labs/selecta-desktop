@@ -1,124 +1,457 @@
-dialog:has(.editorHeading) {
-  --edge: clamp(12px, 1.5vw, 22px);
-  --pop-inset: var(--edge);
-  --pop-top: var(--edge);
-  --space: clamp(8px, 1.6vh, 15px);
+/* One page: the waveforms and the tools below them stay, the list scrolls. */
+dialog:has(> .editorWorkspace) {
+  --edge: clamp(14px, 2vw, 44px);
+  --space: clamp(8px, 1.6vh, 18px);
   --well: #0b1018;
-  --control: max(29px, 1.95em);
-  background: #161c25;
-  border-color: #435064;
-  width: min(1120px, max(870px, 74vw), 96vw);
-  max-width: 96vw;
-  /* Keep the waveform under the pointer when its marker opens a taller card. */
-  margin-block: max(4px, (100vh - var(--bar) - 900px) / 2) auto;
+  --control: max(28px, 2.15em);
   font-size: 1.3rem;
-  /* Held at the top. Centred, every line that comes or goes below would move
-     the waveform under the pointer. */
-  --top: max(0px, 50vh - 38rem);
-  margin-top: var(--top);
-  max-height: calc(100vh - var(--bar) - var(--top) - 8px);
+  overflow: clip;
 }
-dialog:has(.editorHeading) > .popHead {
-  margin: 0 0 var(--space);
+dialog:has(> .editorWorkspace) > .popHead {
+  padding: 8px var(--edge);
 }
-.popHead:has(.editorHeading) + .popScroll {
-  scrollbar-gutter: stable;
-  padding-bottom: var(--edge);
-  /* Keep a selected marker above the sticky save bar. */
-  scroll-padding-bottom: calc(var(--control) + 2 * var(--space) + 2px);
+:is(.editorWorkspace, .popHead:has(+ .editorWorkspace)) button {
+  min-height: var(--control);
+  padding: 3px 9px;
 }
-.editorHeading,
+.editorHeading {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  flex: 1;
+  min-width: 0;
+}
+.editorHeading > b:not(.editorKey) {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.6em;
+  height: 1.6em;
+  border-radius: 4px;
+  font-size: 1.5rem;
+  background: var(--color);
+  color: #0c151b;
+}
+.editorHeading > button {
+  flex: none;
+}
+.editorHeading .tabs {
+  flex: none;
+  gap: 5px;
+  margin: 0;
+  border: 0;
+}
+.editorHeading .tabs button {
+  flex: none;
+  font-size: 1.4rem;
+  font-weight: 600;
+}
+.editorHeading .tabs button[data-review]::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+.editorTrack {
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+.editorTrack > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.editorTrack strong {
+  font-size: 1.5rem;
+}
+.editorTrack span {
+  color: var(--muted);
+  flex: 1 1 0;
+}
+.editorKey {
+  flex: none;
+  color: var(--accent);
+}
+.editorWorkspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.editorWave {
+  anchor-name: --waves;
+  flex: none;
+  margin: var(--space) var(--edge) 2px;
+  overflow: hidden;
+  background: var(--well);
+  border: 1px solid #394454;
+  border-radius: 6px;
+}
 .editorRail,
 .editorRail > div,
+.setDownbeat,
+.tempoScale,
 .editorTarget,
+.stepGrid {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.editorRail {
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 8px 10px;
+  background: #161c25;
+  border-bottom: 1px solid #303b4a;
+}
+.editorRail .zoomGrid {
+  margin-left: auto;
+}
+.zoomCount {
+  min-width: 2ch;
+  text-align: center;
+}
+.editorRail button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: #327c78;
+  background: #193432;
+}
+.previewRoute {
+  display: flex;
+  color: var(--muted);
+  margin-left: -4px;
+}
+.stepGrid button {
+  padding-inline: 5px;
+}
+.stepGrid button:nth-child(2) {
+  order: 1;
+}
+.stepGrid time,
+.markerRow time {
+  font: 600 1em var(--mono);
+  font-variant-numeric: tabular-nums;
+  min-width: 9ch;
+  text-align: center;
+}
+.editorOverview {
+  height: clamp(34px, 6.4vh, 76px);
+  border-bottom: 1px solid #344559;
+  background: #090e16;
+}
+.editorDetail {
+  height: clamp(80px, 22vh, 300px);
+  background: #0d151f;
+}
+/* The band and the form in it stand below the line. */
+.editorDetail .editorNeedle {
+  anchor-name: --marker;
+}
+.editorNeedle b {
+  display: none;
+}
+.editorNeedle[data-new] {
+  color: var(--accent);
+  width: 3px;
+  z-index: 3;
+}
+.editorNeedle[data-new] b {
+  display: block;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  padding: 2px 7px;
+  background: currentColor;
+  font: 700 13px/18px var(--mono);
+  white-space: nowrap;
+}
+.editorNeedle[data-new] b::first-line {
+  color: #071311;
+}
+.editorNeedle[data-new]::after {
+  display: none;
+}
+.editorStrip .editorLoopEnd {
+  width: 14px;
+  margin-left: -7px;
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+.editorLoopEnd::after {
+  content: "";
+  position: absolute;
+  inset: 32% 4px;
+  border-radius: 3px;
+  background: white;
+}
+.markerBand {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  min-height: calc(2 * var(--control) + 24px);
+  padding: 8px var(--edge);
+}
+.markerBand time {
+  font-family: var(--mono);
+}
+.markerBand .primary kbd {
+  color: var(--ink);
+}
+.setDownbeat [data-id="pin-grid"] {
+  background: #193b3e;
+  border-color: #418984;
+  color: #91fff0;
+}
+.tempoScale {
+  padding-left: 16px;
+  border-left: 1px solid var(--line);
+}
+dialog .editorWorkspace .tempoScale input {
+  width: 5.5em;
+  height: var(--control);
+  font-size: inherit;
+  padding-block: 2px;
+  text-align: center;
+  background: var(--well);
+}
+/* Below the line it belongs to, and inside the page near its ends. */
+.markerForm {
+  --form: min(62em, 100% - 2 * var(--edge));
+  position: absolute;
+  top: anchor(--waves bottom);
+  left: clamp(
+    var(--edge),
+    calc(anchor(--marker center, 50%) - 8em),
+    calc(100% - var(--edge) - var(--form))
+  );
+  width: var(--form);
+  z-index: 9;
+  display: grid;
+  gap: 6px;
+  padding: 7px 9px;
+  background: #1f2835;
+  border: 1px solid #50647c;
+  border-top: 3px solid var(--accent);
+  border-radius: 0 0 6px 6px;
+  box-shadow: 0 8px 22px #0009;
+}
+.markerForm fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.markerLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  min-width: 0;
+}
+.markerLine > .bare {
+  margin-inline: -4px;
+}
+.markerTitle {
+  position: relative;
+}
+dialog .markerLine .markerTitle,
+.markerLine > input {
+  flex: 1 1 14em;
+  min-width: 0;
+  margin: 0;
+}
+dialog .markerForm input:not([type="checkbox"]) {
+  width: 100%;
+  height: var(--control);
+  padding-block: 2px;
+  background: var(--well);
+  border-color: #4d5e74;
+  color: #f4f8ff;
+  font-size: 1.1em;
+  font-weight: 650;
+}
+.markerTitle i {
+  position: absolute;
+  left: 9px;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+}
+dialog .markerForm .markerTitle input {
+  padding-left: 32px;
+}
+.markerChoice,
+.markerFilters {
+  display: flex;
+}
+:is(.markerChoice, .markerFilters) button {
+  border-radius: 0;
+  margin-left: -1px;
+}
+:is(.markerChoice, .markerFilters) button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+:is(.markerChoice, .markerFilters) button:last-child {
+  border-radius: 0 4px 4px 0;
+}
+:is(.markerChoice, .markerFilters) button[aria-pressed="true"] {
+  position: relative;
+  color: #88f4e6;
+  border-color: #338781;
+  background: #163738;
+}
+.markerPads,
+.markerInk,
+.markerIcons {
+  display: flex;
+  gap: 4px;
+}
+dialog .markerForm .markerPads button {
+  min-width: 2em;
+  padding: 1px 0;
+  border-bottom-width: 3px;
+}
+.markerPads button[aria-pressed="true"] {
+  color: #6effdd;
+  border-color: #83dcd6;
+}
+.markerInk {
+  margin-left: auto;
+}
+dialog .markerForm :is(.markerInk, .markerIcons) button {
+  background: transparent;
+  box-shadow: none;
+  border: 1px solid transparent;
+  padding: 1px;
+  color: inherit;
+}
+dialog
+  .markerForm
+  :is(.markerInk, .markerIcons)
+  button:is(:hover, [aria-pressed="true"]) {
+  border-color: #d4e4f7;
+}
+.markerInk i {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  color: #0a1015;
+  border-radius: 3px;
+}
+.markerForm [aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.markerForm .markerMore,
+.phraseForm {
+  border-top: 1px solid #43536a;
+  padding-top: 7px;
+}
+.phraseForm {
+  display: grid;
+  gap: 6px;
+}
+.markerMore {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 16px;
+}
+.markerRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.markerRow > span:first-child,
+.markerForm small {
+  color: #b0c7dd;
+}
+dialog .markerForm select {
+  width: auto;
+  height: var(--control);
+  padding-block: 2px;
+  font-size: inherit;
+}
+.markerNote {
+  flex: 1 1 100%;
+}
+dialog .markerNote label:not(.check) {
+  display: block;
+  margin: 0;
+}
+.markerNote textarea {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  resize: vertical;
+  background: var(--well);
+  border: 1px solid #4d5e74;
+  border-radius: 3px;
+  color: inherit;
+  font: inherit;
+}
+.editorCues,
+.markerBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.markerBar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: var(--space) var(--edge);
+}
+.editorCues > .bad {
+  padding: 0 var(--edge) var(--space);
+}
+.editorEntries,
+.editorScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--edge) var(--edge);
+}
+.editorEntries .editorEntry,
+.editorEntries .editorShow {
+  display: flex;
+  align-items: center;
+}
+.editorScroll {
+  padding-top: 14px;
+}
+.editorScroll > form {
+  max-width: 96rem;
+}
+.editorGrid {
+  display: grid;
+  gap: 14px;
+}
 .editorActions {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  padding: 8px var(--edge);
+  background: #161c25;
+  border-top: 1px solid #38424f;
 }
-.editorHeading {
-  flex: 1;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.editorMeta {
-  flex: 1 1 22em;
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 5.6em;
-  gap: 10px;
-}
-dialog .editorMeta label:not(.check) {
-  min-width: 0;
-  gap: 0;
-  margin: 0;
-}
-.editorMeta small {
-  padding-inline: 6px;
-  font-size: 0.86em;
-  font-weight: 500;
-  color: #9fadc0;
-}
-dialog .editorMeta input:not([type="checkbox"]) {
-  min-width: 0;
-  border: 1px solid transparent;
-  border-bottom-color: #3d4a5c;
-  background: #111721;
-  padding: 3px 5px;
-  font-size: 1.08em;
-  height: max(24px, 1.8em);
-  box-shadow: none;
-  text-overflow: ellipsis;
-  font-weight: 550;
-}
-dialog .editorMeta input[name="title"] {
-  color: #f6f9ff;
-  font-weight: 680;
-}
-dialog .editorMeta input[name="key"] {
-  color: var(--accent);
-}
-dialog .editorMeta label:hover input:not([type="checkbox"]) {
-  background: var(--well);
-  border-bottom-color: #839ab4;
-}
-dialog .editorMeta label:focus-within input:not([type="checkbox"]) {
-  background: var(--well);
-  border-color: var(--accent);
-}
-.editorHeading > b {
-  background: var(--color);
-  color: #0c151b;
-  border-radius: 4px;
-  width: 1.6em;
-  height: 1.6em;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  font-size: 1.65rem;
-}
-.popHead .editorHeading h2 {
-  font-size: 1.8rem;
-  white-space: nowrap;
-}
-dialog:has(.editorHeading) :where(.editorWorkspace, .editorHeading) button {
-  padding: 4px 9px;
-  min-height: var(--control);
-}
-.editorHeading .tabs {
-  gap: 0;
-  flex: none;
-  align-self: stretch;
-}
-.editorHeading .tabs button {
-  font-size: 1em;
-  font-weight: 600;
-  flex: none;
-}
-.editorHeading .tabs button[aria-pressed="true"] {
-  background: #1e303d;
-}
+
 .reviewCueTimes {
   max-width: 34em;
 }
@@ -134,13 +467,6 @@ dialog:has(.editorHeading) :where(.editorWorkspace, .editorHeading) button {
 }
 .reviewCueTimes .bare {
   margin-right: auto;
-}
-.editorWorkspace,
-.editorGrid,
-.editorCues {
-  display: grid;
-  gap: var(--space);
-  grid-template-columns: minmax(0, 1fr);
 }
 dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   font-size: inherit;
@@ -187,12 +513,6 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   font-family: var(--mono);
   font-size: 0.96em;
 }
-.editorWave {
-  background: var(--well);
-  border: 1px solid #394454;
-  border-radius: 4px;
-  overflow: hidden;
-}
 .editorStrip {
   position: relative;
   overflow: hidden;
@@ -204,11 +524,6 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   display: block;
   width: 100%;
   height: 100%;
-}
-.editorOverview {
-  height: clamp(30px, 5.8vh, 64px);
-  border-bottom: 1px solid #344559;
-  background: #090e16;
 }
 .editorFocus {
   position: relative;
@@ -228,10 +543,6 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   left: auto;
   flex-direction: row-reverse;
 }
-.editorDetail {
-  height: clamp(74px, 17.4vh, 190px);
-  background: #0d151f;
-}
 .editorStrip span {
   position: absolute;
   top: 0;
@@ -241,8 +552,13 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 
 .editorStrip .editorPin {
   color: var(--amber);
-  border-left: 1px solid currentColor;
+  border-left: 1px solid transparent;
   pointer-events: auto;
+}
+.editorStrip .editorMarks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 .editorPin[data-loop] {
   background: #ffc45a20;
@@ -255,12 +571,6 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 .editorStrip[data-hit],
 .editorStrip[data-hit] :is(.audioWindow, [data-grip]) {
   cursor: pointer;
-}
-.editorPin.memory {
-  color: var(--red);
-}
-.editorPin.first {
-  color: var(--accent);
 }
 .editorNeedle {
   color: white;
@@ -308,7 +618,14 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   right: 0;
   border-radius: 4px 0 0;
 }
-.editorPin::before,
+.editorPin::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -10px;
+  width: 18px;
+  height: 11px;
+}
 .editorNeedle::before,
 .editorNeedle::after {
   content: "";
@@ -328,9 +645,6 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   top: auto;
   bottom: 0;
   transform: rotate(180deg);
-}
-.editorPin.first::before {
-  clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
 }
 .editorNeedle::before,
 .editorNeedle::after {
@@ -352,53 +666,8 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   font-size: 1.15rem;
   text-align: center;
 }
-.editorRail {
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  padding: 6px 8px;
-  background: #131923;
-  border-top: 1px solid #303b4a;
-}
-.editorRail > div {
-  gap: 5px;
-}
-.editorRail > div > svg {
-  margin: 0 3px;
-  color: #9fb0c7;
-}
-.editorRail time {
-  color: #f9fcff;
-  padding: 0 6px;
-  font-weight: 650;
-}
-.editorRail .stepGrid button:nth-child(2) {
-  order: 1;
-}
-.editorRail .zoomGrid {
-  margin-left: auto;
-}
-.setDownbeat [data-id="pin-grid"] {
-  background: #193b3e;
-  border-color: #418984;
-  color: #91fff0;
-}
-.editorRail .tempoScale {
-  font-weight: 600;
-  color: var(--muted);
-  padding-left: 10px;
-  border-left: 1px solid var(--line);
-}
-.editorRail .zoomCount {
-  text-align: center;
-  min-width: 2ch;
-}
 .editorHint {
   color: var(--muted);
-}
-.editorRail button[aria-pressed="true"] {
-  color: var(--accent);
-  border-color: #327c78;
-  background: #193432;
 }
 .editorPrecision {
   display: flex;
@@ -450,35 +719,6 @@ dialog .editorPrecision .exactPosition input[type="number"] {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-dialog .editorRail .tempoScale input {
-  width: 5.5em;
-  height: var(--control);
-  font-size: inherit;
-  padding-block: 2px;
-  text-align: center;
-  font-weight: 650;
-}
-
-.editorActions {
-  position: sticky;
-  bottom: calc(-1 * var(--edge));
-  z-index: 8;
-  background: #161c25;
-  padding-block: var(--space);
-  margin-bottom: calc(-1 * var(--space));
-  border-top: 1px solid #38424f;
-  flex-wrap: wrap;
-}
-.editorCues {
-  border-top: 1px solid #38424f;
-  padding-top: var(--space);
-}
-.editorEmpty {
-  padding: var(--space) 0;
-  color: #abc1d5;
-  text-align: center;
-  border-top: 1px solid #343e4a;
-}
 .editorEntry[data-active="true"] {
   background: #212d3c;
 }
@@ -502,44 +742,8 @@ dialog .editorRail .tempoScale input {
   font-size: 0.9em;
   user-select: none;
 }
-.editorEntry[data-type="memory"] .editorShow svg {
-  color: var(--red);
-}
-.editorEntry[data-type="hot"] .editorShow svg {
-  color: var(--amber);
-}
 .editorEntry .editorShow.mutedCue {
   opacity: 0.65;
-}
-@media (max-height: 600px) {
-  dialog:has(.editorHeading) {
-    --edge: 10px;
-    --space: 7px;
-    --control: max(27px, 1.65em);
-  }
-  .editorDetail {
-    height: clamp(60px, 14vh, 82px);
-  }
-  .editorRail {
-    padding-block: 4px;
-  }
-  /* Keep the metadata on one row below the actions at large text sizes. */
-  :root:is([data-text="large"], [data-text="largest"]) .editorMeta {
-    order: 1;
-    flex-basis: 100%;
-  }
-  :root[data-text="largest"] .editorActions {
-    position: static;
-  }
-}
-@media (max-width: 1020px) {
-  dialog:has(.editorHeading) button {
-    padding-inline: 7px;
-    gap: 4px;
-  }
-  .editorRail {
-    column-gap: 8px;
-  }
 }
 .editorTag {
   display: flex;
@@ -559,6 +763,10 @@ dialog .editorRail .tempoScale input {
   background: #09121bef;
   color: #f0f4fc;
 }
+.editorTag[data-left] {
+  right: 0;
+  left: auto;
+}
 .editorTag i {
   display: inline-flex;
   flex: none;
@@ -574,8 +782,14 @@ dialog .editorRail .tempoScale input {
 .editorTag svg {
   flex: none;
 }
-.editorPin[data-selected] {
-  box-shadow: -2px 0 white;
+.editorPin[data-selected],
+.editorStrip .sectionPin[data-selected] {
+  box-shadow:
+    -5px 0 white,
+    5px 0 white;
+}
+.editorPin[data-loop][data-selected] {
+  box-shadow: -5px 0 white;
 }
 .editorPin.place[data-loop] {
   background: #efeefe15;
@@ -583,40 +797,16 @@ dialog .editorRail .tempoScale input {
 .editorOverview .editorPin.place::before {
   display: none;
 }
-.phraseRow .editorShow:is([data-phase="start"], [data-phase="end"]) strong,
-.editorStrip .sectionPin:is([data-phase="start"], [data-phase="end"]) {
-  color: #e2baff;
-}
 .editorStrip .sectionPin {
   width: 0;
-  color: #aee6f0;
-  border-left: 1px solid currentColor;
-  box-shadow:
-    -1px 0 #070d18a6,
-    1px 0 #070d18a6;
+  border-left: 1px solid transparent;
   pointer-events: auto;
-}
-.editorStrip .sectionPin[data-phase="inside"] {
-  color: #c6cede;
-}
-.editorStrip .sectionPin:is([data-phase="start"], [data-phase="end"]) {
-  border-left-width: 2px;
 }
 .editorStrip .sectionPin::before {
   content: "";
   position: absolute;
   inset: 0 auto 0 -5px;
   width: 9px;
-}
-.editorStrip .sectionPin:is([data-phase="start"], [data-phase="end"])::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 8px;
-  border-block: 2px solid currentColor;
-}
-.editorStrip .sectionPin[data-phase="end"]::after {
-  left: -10px;
 }
 .editorStrip .sectionPin[data-phase="start"] strong {
   margin-left: 10px;
@@ -625,7 +815,6 @@ dialog .editorRail .tempoScale input {
   top: auto;
   height: 10px;
   width: 2px;
-  background: #64ffcd;
   pointer-events: auto;
 }
 .sectionPin strong {
@@ -664,12 +853,6 @@ dialog .editorRail .tempoScale input {
   flex-basis: 100%;
   color: var(--amber);
 }
-.editorStrip .sectionPin[data-selected] {
-  color: white;
-  box-shadow:
-    0 0 0 1px #08101a,
-    0 0 6px #fff9;
-}
 .editorWorkspace .sectionPin strong {
   pointer-events: auto;
 }
@@ -683,23 +866,24 @@ dialog .editorRail .tempoScale input {
   pointer-events: none;
   z-index: 6;
 }
-.editorAudition {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  font-size: 1.15rem;
-  color: #bbcadc;
+/* Too low for a list below the waveforms: the page scrolls as a whole. */
+@media (max-height: 560px) {
+  .editorWorkspace {
+    overflow: auto;
+  }
+  .editorWorkspace > *,
+  .editorCues > *,
+  .editorEntries {
+    flex: none;
+  }
 }
-.editorAudition span {
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-}
-.editorAudition button {
-  min-width: 7em;
-}
-.editorAudition button[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
+@media (max-width: 800px) {
+  .editorTrack,
+  .editorKey {
+    display: none;
+  }
+  .editorHeading,
+  .editorHeading .tabs {
+    gap: 4px;
+  }
 }

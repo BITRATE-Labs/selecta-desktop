@@ -1,5 +1,9 @@
 import { choiceKeys, defaultValue } from "./settings-values.ts";
-import type { MidiPosition } from "./api";
+import type { Deck, MidiPosition } from "./api";
+
+/** Tempo reset is on: the deck plays at its own tempo. A synced one does not. */
+export const tempoLocked = (d: Deck, side: number) =>
+  !!d.tempo_lock && !(d.sync && d.leader !== side);
 export function pickupHint(
   key: string | undefined,
   behavior: MidiPosition["pickup"],
