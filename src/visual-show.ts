@@ -1,6 +1,11 @@
 import type { Direction } from "./shader/director";
 import type { SceneMix } from "./shader/scene-mix";
-import { parseLayout, uprightPillars, type Zone } from "./stage-layout.ts";
+import {
+  parseLayout,
+  retired,
+  uprightPillars,
+  type Zone,
+} from "./stage-layout.ts";
 import { isVisualClip, validMedia } from "./visual-media.ts";
 export { validMedia };
 
@@ -10,6 +15,7 @@ export type VisualScene = {
   cornerMark?: false;
   shaderLogo?: boolean;
   streamPreset?: boolean;
+  djs?: true;
   sceneMix?: SceneMix;
   size: [number, number];
   zones: Array<{
@@ -48,7 +54,12 @@ export type SavedLayout = {
   name: string;
   layout: VisualScene;
 };
-export type SavedLayouts = { revision: number; items: SavedLayout[] };
+export type SavedLayouts = {
+  revision: number;
+  items: SavedLayout[];
+  /** The first scenes are in. A list without this is from before them. */
+  started?: boolean;
+};
 export type Inventory = {
   savedLayouts?: SavedLayouts;
   savedLayoutsError?: string;
@@ -78,8 +89,7 @@ export function introducesCapture(
 export function layerName(z: VisualScene["zones"][number]) {
   if (z.content === "last-track")
     return z.id.replace(/^LastTrack(\d*)$/, "Last track $1").trim();
-  if (z.content === "starting-soon")
-    return z.id.replace(/^StartingSoon(\d*)$/, "Starting soon $1").trim();
+  if (z.content === "starting-soon") return String(z.text || "Starting soon");
   return z.content === "room-code"
     ? z.id.replace(/^RoomCode(\d*)$/, (_, number) =>
         number ? "Room code " + number : "Room code",
@@ -88,7 +98,7 @@ export function layerName(z: VisualScene["zones"][number]) {
 }
 
 export const layersOf = (s: VisualScene) =>
-  s.zones.filter((z) => z.id !== "dmx" && z.content !== "badge");
+  s.zones.filter((z) => z.id !== "dmx" && !retired(s, z));
 export const usesCornerMark = (s: VisualScene) =>
   s.cornerMark !== false && !s.zones.some((z) => z.content === "mark");
 export const sceneTargets = (s: VisualScene) =>
@@ -110,6 +120,7 @@ export const sceneTargets = (s: VisualScene) =>
           "room-code",
           "last-track",
           "starting-soon",
+          "djs",
           "webcam",
           "spout",
         ].includes(z.content) &&

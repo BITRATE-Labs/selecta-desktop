@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { sameQuestion, type Question } from "./held-ranking";
 import { recommendPlaylist } from "./playlist-recommendations";
 import {
   rankPackets,
@@ -8,7 +9,7 @@ import {
   type RankReply,
 } from "./playlist-rank-job";
 
-type Request = RankInput & { ticket: symbol };
+type Request = RankInput & { question: Question };
 const waiting: Ranking & { pending?: boolean } = {
   ...recommendPlaylist([], []),
   pending: true,
@@ -65,7 +66,7 @@ function calculate(request: Request, done: (result: Ranking) => void) {
 export function usePlaylistRanking(
   request?: Request,
 ): (Ranking & { pending?: boolean }) | undefined {
-  const [done, complete] = useState<{ ticket: symbol; ranking: Ranking }>();
+  const [done, complete] = useState<{ question: Question; ranking: Ranking }>();
   const immediate = useMemo(() => {
     if (!request) return;
     const { rows, playlist, options } = request;
@@ -76,14 +77,16 @@ export function usePlaylistRanking(
       return run(request);
   }, [request]);
   useEffect(() => {
-    if (request && !immediate) {
-      const ticket = request.ticket;
-      return calculate(request, (ranking) => complete({ ticket, ranking }));
-    }
+    // Returning to a playlist finds its tracks again.
+    if (!request) return complete(undefined);
+    if (immediate) return;
+    const { question } = request;
+    return calculate(request, (ranking) => complete({ question, ranking }));
   }, [request, immediate]);
   if (!request) return;
   // Never offer tracks for the previous target while the new one is pending.
-  const ranking =
-    immediate ?? (done?.ticket === request.ticket ? done.ranking : undefined);
-  return ranking ?? waiting;
+  if (immediate) return immediate;
+  return done && sameQuestion(done.question, request.question)
+    ? done.ranking
+    : waiting;
 }

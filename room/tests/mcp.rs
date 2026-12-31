@@ -282,6 +282,12 @@ fn stdio_round_trip() {
         assert!(!err && text.contains(expect), "{name}: {text}");
     }
 
+    let (err, text) = mcp.tool("visuals", json!({"action": "do", "name": "visuals.next"}));
+    assert!(
+        !err && text.contains("\"route\":\"visuals\"") && text.contains("\"do\":\"visuals.next\""),
+        "{text}"
+    );
+
     // Reads use GET.
     for (name, args, expect) in [
         ("playlists", json!({}), "\"route\":\"playlists\""),

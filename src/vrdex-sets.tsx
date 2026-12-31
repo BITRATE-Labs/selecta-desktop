@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { Empty } from "./empty";
 import { send } from "./api";
 import { Icon } from "./icons";
-import { isVrdexSlug, type VrdexProfile } from "./vrdex-data";
+import { accountProfile, isVrdexSlug, type VrdexProfile } from "./vrdex-data";
 
 type Gig = {
   id: string | null;
@@ -60,7 +61,7 @@ function Observation({ expires }: { expires: number }) {
 }
 
 // No lookup on open. Even a matching room profile is only a suggestion
-// until the DJ explicitly asks the separate sandbox to look it up.
+// until the DJ explicitly asks VRDex to look it up.
 export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
   const [handle, type] = useState(saved?.slug ?? "");
   const [gigs, list] = useState<ProfileEvents>();
@@ -79,7 +80,7 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
   const slug = handle
     .trim()
     .toLowerCase()
-    .replace(/^(https:\/\/)?sandbox\.vrdex\.net\//, "")
+    .replace(/^(https:\/\/)?vrdex\.net\//, "")
     .replace(/\/$/, "");
   function reset() {
     request.current++;
@@ -149,8 +150,9 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
         }}
       >
         <label>
-          Public DJ handle · VRDex sandbox
+          Public DJ handle
           <input
+            readOnly={!!accountProfile()}
             autoComplete="off"
             spellCheck={false}
             maxLength={130}
@@ -216,7 +218,7 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
                 ))}
               </ol>
             ) : (
-              <p className="vrdexHint">No events</p>
+              <Empty icon="clock" name="No events" />
             ))}
           {gig &&
             slots &&
@@ -252,7 +254,7 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
                 ))}
               </ol>
             ) : (
-              <p className="vrdexHint">No confirmed sets</p>
+              <Empty icon="clock" name="No confirmed sets" />
             ))}
           {gig && (
             <div className="vrdexSetHelp">
@@ -268,11 +270,7 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
           )}
         </section>
       )}
-      {busy && (
-        <p role="status" className="vrdexHint">
-          Checking…
-        </p>
-      )}
+      {busy && <Empty small state="busy" name="Checking…" />}
       {error && (
         <p role="alert" data-id="vrdex-set-error" className="bad">
           {error}

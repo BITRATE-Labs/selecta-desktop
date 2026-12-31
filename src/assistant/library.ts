@@ -307,6 +307,7 @@ export class Directory {
   tracks = new Handles("t");
   playlists = new Handles("p");
   folders = new Handles("f");
+  mixes = new Handles("m");
   read: () => Index;
   constructor(read: () => Index) {
     this.read = read;

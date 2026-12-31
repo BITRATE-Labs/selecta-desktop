@@ -1,11 +1,7 @@
 import { ListenerDestination } from "./visual-stream";
+import { SceneList } from "./visual-scene-list";
 import type { VisualDesk } from "./visuals-control";
 import "./visual-scene-controls.css";
-
-const presets = [
-  ["live", "Live"],
-  ["starting-soon", "Starting soon"],
-] as const;
 
 export function SceneControls({ desk }: { desk: VisualDesk }) {
   const { scene, pending, listener } = desk;
@@ -13,6 +9,7 @@ export function SceneControls({ desk }: { desk: VisualDesk }) {
   const switches = [
     ["room", "Room link", "Show the public room link"],
     ["waveforms", "All waveforms", "Show or hide all waveforms together"],
+    ["djs", "DJs", "Show who is on stage"],
     [
       "logo",
       "Logo",
@@ -23,26 +20,11 @@ export function SceneControls({ desk }: { desk: VisualDesk }) {
       "Last track ticker",
       "Scroll the last track after it leaves the mix",
     ],
-    ["startingSoon", "Starting soon text", "Show the Starting soon message"],
+    ["startingSoon", "Message", "Show the message"],
   ] as const;
   return (
     <section className="vjSceneControls" aria-label="Preview scene">
-      <div className="vjScenePresets">
-        <strong>Scene</strong>
-        {presets.map(([preset, label]) => (
-          <button
-            key={preset}
-            type="button"
-            data-id={"scene-" + preset}
-            aria-pressed={scene.preset === preset}
-            disabled={pending}
-            onClick={() => scene.apply(preset)}
-          >
-            {label}
-          </button>
-        ))}
-        <small>Preview until Take</small>
-      </div>
+      <SceneList desk={desk} />
       <div className="vjSceneSwitches">
         {switches.map(([key, label, hint]) => {
           const reason = scene.disabled[key];

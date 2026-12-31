@@ -1,10 +1,14 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import type { Snapshot } from "./api";
+import { publicListenerRoom } from "./stream-layout";
+import { useStageDjs } from "./use-stage-djs";
 import { useMonitorRate, setMonitorRate } from "./stage-live-monitor";
 import { VisualLayout } from "./visual-layout";
 import { ObsConnect, StreamAlert, useVisualsStatus } from "./obs-connect";
 import { BroadcastButton, StreamControls } from "./streaming";
 import { PerformancePrompt } from "./perform-live";
+import { PerformanceSetup } from "./performance-setup";
 import { browserStage } from "./stage-live-adapter";
 import { Destinations } from "./destinations";
 import { Icon } from "./icons";
@@ -24,8 +28,9 @@ import { VisualEffects } from "./visuals-effects";
 import { VisualRecovery } from "./visual-recovery";
 import "./visuals.css";
 
-function useWorkspace(listenerRoom?: string) {
-  const desk = useVisuals(listenerRoom);
+function useWorkspace(s: Snapshot) {
+  const desk = useVisuals(publicListenerRoom(s));
+  useStageDjs(s, !!desk.base);
   const previewRate = useMonitorRate();
   const lighting = useLighting(desk);
   const [page, setPage] = useState<"switch" | "layout" | "dmx">("switch");
@@ -196,12 +201,7 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
       >
         <Icon name="back" /> Back to decks
       </button>
-      <Destinations
-        value={venue}
-        disabled={pending}
-        pick={pickVenue}
-        library={desk.library}
-      />
+      <Destinations value={venue} disabled={pending} pick={pickVenue} />
       {(["switch", "layout"] as const).map((p, i) => (
         <button
           key={p}
@@ -449,12 +449,12 @@ function DeckMonitor({
 
 export function Visuals({
   monitorHost,
-  listenerRoom,
+  s,
 }: {
   monitorHost?: HTMLDivElement | null;
-  listenerRoom?: string;
+  s: Snapshot;
 }) {
-  const workspace = useWorkspace(listenerRoom);
+  const workspace = useWorkspace(s);
   const { desk, previewRate, streaming, stream, showStream } = workspace;
   const { open, loaded, base, program, venue, tell } = desk;
   const output = base && (program || !loaded) && (
@@ -469,6 +469,7 @@ export function Visuals({
   return (
     <>
       <PerformancePrompt />
+      <PerformanceSetup desk={desk} />
       <DeckMonitor desk={desk} output={output} host={monitorHost} />
       <OpenVisuals workspace={workspace} />
       {!open && workspace.lighting.on && (

@@ -8,6 +8,7 @@ export type Outcome =
   { ok: true } | { ok: false; ended: boolean; reason: Uint8Array };
 
 type Exports = {
+  asker(p: number): void;
   open(c: number, cl: number, n: number, nl: number, rate: number): number;
   restart(now: number): void;
   receive(lane: number, p: number, n: number, now: number): number;
@@ -27,6 +28,10 @@ type Exports = {
 };
 
 export class Ear extends WasmBuffers<Exports> {
+  /** Before `open`. */
+  asker(key: Uint8Array) {
+    this.call(key, (p) => this.x.asker(p));
+  }
   private outcome(code: number): Outcome {
     if (code === 0) return { ok: true };
     return { ok: false, ended: code === 2, reason: this.out() };

@@ -6,7 +6,27 @@ import {
   mayCloseRoom,
   mayEditMixer,
   roomInterruption,
+  withDjs,
+  withPeople,
 } from "../src/room-control.ts";
+
+test("a room with nobody else in it is no company", () => {
+  const me = { role: "dj-1", access: "owner" };
+  const here = (...people) => {
+    const room = { role: me.role, group: { people } };
+    return [withDjs(room), withPeople(room)];
+  };
+  assert.deepEqual(here(me), [false, false]);
+  assert.deepEqual(here(me, { role: "dj-2", access: "listener" }), [
+    false,
+    true,
+  ]);
+  assert.deepEqual(here(me, { role: "dj-2", access: "member" }), [true, true]);
+  assert.equal(withPeople({ role: "dj-1", group: { people: [] } }), true);
+  assert.equal(withPeople({ role: "dj-1" }), true);
+  assert.equal(withPeople({ role: "solo" }), false);
+  assert.equal(withPeople(), false);
+});
 
 test("closing the room requires a compatible clock and a live owner or current DJ leader", () => {
   const person = {

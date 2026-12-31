@@ -1,5 +1,6 @@
 import { exportLayout, readLayout } from "../../src/visual-exchange.ts";
 import { isVisualClip, isVisualImage } from "../../src/visual-media.ts";
+import { withFirstScenes } from "../../src/visual-layout-store.ts";
 import type { Program, Venue } from "../../src/visual-show.ts";
 import { profileDatabase } from "../../src/window-storage.ts";
 import { capture } from "./visual-capture.ts";
@@ -92,7 +93,8 @@ async function read(store: string, key: string) {
 }
 
 function stateOf(raw: unknown) {
-  return raw === undefined ? emptyVisuals() : (raw as BrowserVisuals);
+  const data = raw === undefined ? emptyVisuals() : (raw as BrowserVisuals);
+  return { ...data, savedLayouts: withFirstScenes(data.savedLayouts) };
 }
 
 /** The inventory contains names, never media bytes or temporary URLs. */

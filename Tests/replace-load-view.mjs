@@ -87,8 +87,12 @@ try {
   // Quiet but routed. A second load with no turn must not replace it.
   await e("board.cross=0;one.fader=.001;wake()");
   await prompt();
+  // The artwork can't eject the live track behind the question.
+  await e("one.owner=snap.room.role;wake()");
+  await until("btn('eject0')?.disabled");
   await midi(load);
   await until("!menu()");
+  await until("!btn('eject0').disabled");
   assert.equal(await e("asked.length"), 1);
   await prompt();
   await midi(next);

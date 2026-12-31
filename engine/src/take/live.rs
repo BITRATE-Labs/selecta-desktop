@@ -135,10 +135,10 @@ impl Live {
             || b.master > 0.
                 && ((0..DECKS).any(deck) || b.sampler.mask != 0 && b.sampler.level > 0.)
     }
+    /// Nothing sounds, alone or in a room. A preview is only heard on this
+    /// computer, and a recording may stay open: it is added after both.
     pub fn idle_for_preview(&self) -> bool {
-        // A recording may stay open: a preview is added after it.
-        self.clock.is_none()
-            && self.mix.board.sampler.mask == 0
+        self.mix.board.sampler.mask == 0
             && !self
                 .mix
                 .board
@@ -153,7 +153,6 @@ impl Live {
             && self.recorder.is_none()
             && self.master_send.is_none()
             && self.stream_send.is_none()
-            && self.mic_send.is_none()
             && self.mix.board.mic.is_none()
             && !self.loud
             && self
@@ -185,10 +184,6 @@ impl Live {
         self.preview_cue(p, clip, ListenSource::LibraryCue(p))
     }
     fn preview_cue(&mut self, p: CuePreview, clip: Arc<Clip>, kind: ListenSource) -> Result<()> {
-        ensure!(
-            self.clock.is_none(),
-            "Preview auto cues in offline practice"
-        );
         ensure!(
             clip.id == p.id
                 && (p.at as usize) < clip.data.len()
@@ -244,7 +239,7 @@ impl Live {
             self.schedule.take_over(&e.change);
             if let Some(r) = &mut self.recorder {
                 e.at = self.mix.frame;
-                e.board = self.mix.board;
+                e.board = self.mix.heard_board();
                 r.event(e);
             }
         }
@@ -342,9 +337,7 @@ impl Live {
 
     fn mix_previews(&mut self, out: &mut [Output], idle: bool) {
         if let Some(audition) = &mut self.audition {
-            if self.clock.is_some() && audition.cue().is_some() {
-                audition.stopped = true;
-            } else if let ListenSource::Cue(p) = audition.kind {
+            if let ListenSource::Cue(p) = audition.kind {
                 let d = &self.mix.board.decks[p.side];
                 if d.id != p.id || d.rev != p.rev || !d.ready() {
                     audition.stopped = true;

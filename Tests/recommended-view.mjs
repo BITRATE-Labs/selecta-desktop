@@ -231,7 +231,9 @@ try {
   await until("fits()");
   await navigate("library=20&decks=8&more");
   await show(0);
-  await until("!!document.querySelector('.moreTargets select')");
+  await until(
+    "document.querySelector('.moreTargets select option[value=\"5\"]')?.disabled===false",
+  );
   assert.ok(
     await e(
       "document.querySelector('.moreTargets select option[value=\"4\"]').disabled",

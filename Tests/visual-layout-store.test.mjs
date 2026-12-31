@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { URL } from "node:url";
 import { exportLayout, readLayout } from "../src/visual-exchange.ts";
-import { mutateLayouts, recallLayout } from "../src/visual-layout-store.ts";
+import {
+  freeName,
+  mutateLayouts,
+  recallLayout,
+  withFirstScenes,
+} from "../src/visual-layout-store.ts";
 import { sceneTargets } from "../src/visual-show.ts";
 
 const { structuredClone } = globalThis;
@@ -72,6 +77,58 @@ test("named copies are independent of the draft, its private name and Program", 
   const empty = change(third, "delete", { id });
   assert.deepEqual(empty, { revision: 4, items: [] });
   assert.notEqual(create(empty, "Sunrise").items[0].id, id);
+});
+
+test("scenes keep the DJ's order, for each destination on its own", () => {
+  let list = ["One", "Two", "Three"].reduce((l, n) => create(l, n), undefined);
+  list = create(list, "Wide", orbit, "orbit");
+  const names = (venue = "simple") =>
+    list.items.filter((s) => s.venue === venue).map((s) => s.name);
+  const id = (name) => list.items.find((s) => s.name === name).id;
+  list = change(list, "move", { id: id("Three"), at: 0 });
+  assert.deepEqual(names(), ["Three", "One", "Two"]);
+  list = change(list, "move", { id: id("Three"), at: 2 });
+  assert.deepEqual(names(), ["One", "Two", "Three"]);
+  // A copy stands next to its source, and Undo puts a scene back in place.
+  list = change(list, "create", {
+    name: freeName("Two", names()),
+    layout: simple,
+    at: 2,
+  });
+  assert.deepEqual(names(), ["One", "Two", "Two 2", "Three"]);
+  assert.equal(freeName("Two 2", names()), "Two 3");
+  const [first] = list.items;
+  list = change(list, "delete", { id: first.id });
+  list = change(list, "create", { ...first, at: 0 });
+  assert.deepEqual(names(), ["One", "Two", "Two 2", "Three"]);
+  assert.deepEqual(names("orbit"), ["Wide"]);
+  assert.equal(list.revision, 9);
+});
+
+test("a new profile starts with two ordinary scenes for each destination", () => {
+  let list = withFirstScenes();
+  const names = () => list.items.map((s) => s.venue + " " + s.name);
+  assert.deepEqual(names(), [
+    "simple Main",
+    "simple Starting soon",
+    "orbit Main",
+    "orbit Starting soon",
+  ]);
+  for (const item of list.items) recallLayout(item, item.venue);
+  assert.equal(list.items[2].layout.zones.at(-1).id, "dmx");
+  list = change(list, "rename", { id: "layout-2", name: "Doors" });
+  list = change(list, "delete", { id: "layout-1" });
+  // Neither comes back.
+  assert.equal(withFirstScenes(list), list);
+  assert.equal(names()[0], "simple Doors");
+  // An older profile keeps its own, and its names win.
+  const older = create(undefined, "starting SOON");
+  const upgraded = withFirstScenes(older);
+  assert.deepEqual(
+    upgraded.items.map((s) => s.name),
+    ["starting SOON", "Main", "Main", "Starting soon"],
+  );
+  assert.equal(upgraded.items[0], older.items[0]);
 });
 
 test("stale mutations cannot change, delete or recreate a layout", () => {
