@@ -70,7 +70,7 @@ fn check_pinned(c: &mut Clock, owner: &Outbox, old: &Outbox, listener: &Outbox) 
     );
     assert!(
         matches!(serde_json::from_slice(&owner.try_iter().next().unwrap())?,
-        Msg::Annotated(DJ, Annotation::Chat { text }) if text == "Ready?")
+        Msg::Said(DJ, _, text) if text == "Ready?")
     );
     assert!(owner.is_empty());
     assert!(old.is_empty() && listener.is_empty());
@@ -267,5 +267,109 @@ fn short_strokes_and_full_boards_never_evict_pinned_marks() -> Result<()> {
     )?;
     assert_eq!(c.marks.len(), annotations::MAX_PINS);
     assert!(c.marks.iter().all(|m| m.message.pinned()));
+    Ok(())
+}
+
+fn say(c: &mut Clock, who: Actor, text: &str) -> Result<u64> {
+    c.now += 2 * u64::from(RATE);
+    c.command(who, Msg::Annotate(Annotation::Chat { text: text.into() }))?;
+    Ok(c.chat.back().unwrap().id)
+}
+
+#[test]
+fn only_the_author_or_a_moderator_deletes_a_message_and_the_clock_keeps_no_text() -> Result<()> {
+    let mut c = setup(4);
+    c.participants.get_mut(&MOD).unwrap().person.access = Access::Moderator;
+    listen(&mut c, 9, "");
+    let [owner, peer, _, listener] = attach_peers(&mut c)?;
+    let read = |out: &Outbox| -> Result<Vec<Msg>> {
+        out.try_iter()
+            .map(|p| Ok(serde_json::from_slice(&p)?))
+            .collect()
+    };
+    let delete = |id| Msg::Annotate(Annotation::DeleteChat { id });
+    let mine = say(&mut c, DJ, "First")?;
+    let theirs = say(&mut c, OWNER, "Second")?;
+    let third = say(&mut c, DJ, "Third")?;
+    assert!(mine < theirs && theirs < third);
+    let got = read(&owner)?;
+    assert!(matches!(&got[..], [Msg::Said(DJ, id, _), Msg::Said(OWNER, ..), _] if *id == mine));
+    peer.try_iter().for_each(drop);
+
+    c.command(DJ, delete(theirs))?;
+    c.command(EXTRA, delete(mine))?;
+    c.command(LISTENER, delete(mine))?;
+    assert!(owner.is_empty(), "Not theirs to delete");
+    c.command(DJ, delete(mine))?;
+    c.command(OWNER, delete(mine))?;
+    c.command(MOD, delete(theirs))?;
+    c.command(OWNER, delete(third))?;
+    let gone: Vec<_> = read(&owner)?
+        .into_iter()
+        .map(|m| match m {
+            Msg::Annotated(who, Annotation::DeleteChat { id }) => (who, id),
+            _ => panic!("Unexpected message"),
+        })
+        .collect();
+    assert_eq!(gone, [(DJ, mine), (MOD, theirs), (OWNER, third)]);
+    assert!(listener.is_empty());
+    let kept = serde_json::to_string(&c.chat)?;
+    assert!(!kept.contains("First") && !kept.contains("Second"));
+
+    // A desk that was away learns what was deleted.
+    peer.try_iter().for_each(drop);
+    let p = c.participants.get_mut(&DJ).unwrap();
+    p.joining = true;
+    p.person.live = false;
+    c.command(DJ, Msg::Live(0))?;
+    let back = read(&peer)?
+        .into_iter()
+        .filter(|m| matches!(m, Msg::Annotated(_, Annotation::DeleteChat { .. })))
+        .count();
+    assert_eq!(back, 3);
+    for _ in 0..30 {
+        say(&mut c, DJ, "More")?;
+    }
+    assert_eq!(c.chat.len(), annotations::MAX_CHAT);
+    c.manage(OWNER, Manage::Annotations { enabled: false })?;
+    assert!(c.chat.is_empty());
+    Ok(())
+}
+
+#[test]
+fn pings_reach_the_other_djs_and_are_limited() -> Result<()> {
+    let mut c = setup(4);
+    listen(&mut c, 9, "");
+    let [owner, sender, _, listener] = attach_peers(&mut c)?;
+    let ping = || {
+        Msg::Annotate(Annotation::Ping {
+            places: vec![(12, 250, 750), (0, 100, 900)],
+        })
+    };
+    let got = |out: &Outbox| out.try_iter().count();
+    c.command(LISTENER, ping())?;
+    assert_eq!(got(&owner), 0, "a listener cannot annotate or ping");
+    c.command(DJ, ping())?;
+    let bytes = owner.try_iter().next().unwrap();
+    assert!(matches!(
+        serde_json::from_slice(&bytes)?,
+        Msg::Annotated(DJ, Annotation::Ping { places }) if places[0] == (12, 250, 750)
+    ));
+    assert_eq!((got(&sender), got(&listener)), (0, 0));
+    c.now += u64::from(RATE);
+    let mut seen = 0;
+    for _ in 0..9 {
+        c.command(DJ, ping())?;
+        seen += got(&owner);
+    }
+    assert_eq!(seen, 4);
+    c.now += u64::from(RATE);
+    c.command(DJ, ping())?;
+    assert_eq!(got(&owner), 1);
+    assert!(c.marks.is_empty());
+    assert_eq!((c.mark_revision, c.seq), (0, 0));
+    c.manage(OWNER, Manage::Annotations { enabled: false })?;
+    c.command(DJ, ping())?;
+    assert_eq!(got(&owner), 0);
     Ok(())
 }

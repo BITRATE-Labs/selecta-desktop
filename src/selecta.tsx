@@ -9,6 +9,7 @@ import {
   type Status,
 } from "./selecta-account";
 import { Transfers, VaultPanel, type Keep, type Moves } from "./selecta-vault";
+import type { Batch } from "./sync-pause";
 import {
   changes,
   downloads,
@@ -38,14 +39,22 @@ import {
   useVault,
   toggleVaultPause,
 } from "./vault-state";
-import { resetSync, stopSync, sync, useSync } from "./selecta-sync";
+import {
+  hideProgress,
+  resetSync,
+  stopSync,
+  sync,
+  useSync,
+} from "./selecta-sync";
 import { PlaylistSave } from "./selecta-save";
 import { FriendsPanel } from "./selecta-people";
 import { PlaylistReview } from "./selecta-review";
 import { AccountTabs, PlaylistNav, type Tab } from "./selecta-navigation";
+import { AllowRest } from "./selecta-allow";
 import "./selecta.css";
 
-type Job = "disconnect" | "browse" | "match" | "save" | "download" | "vault";
+type Job =
+  "disconnect" | "browse" | "search" | "match" | "save" | "download" | "vault";
 type Open = { preview: Preview; lists: Local[] };
 
 const fallback = {
@@ -53,6 +62,7 @@ const fallback = {
   download: "Couldn’t verify every file. Refresh and retry.",
   disconnect: "Couldn’t disconnect. Close the app to end the session.",
   browse: "Couldn’t list playlists. Try again.",
+  search: "Couldn’t list playlists. Try again.",
   match: "Couldn’t check every track. Refresh.",
   save: "Couldn’t save. Refresh and try again.",
 };
@@ -84,6 +94,56 @@ async function playlistPage(
   return next;
 }
 
+/** What the sync is doing, or how it ended. Closing it lasts until then, or
+ * until other files have been transferred. */
+function SyncProgress({
+  moves,
+  act,
+  batch,
+}: {
+  moves?: Moves;
+  act: (request: object) => void;
+  batch?: Batch;
+}) {
+  const { running, text, problems, hidden, seen } = useSync();
+  const active = running || !!moves?.running;
+  const last = moves?.transfers.at(-1)?.number;
+  // Work can start and end while this page is closed or between two looks.
+  const closed = hidden === active && (active || !last || last === seen);
+  useEffect(() => {
+    if (hidden !== undefined && hidden !== active) hideProgress();
+  }, [hidden, active]);
+  if (closed || !(text || moves?.transfers.length)) return null;
+  return (
+    <div className="selActivity">
+      <div>
+        {text && (
+          <div className="selSync" data-id="sync-state" role="status">
+            <b>Playlists · {text}</b>
+            {problems.map((p, i) => (
+              <small className="selBad" key={i}>
+                {p}
+              </small>
+            ))}
+          </div>
+        )}
+        {moves && (
+          <Transfers moves={moves} act={act} syncing={running} batch={batch} />
+        )}
+      </div>
+      <button
+        className="bare"
+        data-id="sync-hide"
+        aria-label="Hide sync progress"
+        data-hint="Hide sync progress"
+        onClick={() => hideProgress(active, last)}
+      >
+        <Icon name="close" size={16} />
+      </button>
+    </div>
+  );
+}
+
 export function Selecta({
   libraryHost,
   close,
@@ -101,8 +161,7 @@ export function Selecta({
 }) {
   const selection = useAccountSelection((request) => {
     if (!request.vault || kind === "vault") return;
-    if (job && job !== "browse" && job !== "match") return;
-    stop();
+    if (job && !["browse", "search", "match"].includes(job)) return;
     showPanel("vault");
   });
   const [reviewWhole, review] = useState(!!selection?.whole);
@@ -256,6 +315,7 @@ export function Selecta({
       .catch((e) => warn(String(e)));
   }
   function showPanel(tab: "vault" | "friends") {
+    stop();
     showFriend(undefined);
     warn("");
     result("");
@@ -294,6 +354,8 @@ export function Selecta({
     void lost(error).catch(() => {});
   }
   function run(mode: Job, fn: (s: AbortSignal) => Promise<void>) {
+    // Anything the DJ picks comes before reading on for a search.
+    if (job === "search") stop();
     if (task.current) return;
     const current = new AbortController();
     task.current = current;
@@ -388,6 +450,16 @@ export function Selecta({
       setPage(next);
     });
   }
+  // A search covers every playlist, so read the pages it has not seen yet. A
+  // problem or an open playlist leaves the rest to Load more.
+  const searching = !!filter.trim() && !!page?.cursor && !problem && !selected;
+  useEffect(() => {
+    if (!searching || !page || job) return;
+    if (!kind || kind === "friends" || kind === "vault") return;
+    run("search", async (signal) =>
+      setPage(await playlistPage(signal, kind, group, friend, page)),
+    );
+  });
   function open(source: string) {
     run("match", async (signal) => {
       const prior = selected === source && view ? name : undefined;
@@ -621,6 +693,7 @@ export function Selecta({
     );
   }
 
+  const blocked = !!job && job !== "search";
   const host = !keep && !reviewWhole ? libraryHost : null;
   const listing = !!page && !selected;
   const paused = cloud.sessionPaused || cloud.plan.paused;
@@ -642,7 +715,7 @@ export function Selecta({
               {host && <BackToLibrary close={close} />}
               <AccountTabs
                 {...{ state, kind, browse, showPanel, disconnect }}
-                busy={!!job}
+                busy={blocked}
                 syncAction={
                   paused
                     ? "Resume sync"
@@ -661,6 +734,7 @@ export function Selecta({
                 }
               />
             </div>
+            <AllowRest more={state.more} done={configure} warn={warn} />
             <div
               className="selPanes"
               data-list-only={(listing && !groups) || undefined}
@@ -675,13 +749,14 @@ export function Selecta({
                   selected,
                   filter,
                   search,
+                  searching,
                   browse,
                   open,
                   showPanel,
                 }}
                 catalog={catalog}
                 openPlaylist={openPlaylist}
-                busy={!!job}
+                busy={blocked}
                 back={() => {
                   search("");
                   show(undefined);
@@ -694,24 +769,7 @@ export function Selecta({
                 <div className="selReview">{reviewPanel(state)}</div>
               )}
             </div>
-            {syncing.text && (
-              <div className="selSync" data-id="sync-state" role="status">
-                <b>Playlists · {syncing.text}</b>
-                {syncing.problems.map((p, i) => (
-                  <small className="selBad" key={i}>
-                    {p}
-                  </small>
-                ))}
-              </div>
-            )}
-            {moves && (
-              <Transfers
-                moves={moves}
-                act={act}
-                syncing={syncing.running}
-                batch={cloud.batch}
-              />
-            )}
+            <SyncProgress moves={moves} act={act} batch={cloud.batch} />
             <PlaylistSave
               {...{
                 preview,

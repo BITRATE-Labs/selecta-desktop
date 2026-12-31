@@ -2,10 +2,7 @@
   {
     "id": "0.8.1-columns",
     "key": "browse.columns",
-    "was": {
-      "fields": ["artist", "key", "bpm", "plays"],
-      "numbers": true
-    },
+    "was": { "fields": ["artist", "key", "bpm", "plays"], "numbers": true },
     "for": "everyone",
     "after": "default",
     "tell": true,
@@ -34,5 +31,31 @@
     "for": "untouched",
     "after": "default",
     "tell": false
+  },
+  {
+    "id": "0.8.8-monitors",
+    "key": "visuals.dock",
+    "was": "off",
+    "for": "untouched",
+    "after": "default",
+    "tell": true,
+    "says": ["Off", "Left"]
+  },
+  {
+    "id": "0.8.8-monitor-layout",
+    "key": "visuals.monitorLayout",
+    "was": "side-by-side",
+    "for": "untouched",
+    "after": "default",
+    "tell": false
+  },
+  {
+    "id": "0.8.8-dj-pictures",
+    "key": "vrdex.pictures",
+    "was": false,
+    "for": "untouched",
+    "after": "default",
+    "tell": true,
+    "says": ["Off", "On"]
   }
 ]
