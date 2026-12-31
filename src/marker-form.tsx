@@ -20,6 +20,7 @@ import {
   type Put,
   type State,
 } from "./marker-edits";
+import { MarkerFlag } from "./marker-flag";
 import { isPlace } from "./marker-spots";
 import { label, look, onPad, type Marker } from "./markers";
 import { NoteCard } from "./note-card";
@@ -420,6 +421,7 @@ export function CueForm({
             place={place}
             apply={(art) => change({ art })}
           />
+          <MarkerFlag marker={m} apply={(art) => change({ art })} />
           <MarkerRow label="Show">
             <Choices
               label="Show"

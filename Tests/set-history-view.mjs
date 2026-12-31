@@ -68,7 +68,8 @@ try {
   assert.equal(await e("finishCalls.length"), 0);
   await press("end-set");
   await press("end-confirm");
-  await until('!!item("review-now")');
+  // The same window saves the set and leads to its summary.
+  await until("!!q('.reviewTracks li')");
   assert.equal(await e("finishCalls.length"), 1);
   assert.equal(
     await e(
@@ -76,8 +77,6 @@ try {
     ),
     true,
   );
-  await press("review-now");
-  await until("!!q('.reviewTracks li')");
   const count = () => e("document.querySelectorAll('.reviewTracks li').length");
   assert.equal(await count(), 2);
   await e("q('.reviewTracks .tracklistHeading button').click()");

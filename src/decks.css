@@ -93,45 +93,18 @@
   background: #0c1119e8;
   box-shadow: 0 2px 5px #0007;
 }
-.callLanding {
-  position: absolute;
-  left: 0;
-  inset-block: 20% 0;
-  width: 1px;
-  pointer-events: none;
-  color: #f5b66b;
-  background: currentColor;
-  box-shadow: 0 0 0 1px #07122399;
-}
-.callLanding::after {
-  content: "";
-  position: absolute;
-  bottom: 1px;
-  right: 0;
-  border-block: 4px solid transparent;
-  border-right: 5px solid currentColor;
-}
-.nextCall {
-  color: #73ebd2;
-}
-.nextCall::after {
-  right: auto;
-  border-right: none;
-  border-left: 5px solid currentColor;
-}
 .snapLanding {
   will-change: transform;
   position: absolute;
   inset-block: 0;
   left: 0;
-  width: clamp(1px, 0.12em, 2px);
-  background: #40abff;
-  box-shadow: 0 0 0 1px #031c4999;
+  width: var(--guide-width);
+  background: var(--guide);
+  box-shadow: 0 0 0 var(--mark-edge) #070c14c0;
   pointer-events: none;
 }
 .needle,
-.past,
-.loopRegion {
+.past {
   position: absolute;
   inset-block: 0;
   pointer-events: none;
@@ -152,13 +125,10 @@
   transform: scaleX(0);
 }
 .needle {
-  width: 2px;
-  color: #fff;
+  width: var(--needle-width);
+  color: var(--needle);
   background: currentColor;
-  box-shadow:
-    0 0 4px #000,
-    0 0 2px #000;
-  transform: translateX(-1px);
+  box-shadow: 0 0 0 var(--mark-edge) #070c14;
 }
 .wave .needle:before,
 .wave .needle:after {
@@ -179,10 +149,6 @@
   border-left-width: 4px;
   border-right-width: 4px;
   filter: drop-shadow(0 0 1px #080c11);
-}
-.loopRegion {
-  background: #ffbf302d;
-  border-inline: 1px solid #ffbf30;
 }
 .wave output {
   position: absolute;

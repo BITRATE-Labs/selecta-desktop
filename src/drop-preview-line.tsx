@@ -2,6 +2,7 @@ import { sections as songSections } from "./anatomy";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { clock, HZ, type PhraseMarker, type Song } from "./api";
 import { Icon } from "./icons";
+import { markVars } from "./indicators";
 import type { Sound } from "./sample-grid";
 import { Painter, type Lane } from "./wave-painter";
 import { wavePoints, waveSections, sectionHint } from "./wave-markers";
@@ -79,6 +80,7 @@ export function Line({
           grid,
           cue,
           points,
+          guide: at,
           sections,
           mixTags,
           markers: true,
@@ -99,6 +101,7 @@ export function Line({
     draw();
     return () => observer.disconnect();
   }, [
+    at,
     sound.id,
     sound.frames,
     data,
@@ -144,10 +147,12 @@ export function Line({
       </button>
       <div className="dpWave">
         <canvas ref={node} aria-hidden="true" />
-        {view === 0 && <i className="dpAnchor" />}
         <i
           className="dpHead"
-          style={{ left: ((offset - view + 8) / 32) * 100 + "%" }}
+          style={{
+            ...markVars(devicePixelRatio),
+            left: ((offset - view + 8) / 32) * 100 + "%",
+          }}
         />
       </div>
       {([-1, 1] as const).map((n) => (

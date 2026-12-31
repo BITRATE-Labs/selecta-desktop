@@ -102,9 +102,38 @@ pub enum Symbol {
     Note,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FlagSide {
+    Left,
+    Right,
+}
+/// How much a marker matters on the waveform, in three steps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineWeight {
+    Thin,
+    Bold,
+    Top,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct CueStyle {
     pub ink: Ink,
     pub icon: Symbol,
+    /// Where the flag goes. The waveform chooses until the DJ does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<FlagSide>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<LineWeight>,
+}
+impl CueStyle {
+    pub fn new(ink: Ink, icon: Symbol) -> Self {
+        Self {
+            ink,
+            icon,
+            side: None,
+            weight: None,
+        }
+    }
 }
 
 /// Private annotations live apart from playback edits. A place alone
@@ -735,10 +764,7 @@ mod marker_tests {
         assert_eq!(json!(Notes::default()), json!({}));
         assert_eq!(json!(Note::default()), json!({}));
         let edits = Local::new();
-        let art = CueStyle {
-            ink: Ink::Light,
-            icon: Symbol::Note,
-        };
+        let art = CueStyle::new(Ink::Light, Symbol::Note);
         let imported = Cue {
             key: "a".into(),
             at: 24,

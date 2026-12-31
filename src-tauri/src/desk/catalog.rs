@@ -34,7 +34,7 @@ use crate::exchange::{self, Cue, Linked, List, Prepared};
 use crossbeam_channel::{Sender, bounded};
 use selecta_desk::catalog::{self as shared, Local, on_grid};
 #[cfg(test)]
-use selecta_desk::catalog::{CueStyle, Edits, Ink, Symbol, nearest_memory_beat};
+use selecta_desk::catalog::{CueStyle, Edits, Ink, LineWeight, Symbol, nearest_memory_beat};
 use selecta_desk::{
     lists::Shelf,
     written::{Era, Mark, Part, Writer},

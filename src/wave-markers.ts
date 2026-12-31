@@ -1,7 +1,15 @@
 import { boundaryName, phrasePhase, type Phase } from "./phrase-symbol.ts";
 import type { PhraseMarker, Song } from "./api";
 import { sectionAt, type sections } from "./anatomy.ts";
-import { label, look, markers, ownFirst, type Marker } from "./markers.ts";
+import {
+  label,
+  look,
+  markers,
+  ownFirst,
+  usualWeight,
+  type Marker,
+} from "./markers.ts";
+import { rank } from "./indicators.ts";
 import type { Lane } from "./wave-painter";
 import type { MixSnapshot } from "./mix-snapshot.ts";
 
@@ -134,6 +142,13 @@ export function waveSections(
       label: labels ? name : undefined,
     };
   });
+}
+
+/** The downbeats that a flag must not hide. */
+export function dropStarts(sections: WaveSection[]) {
+  return sections
+    .filter((p) => p.diamond && p.phase === "start")
+    .map((p) => p.at);
 }
 
 export function sectionHint(
@@ -280,32 +295,69 @@ function hasTag(m: Marker) {
   return (!m.memory && m.slot == null) || m.look || m.name || m.note || m.hover;
 }
 
-// Fit each flag to the next line on its edge once per zoom.
+const weightOf = (m: Marker) => m.look?.weight ?? usualWeight(m);
+
+type Fit = (m: Marker, room: number) => ReturnType<typeof fitTag>;
+type Placed = ReturnType<Fit> & { left: boolean };
+
+// Fit each flag between the lines beside it once per zoom. The markers that
+// matter more choose first. A flag points right unless that side costs its
+// name or hides a mark that matters more, and the left side doesn't.
 function noteLayout(
   rows: Marker[],
-  w: number,
-  h: number,
-  span: number,
-  overview: boolean,
+  [w, h, span]: number[],
+  drops: number[],
+  fit: Fit,
 ) {
-  const thin = h < 50;
+  const most = h < 50 ? 220 : 300;
+  const perFrame = w / span;
+  const px = rows.map((m) => m.at * perFrame);
+  const level = rows.map((m) => rank(weightOf(m)));
+  // On the shortest lanes the two 16 px flags share vertical space.
+  const edge = rows.map((m) => Number(h < 50 && h >= 34 && m.slot != null));
+  const used = new Map<string, number>();
+  const placed: (Placed | undefined)[] = rows.map(() => undefined);
+  const beside = (i: number, step: 1 | -1) => {
+    let j = i + step;
+    while (rows[j] && (edge[j] !== edge[i] || rows[j].at === rows[i].at))
+      j += step;
+    const gap = [edge[i], step > 0 ? rows[i].at : rows[j]?.at].join();
+    const free = rows[j] ? Math.abs(px[j] - px[i]) - 4 : most;
+    return { gap, room: Math.min(most, free - (used.get(gap) ?? 0)) };
+  };
+  const hides = (i: number, from: number, to: number) => {
+    const inside = (x: number) => x > from && x < to;
+    return (
+      (level[i] < rank("drop") && drops.some((at) => inside(at * perFrame))) ||
+      rows.some((_, j) => level[j] > level[i] && inside(px[j]))
+    );
+  };
   // Keep one flag for coincident lines, with every name in the hover.
-  const space = rows.map(() => 0);
-  if (overview || !(h >= 16 && span > 0 && w > 0)) return { thin, space };
-  const previous = [-1, -1];
-  for (const [i, m] of rows.entries()) {
-    // On the shortest lanes the two 16 px flags share vertical space.
-    const edge = Number(thin && h >= 34 && m.slot != null);
-    const j = previous[edge];
-    if (j >= 0) {
-      if (rows[j].at === m.at && hasTag(rows[j])) continue;
-      space[j] = Math.min(space[j], ((m.at - rows[j].at) * w) / span - 4);
-    }
-    previous[edge] = i;
-    space[i] = thin ? 220 : 300;
+  const first = rows.map((m, i) =>
+    rows.findIndex((o, j) => o.at === m.at && edge[j] === edge[i] && hasTag(o)),
+  );
+  const order = [...rows.keys()].filter((i) => first[i] === i);
+  for (const i of order.sort((a, b) => level[b] - level[a] || a - b)) {
+    const m = rows[i];
+    const after = beside(i, 1),
+      before = beside(i, -1);
+    const right = fit(m, after.room),
+      left = fit(m, before.room);
+    const named = left.name.length - right.name.length;
+    const better =
+      left.head > 0 &&
+      (named > 0 || (!named && hides(i, px[i], px[i] + right.width))) &&
+      !hides(i, px[i] - left.width, px[i]);
+    const turned = m.look?.side ? m.look.side === "left" : better;
+    const tag = turned ? left : right;
+    const { gap } = turned ? before : after;
+    used.set(gap, (used.get(gap) ?? 0) + tag.width + 4);
+    placed[i] = { ...tag, left: turned };
   }
-  return { thin, space };
+  return placed;
 }
+
+const noTag = { name: "", note: "", head: 0, width: 0, left: false };
 
 // One private layer, separate from wavePoints and any jump targets.
 export function waveNotes(
@@ -315,16 +367,22 @@ export function waveNotes(
   span: number,
   overview = false,
   widthOf = measure,
+  drops: number[] = [],
 ) {
   const rows = markers(song)
     .filter((m) => !m.off)
     .sort((a, b) => a.at - b.at || Number(a.imported) - Number(b.imported));
-  const { thin, space } = noteLayout(rows, w, h, span, overview);
+  const thin = h < 50;
+  const tags =
+    overview || !(h >= 16 && span > 0 && w > 0)
+      ? []
+      : noteLayout(rows, [w, h, span], drops, (m, room) =>
+          fitTag(m, thin, room, widthOf),
+        );
   return rows.map((m, i) => {
     const hot = m.slot != null,
       bottom = thin && hot,
       place = !hot && !m.memory;
-    const tag = fitTag(m, thin, hasTag(m) ? space[i] : 0, widthOf);
     const hint = label(m) + (m.note ? "\n" + m.note : "");
     return {
       at: m.at,
@@ -333,13 +391,19 @@ export function waveNotes(
       hot,
       bottom,
       place,
+      role: weightOf(m),
       art: look(m),
-      ...tag,
+      ...(tags[i] ?? noTag),
       hint,
     };
   });
 }
 export type WaveNote = ReturnType<typeof waveNotes>[number];
+
+/** Where a flag lies when its line stands at `px`. */
+export function tagSpan(n: Pick<WaveNote, "left" | "width">, px: number) {
+  return n.left ? [px - n.width, px] : [px, px + n.width];
+}
 
 export function nearestNote(
   notes: WaveNote[],
@@ -352,9 +416,11 @@ export function nearestNote(
   let distance = 6;
   for (const n of notes) {
     const dx = pointer - x(n.at);
+    const [from, to] = tagSpan(n, 0);
     if (
-      dx >= 0 &&
-      dx < n.width &&
+      n.width &&
+      dx >= from &&
+      dx <= to &&
       (n.bottom ? h - y : y) <= (h < 50 ? 16 : 18)
     ) {
       found = n;

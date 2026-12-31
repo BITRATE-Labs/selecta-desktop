@@ -8,7 +8,21 @@ import { setTimeout as pause } from "node:timers/promises";
 import { build } from "esbuild";
 import { browser, serve } from "../web/cdp.mjs";
 
-export async function component({ html, contents }, check) {
+// Vite turns these imports into an address. No test here loads one.
+const workerUrls = {
+  name: "worker-urls",
+  setup(build) {
+    build.onResolve({ filter: /\?worker&url$/ }, ({ path }) => ({
+      path,
+      namespace: "worker-url",
+    }));
+    build.onLoad({ filter: /./, namespace: "worker-url" }, () => ({
+      contents: 'export default ""',
+    }));
+  },
+};
+
+export async function component({ html, contents, flags = [] }, check) {
   const root = resolve(tmpdir());
   const dir = await mkdtemp(join(root, "selecta-component-"));
   let server, edge;
@@ -31,11 +45,12 @@ export async function component({ html, contents }, check) {
         "import.meta.glob": "noFiles",
       },
       banner: { js: "const noFiles = () => ({});" },
+      plugins: [workerUrls],
       loader: { ".vert": "text", ".frag": "text", ".glsl": "text" },
       stdin: { loader: "tsx", resolveDir: process.cwd(), contents },
     });
     server = await serve(dir);
-    edge = await browser(join(dir, "profile"), dir, ["--mute-audio"]);
+    edge = await browser(join(dir, "profile"), dir, ["--mute-audio", ...flags]);
     const { call, evaluate: read } = edge.page;
     const navigate = () =>
       call("Page.navigate", {

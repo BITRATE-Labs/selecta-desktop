@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { type Board, type Side, type Snapshot, external, issue } from "./api";
+import { withDjs } from "./room-control";
 import { useSetting } from "./settings-store";
 import type { useDropAlign } from "./use-drop-align";
 
@@ -9,6 +10,7 @@ export function autoplayBlock(
   autoMix: boolean,
 ) {
   if (performance) return "Paused in Performance";
+  if (withDjs(s.room)) return "Off with another DJ";
   if (!s.deck_settings.smart_load)
     return "Turn on Smart deck loading to use Autoplay";
   if (autoMix) return "Paused by Auto Mix";

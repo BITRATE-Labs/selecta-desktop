@@ -16,6 +16,18 @@
   border-color: #a64e4e;
   color: #fff;
 }
+/* The same window from the question to the summary, at one height. */
+.finishSet {
+  display: flex;
+  flex-direction: column;
+  min-height: 11rem;
+}
+.finishSet > .roomButtons {
+  margin-top: auto;
+}
+.finishSet > [role="status"] {
+  margin: auto;
+}
 .finishSet p {
   line-height: 1.5;
 }

@@ -26,7 +26,8 @@ import {
   type MarkerSpot,
   type PhraseLine,
 } from "./marker-spots";
-import { boundaryName, phrasePhase } from "./phrase-symbol";
+import { boundaryName, phrasePhase, phraseSymbols } from "./phrase-symbol";
+import { roles } from "./indicators";
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clock, HZ, send, type SamplePad, type PhraseMarker } from "./api";
 import { reviseMarker, shiftMarkers, type MoveScope } from "./anatomy-edits";
@@ -689,7 +690,15 @@ export function MarkerList({
         >
           <PhrasePin phase={phase} manual={p.origin === "manual"} />
           <span className="editorName">
-            <strong>{name}</strong>
+            <strong
+              style={
+                phraseSymbols[phase].turn
+                  ? { color: roles.drop.ink }
+                  : undefined
+              }
+            >
+              {name}
+            </strong>
             <small>{phraseDetail(p, phase)} </small>
           </span>
         </button>

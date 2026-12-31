@@ -33,6 +33,9 @@ import {
 } from "./visible-audio";
 import { useTextScale } from "./display";
 import { cueColor, cueText } from "./cue-art";
+import { paintStacks, roles, stackMarks, type Mark } from "./indicators";
+import { phraseSymbols } from "./phrase-symbol";
+import { flagsOf } from "./wave-overlay";
 import { sections as trackSections } from "./anatomy";
 import { Icon } from "./icons";
 import { Stepper } from "./marker-controls";
@@ -52,6 +55,7 @@ import { atScreen, now } from "./transport-view";
 import "./editor.css";
 import {
   waveSections,
+  dropStarts,
   waveNotes,
   sectionHint,
   type WaveNote,
@@ -301,6 +305,79 @@ export type WaveEdit = {
   done: () => void;
 };
 
+type Section = ReturnType<typeof waveSections>[number];
+
+// The marks look exactly as on the decks. Their elements only take the
+// pointer and hold the tags.
+function Standing({
+  range: { start, span },
+  points,
+  sections,
+  needle,
+  overview,
+}: {
+  range: AudioWindow;
+  points: Pin[];
+  sections: Section[];
+  needle?: number;
+  overview: boolean;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const marks = useMemo(() => {
+    const found: Mark[] = [];
+    for (const { at, type, note } of points) {
+      const role = note?.role ?? (type === "first" ? type : "cue");
+      found.push({
+        at,
+        role,
+        ink: note && cueColor(note.art.ink),
+        flags: note
+          ? flagsOf(note, overview)
+          : role === "first"
+            ? "top"
+            : undefined,
+      });
+    }
+    for (const p of sections) {
+      const { role, turn } = phraseSymbols[p.phase];
+      found.push({
+        at: p.at,
+        role,
+        turn,
+        faint: !turn && p.origin !== "manual",
+      });
+      if (p.bass_at != null) found.push({ at: p.bass_at, role: "bass" });
+    }
+    return found;
+  }, [points, sections, overview]);
+  useLayoutEffect(() => {
+    const el = canvas.current!;
+    function paint() {
+      const w = el.clientWidth,
+        h = el.clientHeight;
+      if (!w || !h) return;
+      const scale = window.devicePixelRatio || 1;
+      el.width = Math.round(w * scale);
+      el.height = Math.round(h * scale);
+      const ctx = el.getContext("2d")!;
+      ctx.scale(scale, scale);
+      const perFrame = (w * scale) / span;
+      paintStacks(
+        ctx,
+        stackMarks(marks, perFrame),
+        Math.round(start * perFrame),
+        { w, h, scale, overview },
+        needle == null ? undefined : Math.round(needle * perFrame),
+      );
+    }
+    const observer = new ResizeObserver(paint);
+    observer.observe(el);
+    paint();
+    return () => observer.disconnect();
+  }, [marks, start, span, overview, needle]);
+  return <canvas ref={canvas} aria-hidden="true" className="editorMarks" />;
+}
+
 export function EditorWave({
   i,
   library,
@@ -362,22 +439,28 @@ export function EditorWave({
     observer.observe(strips.current[0]!);
     return () => observer.disconnect();
   }, []);
+  const labels = useMemo(() => {
+    const rows = anatomy ?? [];
+    return waveSections(rows, true, true, trackSections(rows, length, beat));
+  }, [anatomy, length, beat]);
   const notes = useMemo(
-    () => waveNotes(song, box.width, box.height, span),
-    [song, box, span],
+    () =>
+      waveNotes(
+        song,
+        box.width,
+        box.height,
+        span,
+        false,
+        undefined,
+        dropStarts(labels),
+      ),
+    [song, box, span, labels],
   );
   const points = useMemo(
     () => pins(notes, marks.grid, marks.cue),
     [notes, marks.grid, marks.cue],
   );
   const sections = useMemo(() => {
-    const rows = anatomy ?? [];
-    const labels = waveSections(
-      rows,
-      true,
-      true,
-      trackSections(rows, length, beat),
-    );
     const x = (frame: number) => (frame * box.width) / span;
     let next = 0;
     return labels.map((p, index) => {
@@ -392,7 +475,7 @@ export function EditorWave({
         ) - left;
       return { ...p, fit: room > 100 };
     });
-  }, [anatomy, length, beat, notes, span, box]);
+  }, [labels, notes, span, box]);
   useEffect(() => {
     if (length)
       return watchBins(id, setRaw, () => warn("Waveform unavailable"));
@@ -594,6 +677,13 @@ export function EditorWave({
             }}
           />
         )}
+        <Standing
+          range={range}
+          points={points}
+          sections={sections}
+          needle={cursor.following ? undefined : line}
+          overview={overview}
+        />
         {points.map((pin, index) => {
           if (!visiblePin(pin, start, span, length)) return null;
           const { at: frame, type, label, end, note } = pin;
@@ -616,7 +706,11 @@ export function EditorWave({
               }}
             >
               {!overview && note && note.width > 0 && (
-                <b className="editorTag" style={{ width: note.width }}>
+                <b
+                  className="editorTag"
+                  data-left={note.left || undefined}
+                  style={{ width: note.width }}
+                >
                   <i
                     style={{
                       width: note.head,
@@ -644,7 +738,10 @@ export function EditorWave({
                 data-origin={p.origin}
                 data-pin={p.at}
                 data-hint={sectionHint(p) + " · " + clock(p.at)}
-                style={{ left: x(p.at) }}
+                style={{
+                  left: x(p.at),
+                  color: roles[phraseSymbols[p.phase].role].ink,
+                }}
               >
                 {!overview && p.fit && <strong>{p.label}</strong>}
               </span>

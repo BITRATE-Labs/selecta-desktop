@@ -127,15 +127,11 @@
 .dpWave i {
   position: absolute;
   inset-block: 0;
-  width: 2px;
-  box-shadow: 0 0 2px #000;
-}
-.dpAnchor {
-  left: 25%;
-  background: var(--accent);
 }
 .dpHead {
-  background: white;
+  width: var(--needle-width);
+  background: var(--needle);
+  box-shadow: 0 0 0 var(--mark-edge) #070c14;
 }
 @container shelf (width < 450px) {
   .dpLine {

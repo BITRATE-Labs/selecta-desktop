@@ -164,13 +164,16 @@ fn a_practice_start_cannot_survive_a_mode_or_preference_change() -> Result<()> {
         .request(&json!({"set":{"load.practicePlay":true}}))?;
     core.control(&host, play)?;
     assert_eq!(host.noted.borrow().len(), 1);
-    // A room changes nothing. The room's clock checks the other decks.
+    // Alone in a room it works too. Until the first roster, another DJ may be here.
     {
         let mode = core.mode.lock();
         let s = mode.session()?;
         s.status.lock().role = Actor::Dj(1);
         s.live.lock().mix.board.decks[0].owner = Some(Actor::Dj(1));
     }
+    core.control(&host, play)?;
+    assert_eq!(host.noted.borrow().len(), 1);
+    core.mode.lock().session()?.status.lock().group = Some(Default::default());
     core.control(&host, play)?;
     assert_eq!(host.noted.borrow().len(), 2);
     core.preferences

@@ -63,6 +63,7 @@ impl Core {
         m.op == Op::Play
             && m.input != InputSource::Midi
             && self.preferences.practice_start()
+            && !s.status.lock().with_djs()
             && !(0..DECKS).any(|i| host.line(i))
             && !s.live.lock().mix.phones.cue[m.side]
     }

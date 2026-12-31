@@ -67,15 +67,6 @@ export function OverviewRegions({
       {!readonly && preparing && (
         <span className="seeking">Choose a starting beat</span>
       )}
-      {d.loop_out > d.loop_in && d.loop_out > 0 && d.loop_in < d.length && (
-        <span
-          className="loopRegion"
-          style={{
-            left: (Math.max(d.loop_in, 0) / d.length) * 100 + "%",
-            right: (1 - Math.min(1, d.loop_out / d.length)) * 100 + "%",
-          }}
-        />
-      )}
       {buffer && (
         <RoomCoverage
           d={d}

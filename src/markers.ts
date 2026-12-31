@@ -126,6 +126,11 @@ export function look(
   };
 }
 
+/** A marker with a text on its flag is bold until the DJ says otherwise. */
+export function usualWeight({ name, note, hover }: Marker) {
+  return (name || note) && !hover ? "bold" : "thin";
+}
+
 function withNotes(song: Track) {
   const all = read(song, true);
   const { places = [], on = {} } = song.notes ?? {};

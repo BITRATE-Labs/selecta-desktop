@@ -137,11 +137,11 @@ try {
   await select();
   await e("land()");
   await quiet();
-  // The same in a room with another DJ, and never into what they play.
+  // The same alone in a room, and off once another DJ is there.
   const room = async () => {
     await open();
     await e(
-      "joinRoom();b.decks.forEach(d=>{d.owner=null;d.rev=1});snap.token++",
+      "joinRoom();snap.room.group.people.pop();b.decks.forEach(d=>{d.owner=null;d.rev=1});snap.token++",
     );
     await until("snap.room.role==='dj-1' && !auto().disabled");
   };
@@ -150,10 +150,10 @@ try {
   await e("land()");
   await until('controls("play").length===1');
   assert.ok(await e('controls("play")[0].play_if_idle'));
-  await room();
+  await open();
+  await e("joinRoom();b.decks.forEach(d=>{d.owner=null;d.rev=1});snap.token++");
+  await until("snap.room.role==='dj-1' && auto().disabled");
   await select();
-  await e("Object.assign(b.decks[1],{owner:'dj-2',playing:true});snap.token++");
-  await delay(220);
   await e("land()");
   await quiet();
   console.log(

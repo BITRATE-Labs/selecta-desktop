@@ -248,10 +248,7 @@ fn refreshed_library_preserves_custom_cues_hidden_imports_and_local_lists() {
     .unwrap();
     c.local_cue(id, 7020, Some(1), "Top".into()).unwrap();
     c.local_cue(id, 8000, None, "Mine".into()).unwrap();
-    let style = CueStyle {
-        ink: Ink::Violet,
-        icon: Symbol::Drop,
-    };
+    let style = CueStyle::new(Ink::Violet, Symbol::Drop);
     let owned = c.point(id, 1).unwrap().key.clone();
     // A saved pad from before marker puts carries its look in the styles
     // map. Style the other local cue with a put to exercise both formats.

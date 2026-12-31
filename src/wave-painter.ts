@@ -20,7 +20,8 @@ import {
   swingsOf,
   waveScale,
 } from "./wave-envelope";
-import { waveStart, type WaveNote, type WaveSection } from "./wave-markers";
+import { type WaveNote, type WaveSection } from "./wave-markers";
+import { roles, whole } from "./indicators";
 import { WaveOverlay, margin, sameOverlay, type Context } from "./wave-overlay";
 export { keepSwings, swingsOf };
 // Rust sends peak, bass, body and treble in that order for each bin.
@@ -39,6 +40,8 @@ export type Lane = WaveId & {
   color: string;
   cue: number;
   calls?: DetailCalls;
+  /** Where this deck lines up with the other. */
+  guide?: number;
   markers: boolean;
   sections?: WaveSection[];
   mixTags?: {
@@ -468,6 +471,7 @@ export class Painter {
   private first = 0;
   private drawn = -Infinity;
   private marksChanged = true;
+  private under = "";
   private current?: Lane;
   private readonly overlay = new WaveOverlay();
   private bins: Bands = new Uint8Array();
@@ -492,6 +496,10 @@ export class Painter {
     }
     this.current = lane;
   }
+  /** A new place for the same drawing keeps everything already laid out. */
+  move(pos: number) {
+    if (this.current) this.current.pos = pos;
+  }
   draw(frame: Anchor | undefined, t: number) {
     const lane = this.current;
     if (!lane || lane.w <= 0 || lane.h <= 0) return;
@@ -501,19 +509,9 @@ export class Painter {
     const pixels = w * scale;
     const p = atScreen(frame, lane, t);
     if (overview && this.marks !== this.canvas) {
-      const painted = this.overview(lane, width, height);
+      const painted = this.overview(lane, width, height, p);
       return { moving: false, painted, p, side };
     }
-    const from = overview ? 0 : waveStart(p, span, lane.playhead);
-    const start = (from * pixels) / Math.max(1, span);
-    const guard = overview ? 0 : Math.min(width, 4096);
-    const miss =
-      !this.tile ||
-      !this.last ||
-      !unchanged(this.last, lane) ||
-      this.data !== this.bins ||
-      start < this.first ||
-      start > this.first + guard;
     const head = frame?.decks[side];
     const moving = !!(
       frame &&
@@ -525,6 +523,20 @@ export class Painter {
       !lane.fixed &&
       t - frame.when < (frame.reach ?? horizon)
     );
+    // The needle has a whole pixel. A deck at rest puts the music on whole
+    // pixels too, so every line is sharp and stands exactly on its beat.
+    const perFrame = pixels / Math.max(1, span);
+    const needle = Math.round(pixels * (lane.playhead ?? 0.5));
+    const exact = overview ? 0 : p * perFrame - needle;
+    const start = moving ? exact : Math.round(exact);
+    const guard = overview ? 0 : Math.min(width, 4096);
+    const miss =
+      !this.tile ||
+      !this.last ||
+      !unchanged(this.last, lane) ||
+      this.data !== this.bins ||
+      start < this.first ||
+      start > this.first + guard;
     if (!miss && start === this.drawn)
       return { moving, painted: false, p, side };
     const ctx = this.ctx;
@@ -561,13 +573,16 @@ export class Painter {
     ctx.drawImage(this.tile!, this.first - start, 0);
     if (length) {
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      this.overlay.draw(ctx, lane, from, p);
+      this.overlay.draw(ctx, lane, Math.round(exact), p);
     }
     return { moving, painted: true, p, side };
   }
   // A whole-track view never scrolls. Keep the two visible canvases as its
   // cache so adding a cue cannot clear the peaks, or vice versa.
-  private overview(lane: Lane, width: number, height: number) {
+  private overview(lane: Lane, width: number, height: number, p: number) {
+    const under = lane.length ? this.overlay.under(lane, p) : "";
+    if (under !== this.under) this.marksChanged = true;
+    this.under = under;
     const audioChanged =
       !this.last || !unchanged(this.last, lane) || this.data !== this.bins;
     if (!audioChanged && !this.marksChanged) return false;
@@ -589,7 +604,7 @@ export class Painter {
     }
     if (this.marksChanged) {
       const ctx = begin(this.marks);
-      if (lane.length) this.overlay.draw(ctx, lane, 0);
+      if (lane.length) this.overlay.draw(ctx, lane, 0, p);
       ctx.restore();
       this.marksChanged = false;
     }
@@ -686,20 +701,22 @@ export class Painter {
       const bar = b % 4 === 0;
       // Thin by level when zoomed out: beats need 8 px, bars 6 px.
       if (bar ? 4 * beatWidth < 6 : beatWidth < 8) continue;
-      const x = Math.round((t - from) / fs);
-      const ink = bar ? (lane.barColor ?? "#e4edf8") : "#8fa6bf";
+      const x = Math.round(((t - from) / fs) * lane.scale) / lane.scale;
+      const role = bar ? roles.bar : roles.beat;
+      const ink = (bar && lane.barColor) || role.ink;
+      const line = whole(role.width, lane.scale) / lane.scale;
+      const back = (whole(role.width, lane.scale) >> 1) / lane.scale;
       if (bar && contrast) {
         // Keep the downbeat distinct through both peaks and silence.
         ctx.fillStyle = contrast;
         ctx.globalAlpha = 0.65;
-        ctx.fillRect(x - 2, 0, 4, h);
+        ctx.fillRect(x - back - 1, 0, line + 2, h);
       }
       ctx.fillStyle = ink;
       // Full-height lines, faint for beats and stronger for bars, each
       // capped at both edges by a flat-tipped wedge.
-      const line = bar ? 2 : 1;
       ctx.globalAlpha = bar ? (contrast ? 1 : 0.72) : 0.34;
-      ctx.fillRect(x - (line >> 1), 0, line, h);
+      ctx.fillRect(x - back, 0, line, h);
       const cap = bar ? 4 : 2,
         depth = bar ? 6 : 3;
       ctx.globalAlpha = bar ? 1 : 0.85;
@@ -719,11 +736,18 @@ export class Painter {
         ctx.font = "600 " + size + "px Segoe UI";
         const label = String(1 + b / 4);
         const left = x + cap + 2;
+        // Tags fill the first 18 pixels. A number below them is never cut.
+        const top = margin(lane) ? 8 : 2;
         ctx.globalAlpha = contrast ? 1 : 0.8;
         ctx.fillStyle = contrast ?? "#090f18";
-        ctx.fillRect(left - 1, 1, ctx.measureText(label).width + 3, size + 2);
+        ctx.fillRect(
+          left - 1,
+          top - 1,
+          ctx.measureText(label).width + 3,
+          size + 2,
+        );
         ctx.fillStyle = ink;
-        ctx.fillText(label, left, 2);
+        ctx.fillText(label, left, top);
       }
       ctx.globalAlpha = 1;
     }

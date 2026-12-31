@@ -252,14 +252,19 @@ const song = {
 };
 
 test("a tag changes from name and note to name to icon only as zoom changes", () => {
+  const right = structuredClone(song);
+  for (const c of right.mine.cues)
+    c.art = { ink: "mint", icon: "mark", side: "right" };
   const at = (span) => {
-    const [n] = plan(song, 72, span);
+    const [n] = plan(right, 72, span);
     return [n.name, n.note, n.width];
   };
   assert.deepEqual(at(500), ["Mix", "Fade slowly", 137]);
   assert.deepEqual(at(1000), ["Mix", "", 48]);
   assert.deepEqual(at(2000), ["", "", 22]);
   assert.deepEqual(at(4000), ["", "", 0]);
+  const [free] = plan(song, 72, 2000);
+  assert.deepEqual([free.name, free.left], ["Mix", true]);
   const flags = plan(song);
   for (const scroll of [0, 21, 100, 128]) {
     const tip = nearestNote(flags, (at) => at - scroll, 166 - scroll, 10, 72);
