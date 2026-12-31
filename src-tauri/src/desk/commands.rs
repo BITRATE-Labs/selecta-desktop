@@ -216,6 +216,10 @@ impl Desk {
             "public_rooms" => self.list_rooms(v),
             "cancel_room" => self.cancel_room_request(v),
             "room" if v["startupCheck"] == true => self.startup_check(),
+            "decks_back" => {
+                self.bring_back();
+                Ok(Value::Null)
+            }
             "offline" | "host" | "room" | "join" => self.switch_session(cmd, v),
             _ => self.recording_command(cmd, v),
         }

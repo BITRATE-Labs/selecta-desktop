@@ -127,7 +127,7 @@ await component(
     };
     const first = await paint({});
     await shot("laptop");
-    assert.equal(first.frames.filter((a) => a[0] === "wave").length, 4);
+    assert.equal(first.frames.filter((a) => a[0] === "wave").length, 8);
     assert.equal(first.frames.filter((a) => a[0] === "shell").length, 1);
     assert(!first.frames.some((a) => a[0] === "art"));
     assert.equal(

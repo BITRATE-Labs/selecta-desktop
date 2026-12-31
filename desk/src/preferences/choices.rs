@@ -47,6 +47,12 @@ pub struct Saved {
     values: Values,
 }
 
+impl Saved {
+    pub(super) fn value(&self, key: &str) -> Value {
+        self.values.get(key).cloned().unwrap_or_default()
+    }
+}
+
 fn base(key: &str) -> &str {
     key.split_once('@').map_or(key, |(k, _)| k)
 }
@@ -634,6 +640,11 @@ impl State {
 }
 
 impl Profile {
+    /// Performance mode is on in the recording menu.
+    pub fn performing(&self) -> bool {
+        let state = self.current.lock();
+        state.saved.values.get("record.performance") == Some(&Value::Bool(true))
+    }
     pub(crate) fn practice_start(&self) -> bool {
         let state = self.current.lock();
         let values = &state.saved.values;

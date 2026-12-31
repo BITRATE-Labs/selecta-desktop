@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Empty } from "./empty";
 import { complain, songMap, type Library, type Snapshot } from "./api";
 import { ClipEditor } from "./clip-editor";
 import { Pop } from "./pop";
@@ -18,7 +19,7 @@ type ListProps = {
 
 export function AudioTracklist({ take, lib, jump }: ListProps) {
   const { range, select, saveRange: change } = useReviewRange(take);
-  const set = range.mode === "Performance";
+  const set = range.set === true;
   function mark() {
     try {
       labelSet(localStorage, take, set ? "Practice" : "Performance");
@@ -51,7 +52,7 @@ export function AudioTracklist({ take, lib, jump }: ListProps) {
           trackChanges={false}
         />
       ) : (
-        <p>No tracklist was saved with this audio.</p>
+        <Empty icon="playlist" name="No tracklist saved" />
       )}
     </div>
   );
@@ -96,7 +97,10 @@ export function WavReview({
       {take ? (
         <AudioTracklist key={take.name} take={take} lib={lib} jump={jump} />
       ) : (
-        <p role="status">{error || "Opening recording…"}</p>
+        <Empty
+          state={error ? "failed" : "busy"}
+          name={error || "Opening recording…"}
+        />
       )}
       {take && (
         <div className="roomButtons">

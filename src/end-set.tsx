@@ -6,9 +6,10 @@ import type { Library } from "./api";
 import { browserTake, closingTake, endRequest } from "./end-request";
 import { endHistory } from "./history-store";
 import { Pop } from "./pop";
-import { ReviewQuestion, playback } from "./recordings-browser";
 import type { useRecordingFormat } from "./recordings";
-import { getSetting, setSetting } from "./settings-store";
+import { setSetting, useSetting } from "./settings-store";
+import { withDjs } from "./room-control";
+import { Empty } from "./empty";
 
 type Ask = {
   key?: string;
@@ -25,41 +26,53 @@ type Props = {
   close: () => void;
 };
 
+/** One window from the question to the summary. */
 export function EndSet({ lib, s, recording, open, close }: Props) {
   const [ask, confirm] = useState<Ask>();
-  const [busy, working] = useState(false);
-  const [saved, offer] = useState<Ask>();
-  const [pending, review] = useState<Snapshot>();
+  const [step, go] = useState<"Ending set" | "Opening summary">();
   const [clip, cut] = useState<string>();
   const [problem, fail] = useState("");
+  // Beside another DJ the set ends without closing the room, unless asked to.
+  const wanted = useSetting("record.review");
+  const [chosen, choose] = useState<boolean>();
+  const together = withDjs(s.room);
+  const summary = chosen ?? (wanted && !together);
   const lock = useRef(false);
+  const latest = useRef(s);
+  latest.current = s;
   const key = s.recordings?.active ?? undefined;
   const replay = !!s.record?.[1];
   const { performance, automatic, format } = recording;
 
   useEffect(() => {
     function show() {
-      if (lock.current || ask || saved || s.review) return;
+      if (lock.current || ask || s.review) return;
       const stream = onAir();
       if (!key && !stream && !performance && !browserTake) return;
       fail("");
+      choose(undefined);
       confirm({ key, replay, performance, stream, browser: browserTake });
     }
     window.addEventListener(endRequest, show);
     return () => window.removeEventListener(endRequest, show);
-  }, [key, replay, performance, ask, saved, s.review]);
+  }, [key, replay, performance, ask, s.review]);
 
   function later() {
     if (lock.current) return;
     fail("");
     confirm(undefined);
-    offer(undefined);
-    review(undefined);
+  }
+  async function review(take: Ask) {
+    go("Opening summary");
+    close();
+    if (take.browser) take.browser.review();
+    else if (take.replay) await open(take.key!, latest.current);
+    else cut(take.key);
   }
   async function finish(take: Ask) {
     if (lock.current) return;
     lock.current = true;
-    working(true);
+    go("Ending set");
     fail("");
     try {
       if (
@@ -98,62 +111,21 @@ export function EndSet({ lib, s, recording, open, close }: Props) {
       }
       endHistory(s);
       if (take.performance) recording.setPerformance(false);
+      if (done && summary)
+        try {
+          await review(take);
+        } catch (e) {
+          complain("Set saved. " + String(e));
+        }
+      else if (done) complain("Set saved");
       confirm(undefined);
-      if (
-        done &&
-        (take.performance || take.stream) &&
-        getSetting("record.review")
-      ) {
-        close();
-        offer(take);
-      } else if (done) complain("Recording saved");
     } catch (e) {
       fail(String(e));
       if (take.stream && !onAir()) confirm({ ...take, stream: false });
     } finally {
       closingTake();
       lock.current = false;
-      working(false);
-    }
-  }
-  async function openSaved(take: Ask, consent?: Snapshot) {
-    if (lock.current) return;
-    if (take.browser) {
-      take.browser.review();
-      later();
-      return;
-    }
-    if (!take.key) return;
-    if (!take.replay) {
-      cut(take.key);
-      later();
-      return;
-    }
-    const play = playback(s);
-    if (
-      !consent &&
-      (play.music ||
-        play.shared ||
-        s.obs ||
-        s.view.board.decks.some((d) => d.length) ||
-        play.current ||
-        wavOnly(s))
-    ) {
-      review(s);
-      return;
-    }
-    lock.current = true;
-    working(true);
-    try {
-      await open(take.key, consent);
-      review(undefined);
-      offer(undefined);
-    } catch (e) {
-      fail(String(e));
-      review(undefined);
-    } finally {
-      lock.current = false;
-      working(false);
+      go(undefined);
     }
   }
 
@@ -161,101 +133,74 @@ export function EndSet({ lib, s, recording, open, close }: Props) {
     return (
       <WavReview lib={lib} s={s} name={clip} close={() => cut(undefined)} />
     );
-  if (!ask && !saved) return null;
-  const capturing = !!(ask?.key || ask?.browser);
-  const title = ask?.stream
-    ? "Stop streaming?"
-    : ask?.performance
-      ? "End this set?"
-      : ask
-        ? "Finish recording?"
-        : "Set saved";
+  if (!ask) return null;
+  const capturing = !!(ask.key || ask.browser);
+  // The summary plays the set on these decks.
+  const clears = capturing && summary && ask.replay;
+  const shared = !!s.room && s.room.role !== "solo";
   return (
-    <Pop title={title} close={later} dismissal={busy ? "locked" : "any"}>
-      <div className="finishSet">
-        {ask ? (
+    <Pop
+      title={
+        step
+          ? "Your set"
+          : ask.stream
+            ? ask.performance
+              ? "Stop streaming and end the set?"
+              : "Stop streaming?"
+            : ask.performance
+              ? "End this set?"
+              : "Finish recording?"
+      }
+      close={later}
+      dismissal={step ? "locked" : "any"}
+    >
+      <div className="finishSet" aria-busy={!!step}>
+        {step ? (
+          <Empty state="busy" name={step + "…"} small />
+        ) : (
           <>
-            <p>
-              {ask.stream
-                ? capturing
-                  ? "This will stop the stream and save your recording."
-                  : "This will stop the stream."
-                : capturing
-                  ? "Selecta will save this recording."
-                  : "Selecta will return to Practice."}{" "}
-              Your decks will keep playing.
-            </p>
-            {ask.key && automatic && (
-              <p>A new recording will start when there’s music on Master.</p>
+            {capturing && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  data-id="end-summary"
+                  checked={summary}
+                  onChange={(e) => {
+                    choose(e.target.checked);
+                    if (!together)
+                      setSetting("record.review", e.target.checked);
+                  }}
+                />
+                Show summary
+              </label>
             )}
+            <p>
+              {!clears
+                ? "Your decks keep playing."
+                : !shared
+                  ? "Clears your decks."
+                  : together
+                    ? "Clears your decks and leaves the room."
+                    : "Clears your decks and closes the room."}
+            </p>
             <div className="roomButtons">
-              <button autoFocus disabled={busy} onClick={later}>
+              <button autoFocus onClick={later}>
                 Cancel
               </button>
               <button
                 data-id="end-confirm"
-                disabled={busy}
                 data-agent-confirm
                 className="primary"
                 onClick={() => void finish(ask)}
               >
-                {busy
-                  ? "Finishing…"
-                  : ask.stream
-                    ? "Stop streaming"
-                    : ask.performance
-                      ? "End set"
-                      : "Finish recording"}
+                {ask.stream
+                  ? "Stop streaming"
+                  : ask.performance
+                    ? "End set"
+                    : "Finish recording"}
               </button>
             </div>
           </>
-        ) : saved && pending ? (
-          <ReviewQuestion
-            pending={{ key: saved.key!, from: pending }}
-            play={playback(pending)}
-            cancel={later}
-            choose={async (_, consent) => {
-              await openSaved(saved, consent);
-            }}
-          />
-        ) : (
-          saved && (
-            <>
-              <p>
-                {saved.replay
-                  ? "Review your tracklist now or open this set from Recordings later."
-                  : "Open the recording now or listen later in Recordings."}
-              </p>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  defaultChecked={false}
-                  onChange={(e) =>
-                    setSetting("record.review", !e.currentTarget.checked)
-                  }
-                />
-                Don’t ask again
-              </label>
-              <div className="roomButtons">
-                <button
-                  autoFocus
-                  disabled={busy}
-                  data-id="review-later"
-                  onClick={later}
-                >
-                  Later
-                </button>
-                <button
-                  className="primary"
-                  disabled={busy}
-                  data-id="review-now"
-                  onClick={() => void openSaved(saved)}
-                >
-                  Review now
-                </button>
-              </div>
-            </>
-          )
         )}
         {problem && <p role="alert">{problem}</p>}
       </div>

@@ -72,7 +72,9 @@ impl Fixture {
         let receipt = sign(&self.key, r);
         let checked = self
             .store
-            .stage(&receipt, &Build::default(), |w| Ok(w.write_all(zip)?))?;
+            .stage(&receipt, &Build::default(), &|_| {}, |w| {
+                Ok(w.write_all(zip)?)
+            })?;
         self.store.schedule(&receipt)?;
         Ok(checked)
     }
@@ -101,9 +103,15 @@ fn release_probe_reports_only_the_compiled_build_and_channel() {
     let report: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let channel =
         production().map(|(url, key)| json!({"feed": url.as_str(), "key": hex::encode(key)}));
+    let features = &report["features"];
+    assert_eq!(features["updates"], channel.is_some());
+    for name in ["ask", "discord", "usage"] {
+        assert!(features[name].is_boolean(), "{name}");
+    }
     assert_eq!(
         report,
-        json!({"build": Build::default(), "channel": channel, "kind": crate::flags::kind()})
+        json!({"build": Build::default(), "channel": channel, "kind": crate::flags::kind(),
+            "features": features})
     );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     assert!(report_channel(dir.path()).is_err());
@@ -242,7 +250,13 @@ fn failed_boot_recovers_and_active_release_is_verified_on_every_start() {
     assert!(f.prepare(&first, &a).is_err());
     fs::write(two.join("more.dll"), b"extra").unwrap();
     assert_eq!(f.store.next(&base, false), Some(one.clone()));
+    assert!(f.store.installed(&two, &next.release).is_err());
     fs::remove_file(two.join("more.dll")).unwrap();
+    assert!(f.store.installed(&two, &next.release).is_ok());
+    let license = fs::read(two.join("LICENSE")).unwrap();
+    fs::remove_file(two.join("LICENSE")).unwrap();
+    assert!(f.store.installed(&two, &next.release).is_err());
+    fs::write(two.join("LICENSE"), license).unwrap();
     fs::write(two.join("Selecta.exe"), b"damaged").unwrap();
     assert_eq!(f.store.next(&base, false), Some(one.clone()));
     fs::write(one.join("LICENSE"), b"wrong").unwrap();
@@ -370,11 +384,8 @@ fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
 }
 
 #[test]
-fn local_update_stages_during_a_take_and_only_saves_the_confirmed_session() -> Result<()> {
-    use selecta_engine::{
-        Actor, BLOCK, Output,
-        take::{History, Recorder},
-    };
+fn a_requested_update_stages_during_a_take_and_leaves_it_running() -> Result<()> {
+    use selecta_engine::{Actor, BLOCK, Output, take::Recorder};
     use std::sync::Arc;
 
     for automatic in [true, false] {
@@ -412,40 +423,11 @@ fn local_update_stages_during_a_take_and_only_saves_the_confirmed_session() -> R
         assert!(live.lock().recorder.is_some());
         assert!(!desk.updates.restarting());
 
-        let mut restart =
-            json!({"cmd":"updates","action":"restart","digest":digest,"whenIdle":false});
-        assert!(desk.dispatch(restart.clone()).is_err());
-        let decks = live
-            .lock()
-            .mix
-            .board
-            .decks
-            .map(|d| (d.id, d.rev, d.starts, d.playing));
-        restart["endSession"] = json!({"decks":decks,"recording":[key,!automatic]});
-        assert!(
-            desk.dispatch(restart.clone()).is_err(),
-            "different kind of take"
-        );
-        restart["endSession"]["recording"] = json!(["take-1001-bbbb", automatic]);
-        assert!(desk.dispatch(restart.clone()).is_err(), "different take");
+        let restart = json!({"cmd":"updates","action":"restart","digest":digest});
+        assert!(desk.dispatch(restart).is_err());
         assert!(!desk.updates.restarting());
-        restart["endSession"]["recording"] = json!([key, automatic]);
-        desk.dispatch(restart.clone())?;
-        let intent = desk.updates.restart_request().unwrap();
-        live.lock().mix.board.decks[1].starts += 1;
-        assert!(
-            desk.finish_update_session(&intent).is_err(),
-            "late controller action"
-        );
-        desk.updates.keep_running();
         assert!(live.lock().recorder.is_some());
         assert!(!folder.join("take.json").exists());
-        restart["endSession"]["decks"][1][2] = json!(live.lock().mix.board.decks[1].starts);
-        desk.dispatch(restart)?;
-        desk.finish_update_session(&desk.updates.restart_request().unwrap())?;
-        assert!(live.lock().recorder.is_none());
-        assert!(folder.join("take.json").is_file());
-        History::open(&folder)?;
     }
     Ok(())
 }
@@ -548,7 +530,7 @@ fn a_set_starting_during_verification_blocks_selection_even_with_cached_files() 
         .unwrap();
     u.handle(&json!({"action":"startup"}), idle).unwrap();
     f.store
-        .stage(&sign(&f.key, &release), &u.current, |out| {
+        .stage(&sign(&f.key, &release), &u.current, &|_| {}, |out| {
             Ok(out.write_all(&bytes)?)
         })
         .unwrap();
@@ -592,4 +574,57 @@ fn cancel_during_transfer_blocks_selection_and_checks_cannot_overlap() {
     assert!(u.settings()["progress"].is_null());
     assert_eq!(u.settings()["deferred"], false);
     assert!(f.store.pending().is_none());
+}
+
+#[test]
+fn a_cancel_after_the_download_keeps_the_files_for_the_next_press() {
+    let f = Fixture::new();
+    let (u, release, _) = f.transfer_case();
+    let idle = || true;
+    u.handle(&json!({"action":"check"}), idle).unwrap();
+    let prepare = json!({"action":"prepare","digest":release.selection()});
+    let steps = std::cell::RefCell::new(vec![]);
+    let result = u.handle(&prepare, || {
+        let step = u.settings()["step"].clone();
+        if step == "install" {
+            u.handle(&json!({"action":"cancel"}), idle).unwrap();
+        }
+        steps.borrow_mut().push(step);
+        true
+    });
+    assert!(result.is_err());
+    assert!(steps.borrow().contains(&json!("download")));
+    let state = u.settings();
+    assert_eq!(
+        (&state["pending"], &state["step"]),
+        (&json!(false), &Value::Null)
+    );
+    assert_eq!(state["downloaded"], true);
+    fs::remove_file(f.dir.path().join("Fixtures/Selecta-win-x64.zip")).unwrap();
+    assert_eq!(u.handle(&prepare, idle).unwrap()["pending"], true);
+}
+
+#[test]
+fn a_failed_update_names_its_step_and_can_be_tried_again() {
+    let f = Fixture::new();
+    let (u, release, bytes) = f.transfer_case();
+    let idle = || true;
+    let package = f.dir.path().join("Fixtures/Selecta-win-x64.zip");
+    u.handle(&json!({"action":"check"}), idle).unwrap();
+    let prepare = json!({"action":"prepare","digest":release.selection()});
+    let failure = || format!("{:#}", u.handle(&prepare, idle).unwrap_err());
+    fs::remove_file(&package).unwrap();
+    assert!(failure().starts_with("Download failed: "));
+    let mut damaged = bytes.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(&package, damaged).unwrap();
+    assert_eq!(failure(), "Check failed: A file is damaged");
+    let state = u.settings();
+    assert_eq!(
+        (&state["pending"], &state["step"]),
+        (&json!(false), &Value::Null)
+    );
+    assert!(f.store.pending().is_none());
+    fs::write(&package, bytes).unwrap();
+    assert_eq!(u.handle(&prepare, idle).unwrap()["pending"], true);
 }

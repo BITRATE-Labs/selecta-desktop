@@ -79,14 +79,14 @@ fn practice_tracks(
     Ok((demo_ids, practice_ids))
 }
 
-fn skip_startup_room(app_dir: &Path, qa: &str) -> bool {
-    !cfg!(windows)
-        || !qa.is_empty()
-        || std::env::args_os().len() != 1
-        || selecta_room::version::portable_base(app_dir)
-            .join("Versions/starting.json")
-            .try_exists()
-            .unwrap_or(true)
+fn skip_startup_room(qa: &str) -> bool {
+    !cfg!(windows) || !qa.is_empty() || std::env::args_os().len() != 1
+}
+
+/// A timing run opens the normal window with a virtual sound card. Only an
+/// isolated copy can ask for that.
+fn silent(root: &Path) -> bool {
+    std::env::var_os("SELECTA_SILENT").is_some() && root.join(".isolated").is_file()
 }
 
 impl Desk {
@@ -101,6 +101,10 @@ impl Desk {
         // A closing window or tray may hold the library a moment longer.
         let writer = crate::tray::patiently(|| selecta_room::playlists::writer(&root))?;
         let (data, lib, mut error) = read_library(&root, tray)?;
+        crate::startup::mark("library");
+        let left_behind = (!tray && qa.is_empty())
+            .then(|| comeback::take(&root))
+            .flatten();
         let discovery = discovery(&app_dir, &root, &qa);
         let (demo_ids, practice_ids) = if discovery.personal {
             (vec![], vec![])
@@ -115,9 +119,16 @@ impl Desk {
         let route = Arc::new(Mutex::new(Source::Live(session.live.clone())));
         let audio = Audio::new(
             route.clone(),
-            if tray { audio::TRAY } else { &qa },
+            if tray {
+                audio::TRAY
+            } else if silent(&root) {
+                "silent"
+            } else {
+                &qa
+            },
             preferences.get().speakers,
-            microphone::saved(&root),
+            microphone::saved(&root, microphone::FILE),
+            microphone::saved(&root, microphone::OUTPUTS),
         );
         let midi = Arc::new(Midi::using(root.join("midi.json"), preferences.clone()));
         let (saver, saves) = crossbeam_channel::bounded(1);
@@ -145,11 +156,7 @@ impl Desk {
                 &app_dir,
                 tray || !qa.is_empty() || crate::candidate::active(),
             ),
-            services: crate::services::Services::new(
-                &root,
-                &qa,
-                selecta_room::version::installed(&app_dir) && !root.join(".isolated").exists(),
-            ),
+            services: crate::services::Services::new(&root, &qa),
             stems: stems::Jobs::new(&app_dir),
             recordings: takes::Recordings::open(&root),
             preload: Default::default(),
@@ -164,6 +171,7 @@ impl Desk {
             visuals_output: Mutex::default(),
             stage: Mutex::default(),
             agent: Default::default(),
+            on_transport: Default::default(),
             closing: Mutex::default(),
             start_with_windows: std::sync::atomic::AtomicBool::new(
                 qa.is_empty()
@@ -184,12 +192,12 @@ impl Desk {
             beatport: Default::default(),
             vault: Default::default(),
             account_work: Default::default(),
-            generation: AtomicU64::new(0),
+            generation: Default::default(),
             profile_revision: AtomicU64::new(0),
             phrase_lines: Default::default(),
             opened: AtomicU64::new(0),
-            last_placement: Mutex::new(None),
-            startup_claimed: AtomicBool::new(skip_startup_room(&app_dir, &qa)),
+            startup_claimed: AtomicBool::new(skip_startup_room(&qa)),
+            left_behind: Mutex::new(left_behind),
             app_dir,
             qa,
             core: Core::new(lib, session, preferences, demo_ids, practice_ids, error),
@@ -230,12 +238,16 @@ impl Desk {
                     }
                 }
             })?;
+        if self.qa.is_empty() {
+            self.follow_decks()?;
+        }
         self.start_presence();
         self.prepare_samples();
         self.stem_workers()?;
         self.watch_health()?;
         // Unit tests take each step themselves.
         if !cfg!(test) {
+            self.connect_early()?;
             self.analyze_tracks()?;
         }
         if !crate::candidate::active()

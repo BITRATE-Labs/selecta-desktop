@@ -564,6 +564,7 @@ impl Clock {
             waiting: !self.board.decks[i].ready()
                 || !self.board.decks[i].playing && waits.is_some_and(|w| self.now < w.until),
             waiting_on,
+            studio_waiting: self.studio_waiting[i].clone(),
             incomplete,
             failed: slot.failed,
             prepared,
@@ -622,6 +623,7 @@ impl Clock {
             }
             let mut ready = Change::new(side, Op::Ready, frames as f64).on(&d);
             ready.marks = d.first_grid(slot.spec.as_ref().and_then(|s| s.grid));
+            ready.match_gain = slot.spec.as_ref().and_then(|s| s.match_gain);
             if let Err(e) = self.commit(Actor::System, ready) {
                 self.fail(key, e.to_string());
                 continue;
@@ -635,6 +637,8 @@ impl Clock {
     }
     // Mark only the pages needed to reconstruct the signal. An arriving
     // participant can hear the current playhead before an entire song arrives.
+    // A deck stops only before audio that has not reached the clock. A DJ who
+    // is late with a page the clock has hears a gap, and the music goes on.
     pub(super) fn guard(&mut self) {
         for i in 0..DECKS {
             let d = self.board.decks[i];
@@ -645,13 +649,18 @@ impl Clock {
             let at = d.pos as usize;
             let frames = self.cache[&key].card.frames;
             let span = media::next(frames, at, self.board.speed(i));
-            if span.clone().any(|j| !self.all_have(key, j, false)) {
+            let mut missing = span.clone().filter(|&j| !self.all_have(key, j, false));
+            let late = missing.clone().next().is_some();
+            if missing.any(|j| !self.cache[&key].loaded(j)) {
                 if let Some(owner) = d.owner {
                     let _ = self.commit(owner, Change::new(i, Op::Pause, 0.).on(&d));
                 }
                 self.broadcast(&Msg::Notice(media::paused(i)), false);
                 self.trouble("paused deck", i + 1, Some(i), key, span);
                 continue;
+            }
+            if late {
+                self.gap(i, key, span.clone());
             }
             let s = self.cache.get_mut(&key).unwrap();
             for j in span {

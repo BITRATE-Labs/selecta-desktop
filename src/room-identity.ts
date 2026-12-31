@@ -41,6 +41,14 @@ export function rememberColor(color: Hex | null) {
   }
 }
 
+export function savedColor() {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 const colors: Hex[] = [
   "#86e9cb",
   "#ffae74",

@@ -321,10 +321,8 @@ fn install(tags: tags::Tags, duration: f64, item: &mut Exported) {
             name: point.name,
             slot: (!is_loop).then_some(usize::from(index)),
             kind: kind.into(),
-            art: ink.map(|ink| CueStyle {
-                ink,
-                icon: if is_loop { Symbol::Loop } else { Symbol::Mark },
-            }),
+            art: ink
+                .map(|ink| CueStyle::new(ink, if is_loop { Symbol::Loop } else { Symbol::Mark })),
             ..Default::default()
         });
     }

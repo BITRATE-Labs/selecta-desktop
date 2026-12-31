@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { Empty } from "./empty";
+import { Icon } from "./icons";
 import { clock, HZ, send } from "./api";
 import { Pop } from "./widgets";
 import {
@@ -64,7 +66,8 @@ function UploadList({
   navigate: (next: typeof firstPage) => void;
 }) {
   const { count, rows } = uploadPage(collection.tracks, query, offset);
-  if (!collection.tracks.length) return <p>No uploads in this account.</p>;
+  if (!collection.tracks.length)
+    return <Empty icon="cloud" name="No uploads" />;
   return (
     <>
       <input
@@ -497,36 +500,36 @@ export function SoundCloudSet({ take, title, range, close, onSaved }: Props) {
               </>
             ) : session?.configured ? (
               <>
-                <p>
-                  Connect to see your uploads and link one to this recording.
-                  Sending audio requires a separate confirmation.
-                </p>
                 {session.external && error && (
                   <p>
                     For an expired test grant, replace it or remove it and
                     restart Selecta.
                   </p>
                 )}
-                <button className="primary" onClick={() => load(true)}>
-                  Connect with SoundCloud
-                </button>
+                <Empty icon="cloud" name="SoundCloud">
+                  <button className="primary" onClick={() => load(true)}>
+                    Connect
+                  </button>
+                </Empty>
               </>
             ) : session ? (
               <>
-                <p>
-                  This copy needs a local SoundCloud app registration to
-                  connect.
-                  {take.info.wav &&
-                    take.info.replay &&
-                    " You can still save a WAV and description in Review under Tracklist."}
-                </p>
-                <button
-                  onClick={() =>
-                    void run("Opening the setup guide…", () => request("setup"))
-                  }
+                <Empty
+                  icon="cloud"
+                  name="SoundCloud isn’t set up"
+                  note="Needs a SoundCloud app registration"
                 >
-                  SoundCloud setup guide
-                </button>
+                  <button
+                    onClick={() =>
+                      void run("Opening the setup guide…", () =>
+                        request("setup"),
+                      )
+                    }
+                  >
+                    Setup guide
+                    <Icon name="outbound" size={14} />
+                  </button>
+                </Empty>
               </>
             ) : null}
             <div className="scActions">

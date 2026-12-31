@@ -322,7 +322,7 @@ export function ChatEmoji({ input, edit }: Props) {
               ))}
               {!list.length && (
                 <small>
-                  {items ? "No matching emoji" : error ? "" : "Loading emoji…"}
+                  {items ? "No matches" : error ? "" : "Loading emoji…"}
                 </small>
               )}
             </div>

@@ -21,7 +21,7 @@ fn browser_master_choice_round_trips_through_the_pages_settings_file() -> Result
         json!(live.lock().mix.board.output),
         applied["values"]["output"]
     );
-    assert_eq!(live.lock().mix.board.output.lift_max, 1.);
+    assert_eq!(live.lock().mix.board.output.lift_max, 2.);
     assert_eq!(live.lock().mix.board.output.headroom, 5.);
     let (kind, bytes) = desk.store().unwrap();
     assert_eq!(kind, 1);
@@ -511,11 +511,9 @@ fn recording_preview_never_follows_a_new_route_or_an_active_mix() {
     assert!(desk.preview_level(false) < 0.);
     desk.separate = false;
     assert!(desk.preview_level(true) < 0.);
-    desk.joining = Some(1);
-    assert!(desk.preview_level(false) < 0.);
-    desk.joining = None;
+    // A room changes nothing: only this browser hears it.
     desk.core.mode.lock().session().unwrap().status.lock().role = Actor::Host;
-    assert!(desk.preview_level(false) < 0.);
+    assert_eq!(desk.preview_level(false), 0.25);
 }
 
 #[test]
@@ -700,7 +698,7 @@ fn borrowed_playback_is_one_use_solo_and_absent_from_the_catalogue() -> Result<(
     // SAFETY: the page writes the same number of complete stereo frames.
     unsafe { std::ptr::copy_nonoverlapping(clip.data.as_ptr().cast(), p, clip.data.len() * 2) };
     desk.clip_fill(clip.data.len())?;
-    desk.clip_end(id, &clip.wave(), &serde_json::to_vec(&offer)?)?;
+    desk.clip_end(id, &clip.measured_wave(), &serde_json::to_vec(&offer)?)?;
     let borrowed = desk.request(json!({"cmd":"borrowed_row","id":id,"side":1}))?;
     assert_eq!(borrowed["path"], "");
     assert!(borrowed["meta"].is_null());
@@ -743,7 +741,7 @@ fn own_music_loads_from_a_handed_over_clip_and_keeps_its_cues() {
     // SAFETY: as the page does: write the frames where clip_begin said.
     unsafe { std::ptr::copy_nonoverlapping(clip.data.as_ptr().cast(), p, clip.data.len() * 2) };
     desk.clip_fill(clip.data.len()).unwrap();
-    desk.clip_end(id, &clip.wave(), b"null").unwrap();
+    desk.clip_end(id, &clip.measured_wave(), b"null").unwrap();
     for _ in 0..200 {
         desk.render(128, 0.);
     }

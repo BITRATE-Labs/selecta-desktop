@@ -195,6 +195,7 @@ impl Desk {
                 _ => 11,
             });
         }
+        super::sharing::ask_as_device(&self.root);
         let s = Session::room_with_profile(
             self.lib.clone(),
             code,

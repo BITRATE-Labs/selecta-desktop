@@ -1,67 +1,90 @@
+/* One small corner, stopped or playing. The ring, the dark face and the light
+   all take it from here. */
+@property --corner {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+.instruments .play {
+  --corner: 4px;
+  isolation: isolate;
+}
+.deck .instruments .transport .playRing.play {
+  border-radius: var(--corner);
+}
+/* One green button with a slightly deeper well, and the light round its edge. */
+.play.lit::after {
+  content: "";
+  position: absolute;
+  inset: clamp(1px, 5cqw, 4px);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--light) 84%, #06170f);
+  pointer-events: none;
+}
+.play > svg,
+.play .pauseHint {
+  position: relative;
+  z-index: 1;
+}
+.play .pauseHint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.play.lit:enabled:not([data-waiting]):is(:hover, :focus-visible) > svg {
+  opacity: 0;
+}
+.play.lit:enabled:is(:hover, :focus-visible) .pauseHint {
+  opacity: 1;
+}
 .playPulse {
   display: none;
 }
-.playRing .pauseHint {
-  pointer-events: none;
-  display: grid;
-  place-items: center;
-  position: absolute;
-  inset: clamp(3px, 8cqmin, 9px);
-  border-radius: 4px;
-  background: #082c2340;
-  opacity: 0;
-}
-[data-transport="traditional"] .playRing .pauseHint {
-  inset: 15%;
-  border-radius: 50%;
-}
-.playRing.play.lit:enabled:is(:hover, :focus-visible) > svg {
-  opacity: 0;
-}
-.playRing.play.lit:enabled:is(:hover, :focus-visible) .pauseHint {
-  opacity: 1;
-}
 @media (prefers-reduced-motion: no-preference) {
-  .playRing.play.lit > svg,
-  .playRing .pauseHint {
+  .instruments .play {
+    transition: --corner 160ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .play.lit > svg,
+  .play .pauseHint {
     transition: opacity 110ms ease-out;
   }
-  /* The soft edge follows the button, including the corners. Only the
-     light underneath moves, so the triangle and the hit target stay put. */
+  /* Only the light turns, behind a clip and a face that stay put. */
   .playPulse {
     position: absolute;
     display: block;
     inset: -2px;
-    border-radius: inherit;
+    border-radius: var(--corner);
     overflow: hidden;
     container-type: size;
     pointer-events: none;
-  }
-  .playPulse::after {
-    content: "";
-    position: absolute;
-    inset: clamp(5px, 14cqmin, 9px);
-    border-radius: inherit;
     background: var(--light);
-    box-shadow: 0 0 4px 1px var(--light);
+    animation: playLight 140ms ease-out;
   }
+  /* Half a lap of light, painted once. Its straight side runs through the
+     centre, so the layer is no larger than what it lights. */
   .playGlint {
     position: absolute;
-    left: 0;
-    top: 0;
-    width: clamp(5px, 12cqmin, 10px);
-    height: clamp(9px, 24cqmin, 16px);
-    translate: -50% -50%;
-    transform: translate(-80px, -80px);
-    border-radius: 42%;
-    background: white;
-    box-shadow:
-      -4px 0 6px 2px #ffffffb0,
-      -10px 0 10px 4px #ffffff55,
-      -20px 0 14px 7px #ffffff26,
-      2px 0 4px 0 #ffffff90;
+    right: 50%;
+    top: 50%;
+    width: calc(hypot(100cqw, 100cqh) / 2);
+    height: hypot(100cqw, 100cqh);
+    margin-top: calc(hypot(100cqw, 100cqh) / -2);
+    transform-origin: 100% 50%;
+    background: conic-gradient(
+      from 180deg at 100% 50%,
+      #61efab00,
+      var(--light) 22%,
+      #c4ffe2 36%,
+      #fff 40% 49%,
+      #fff0 50%
+    );
   }
-  .playRing.play:has(.playPulse) > svg {
-    position: relative;
+  @keyframes playLight {
+    from {
+      opacity: 0;
+    }
   }
 }

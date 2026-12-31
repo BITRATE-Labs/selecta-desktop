@@ -1,3 +1,5 @@
+import { Empty } from "./empty";
+import { SignOut } from "./sign-out";
 import { useMemo } from "react";
 import type { Library } from "./api";
 import { Icon } from "./icons";
@@ -93,14 +95,12 @@ export function AccountTabs({
           </button>
         </>
       )}
-      <button
-        className="bare"
+      <SignOut
+        id="selecta-disconnect"
+        name={state.name ?? undefined}
         disabled={busy}
-        data-id="selecta-disconnect"
-        onClick={disconnect}
-      >
-        Sign out
-      </button>
+        signOut={disconnect}
+      />
     </>
   );
 }
@@ -115,6 +115,8 @@ type Navigation = Actions & {
   selected?: string;
   filter: string;
   search: (filter: string) => void;
+  /** Reading the pages the search has not seen yet. */
+  searching: boolean;
   open: (id: string) => void;
   back: () => void;
 };
@@ -131,6 +133,7 @@ export function PlaylistNav(props: Navigation) {
     showPanel,
     back,
   } = props;
+  if (kind === "groups" && groups && !groups.rows.length) return null;
   if (kind === "groups" && groups && !selected)
     return (
       <>
@@ -150,7 +153,6 @@ export function PlaylistNav(props: Navigation) {
                 {g.closed && <small>Closed</small>}
               </button>
             ))}
-            {!groups.rows.length && <p>No groups yet</p>}
             {groups.cursor && (
               <button disabled={busy} onClick={() => browse("groups", true)}>
                 Load more
@@ -204,6 +206,7 @@ function PlaylistRows({
   selected,
   filter,
   search,
+  searching,
   browse,
   open,
   busy,
@@ -224,14 +227,16 @@ function PlaylistRows({
   );
   return (
     <>
-      <input
-        type="search"
-        aria-label="Filter loaded playlists"
-        data-id="selecta-search"
-        value={filter}
-        onChange={(e) => search(e.target.value)}
-        placeholder="Filter playlists"
-      />
+      {(listed.length > 0 || page.cursor) && (
+        <input
+          type="search"
+          aria-label="Search playlists"
+          data-id="selecta-search"
+          value={filter}
+          onChange={(e) => search(e.target.value)}
+          placeholder="Search playlists"
+        />
+      )}
       <div className="selPages">
         {visible.map((item, i) => {
           const key = linked.get(item.id);
@@ -267,19 +272,38 @@ function PlaylistRows({
             </div>
           );
         })}
-        {!visible?.length && (
-          <p>{listed?.length ? "No matches" : "No playlists"}</p>
+        {searching ? (
+          <p role="status">Searching…</p>
+        ) : (
+          !visible.length &&
+          !(filter.trim() && page.cursor) &&
+          (listed.length ? (
+            <Empty icon="search" name="No matches">
+              <button onClick={() => search("")}>Clear search</button>
+            </Empty>
+          ) : (
+            <Empty
+              icon="playlist"
+              name={
+                kind === "shared" ? "No shared playlists" : "No playlists yet"
+              }
+            />
+          ))
         )}
-        {page.cursor && kind && kind !== "vault" && kind !== "friends" && (
-          <button
-            className="bare selMore"
-            data-id="selecta-more"
-            onClick={() => browse(kind, true, group, friend)}
-            disabled={busy}
-          >
-            Load more
-          </button>
-        )}
+        {!searching &&
+          page.cursor &&
+          kind &&
+          kind !== "vault" &&
+          kind !== "friends" && (
+            <button
+              className="bare selMore"
+              data-id="selecta-more"
+              onClick={() => browse(kind, true, group, friend)}
+              disabled={busy}
+            >
+              Load more
+            </button>
+          )}
       </div>
     </>
   );
