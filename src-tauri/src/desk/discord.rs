@@ -1,4 +1,5 @@
-//! Discord shows that Selecta is open, and the public room this DJ plays in.
+//! Discord shows that Selecta is open, the track this DJ plays if they chose
+//! that, and their room while it is listed publicly.
 //! The desktop supplies its own room and deck state. No webview-supplied URL, title, credential or private invite is sent.
 use super::*;
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -39,8 +40,11 @@ struct Control {
 pub(super) struct Presence {
     app: Option<String>,
     control: Mutex<Control>,
-    status: Mutex<&'static str>,
+    status: Mutex<Shown>,
 }
+
+/// How the connection is, and the last activity Discord accepted.
+type Shown = (&'static str, Option<Activity>);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Activity {
@@ -60,6 +64,9 @@ fn application_id() -> Option<String> {
         .ok()
         .or_else(|| option_env!("SELECTA_DISCORD_APPLICATION_ID").map(str::to_owned))?;
     (cfg!(windows) && valid_id(&id)).then_some(id)
+}
+pub(crate) fn built_in() -> bool {
+    option_env!("SELECTA_DISCORD_APPLICATION_ID").is_some_and(valid_id)
 }
 fn valid_id(id: &str) -> bool {
     (17..=20).contains(&id.len())
@@ -82,7 +89,7 @@ impl Presence {
         Self {
             app,
             control: Mutex::new(Control { prefs, wake: None }),
-            status: Mutex::new("idle"),
+            status: Mutex::new(("idle", None)),
         }
     }
 
@@ -100,7 +107,7 @@ impl Desk {
             && self.discord.app.is_some()
             && self.launch_presence(&mut control).is_err()
         {
-            *self.discord.status.lock() = "offline";
+            *self.discord.status.lock() = ("offline", None);
         }
     }
 
@@ -135,9 +142,14 @@ impl Desk {
                 let _ = wake.try_send(());
             }
         }
+        let (status, shown) = self.discord.status.lock().clone();
         Ok(
             json!({"available":self.discord.app.is_some(), "preferences":control.prefs,
-            "status":*self.discord.status.lock()}),
+            "status":status, "shown":shown.map(|a| {
+                let mut lines = ipc::lines(&a);
+                lines.extend(a.room.map(|_| "Join room".to_owned()));
+                lines
+            })}),
         )
     }
 
@@ -150,66 +162,68 @@ impl Desk {
         // Copy only the board under the mixer lock. The pipe never touches the audio thread.
         let board = session.live.lock().mix.board;
         let status = session.status.try_lock_for(Duration::from_millis(3))?;
-        Some(
-            self.public_activity(&board, &status, tracks)
-                .unwrap_or_default(),
-        )
+        self.now_playing(&board, &status, tracks)
     }
 
-    fn public_activity(
+    fn now_playing(
         &self,
         board: &Board,
         status: &selecta_room::Status,
         tracks: bool,
     ) -> Option<Activity> {
-        let group = listed_room(status)?;
-        let public_id = selecta_room::stage::public_id(&status.invite)?;
-        let index = heard(board, group, status.role)?;
-        let card = &group.decks[index].as_ref()?.card;
-        let name = group.settings.listing.as_ref()?.trim().to_owned();
-        let mut activity = Activity {
-            room: Some(Room { name, public_id }),
-            track: None,
+        let mut activity = Activity::default();
+        let group = status.group.as_ref();
+        let Some(index) = heard(board, group, status.role) else {
+            return Some(activity);
         };
-        let id = card.id;
-        if !tracks || card.masked || card.title.trim().is_empty() {
+        // Never the name or the address of a private room.
+        activity.room = listed_room(status).and_then(|g| {
+            Some(Room {
+                name: g.settings.listing.as_ref()?.trim().to_owned(),
+                public_id: selecta_room::stage::public_id(&status.invite)?,
+            })
+        });
+        let masked = |g: &View| g.decks[index].as_ref().is_none_or(|row| row.card.masked);
+        if !tracks || group.is_some_and(masked) {
             return Some(activity);
         }
-        // The current library lock always wins, even if the card was public
+        // The current library lock always wins, even if the track was public
         // when it was loaded. Avoid falling back to file names or private edits.
-        let tagged = self
-            .lib
-            .entries
-            .try_read()
-            .is_some_and(|entries| entries.get(&id).is_some_and(|e| e.tagged));
-        if tagged
-            && self
-                .data
-                .try_lock()
-                .is_some_and(|d| !d.catalog.protected(id))
-        {
-            activity.track = track_line(&card.title, &card.artist);
+        let id = board.decks[index].id;
+        let wait = Duration::from_millis(3);
+        if !self.data.try_lock_for(wait)?.catalog.protected(id) {
+            activity.track = self
+                .lib
+                .entries
+                .try_read_for(wait)?
+                .get(&id)
+                .filter(|e| e.tagged)
+                .and_then(|e| track_line(&e.title, &e.artist));
         }
         Some(activity)
     }
 }
 
-fn heard(board: &Board, room: &View, me: Actor) -> Option<usize> {
-    room.people
-        .iter()
-        .find(|p| p.role == me && p.live && p.connected && p.access != Access::Listener)?;
+/// The loudest deck on Master that is this DJ's, with a track of their own.
+fn heard(board: &Board, room: Option<&View>, me: Actor) -> Option<usize> {
+    if let Some(room) = room {
+        room.people
+            .iter()
+            .find(|p| p.role == me && p.live && p.connected && p.access != Access::Listener)?;
+    }
+    let mine = |i: usize, d: &Deck| {
+        room.is_none_or(|room| {
+            d.owner.is_none_or(|owner| owner == me)
+                && room.decks[i].as_ref().is_some_and(|row| {
+                    row.source == me && !row.failed && !row.waiting && row.card.id == d.id
+                })
+        })
+    };
     board
         .decks
         .iter()
         .enumerate()
-        .filter(|(i, d)| {
-            d.length > 0
-                && board.on_master(*i)
-                && d.owner.is_none_or(|owner| owner == me)
-                && room.decks[*i].as_ref().is_some_and(|row| {
-                    row.source == me && !row.failed && !row.waiting && row.card.id == d.id
-                })
-        })
+        .filter(|(i, d)| d.length > 0 && board.on_master(*i) && mine(*i, d))
         .max_by(|(a, _), (b, _)| board.channel_gain(*a).total_cmp(&board.channel_gain(*b)))
         .map(|(i, _)| i)
 }
@@ -236,7 +250,7 @@ fn run(weak: Weak<Desk>, wake: Receiver<()>) {
         let prefs = desk.discord.control.lock().prefs;
         if !prefs.enabled {
             client.clear();
-            *desk.discord.status.lock() = "idle";
+            *desk.discord.status.lock() = ("idle", None);
             drop(desk);
             if wake.recv().is_err() {
                 break;

@@ -56,7 +56,7 @@ export const defaultOpacityDepth = 0.75;
 export const blends = ["normal", "screen", "add", "multiply"] as const;
 export type Zone = {
   bypassed?: boolean;
-  sceneHidden?: true | "intro";
+  sceneHidden?: true;
   blend: (typeof blends)[number];
   stack: (typeof passes)[number][];
   mask: string;
@@ -451,9 +451,7 @@ function layerVisibility(z: RawZone, at: Report) {
   return {
     ...(z.bypassed === true && { bypassed: true }),
     ...(z.bypassed === true &&
-      (z.sceneHidden === true || z.sceneHidden === "intro") && {
-        sceneHidden: z.sceneHidden as true | "intro",
-      }),
+      z.sceneHidden === true && { sceneHidden: true as const }),
   };
 }
 function layer(z: RawZone, at: Report) {

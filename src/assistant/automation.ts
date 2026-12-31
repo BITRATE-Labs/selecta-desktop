@@ -40,6 +40,10 @@ export type Draft = {
   launch?: ClockDeck[];
   cues?: Cue[];
 };
+export type EntryLevels = { side: Side } & Record<
+  "fader" | "low" | "mid" | "high",
+  number
+>;
 export const onDeck = (side: Side, d: Deck): ClockDeck => ({
   side,
   id: d.id,

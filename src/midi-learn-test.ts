@@ -40,7 +40,7 @@ function geometry() {
     .map((e) => e.dataset.id);
   const overflow = Array.from(
     document.querySelectorAll<HTMLElement>(
-      ".mapTitle,.mapOptions,.mapFocus,.mapActions,.mapInspector,.mapCompare,.mapBottom,.bindList,.bindTools,.mapHead,.mapWelcome",
+      ".mapTitle,.mapOptions,.mapFocus,.mapActions,.mapInspector,.mapCompare,.mapBottom,.bindList,.bindTools,.mapHead",
     ),
   ).flatMap((el) =>
     el.scrollWidth > el.clientWidth + 2 ? [el.className] : [],

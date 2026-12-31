@@ -297,6 +297,13 @@ function matched(r: Row, ref: Row) {
     ? { speed, pitch: 100 * (speed - 1) }
     : { speed: 1 + pitch / 100, pitch };
 }
+/** Where the levels of a deck begin, given what plays now. */
+function entryLevels(part: Part, deck: Deck | undefined, joining: boolean) {
+  const from = { fader: joining ? 0 : 1, low: 1, mid: 1, high: 1 };
+  for (const key of levels)
+    from[key] = deck?.playing ? deck[key] : (part[key] ?? from[key]);
+  return from;
+}
 function track(
   r: Row,
   ref: Row,
@@ -316,9 +323,7 @@ function track(
           : "Choose a track closer in tempo."),
     );
   const own = moves.filter((m) => same(m, part));
-  const from = { fader: joining ? 0 : 1, low: 1, mid: 1, high: 1 };
-  for (const key of levels)
-    from[key] = deck.playing ? deck[key] : (part[key] ?? from[key]);
+  const from = entryLevels(part, deck, joining);
   return {
     ...r,
     speed,
@@ -383,6 +388,9 @@ const firstDue = ({ decks, moves, lead }: Shape, rows: Row[]) =>
       !deck.playing && (part.enter ?? -lead) < 0 ? 0 : Infinity,
     ),
   );
+/** Seconds until an offered point is used. The model has to answer and the DJ
+ * may have to agree. */
+const reply = 15;
 function tooLate(
   shape: Shape,
   rows: Row[],
@@ -397,11 +405,15 @@ function tooLate(
     ...shape.moves.map(endOf),
     ...shape.decks.flatMap((p) => [p.enter ?? 0, p.leave ?? 0]),
   );
-  const from = pos + ahead * ref.bar;
-  const line = marks.grid + Math.ceil((from - marks.grid) / ref.bar) * ref.bar;
-  const next = [...linesOf(ref).filter((at) => at >= from), line].find(
-    (at) => at + last * ref.bar < length - hz,
-  );
+  const after = (from: number) => {
+    const line =
+      marks.grid + Math.ceil((from - marks.grid) / ref.bar) * ref.bar;
+    return [...linesOf(ref).filter((at) => at >= from), line].find(
+      (at) => at + last * ref.bar < length - hz,
+    );
+  };
+  const near = pos + ahead * ref.bar;
+  const next = after(near + reply * hz * ref.speed) ?? after(near);
   const n = ref.side + 1;
   throw new Guidance(
     `It is too late for this plan on deck ${n}. ` +
@@ -817,6 +829,32 @@ export function resolve(
 }
 
 // ---- For the model and the panel ----
+
+/** The plan with the levels it was drawn with. One that was left out depends on
+ * what plays, and that can change before the start. */
+export const asDrawn = (shape: Shape, { lanes }: Transition): Shape => ({
+  ...shape,
+  decks: shape.decks.map((p, n) => {
+    const { fader, low, mid, high } = lanes[n].from;
+    return { ...p, fader, low, mid, high };
+  }),
+});
+
+/** The same for a plan that is not worked out yet. `read` gives a deck that has
+ * its track. */
+export function asAsked(
+  shape: Shape,
+  read: (part: Part) => Deck | undefined,
+): Shape {
+  const joining = shape.decks.some((p) => read(p)?.playing);
+  return {
+    ...shape,
+    decks: shape.decks.map((p) => ({
+      ...p,
+      ...entryLevels(p, read(p), joining),
+    })),
+  };
+}
 
 /** What a paused deck still needs before the start, in the order it has to
  * happen. `speed` is the one it has now, also while it follows another deck. */

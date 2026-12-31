@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { searchChord } from "./app/shortcut";
 import { useEffect, useState } from "react";
 import { clock, db, type Snapshot } from "./api";
@@ -88,7 +89,7 @@ function Results({
   go: (x: Setting) => void;
 }) {
   const found = search(query, findable(keepInTray));
-  if (!found.length) return <p>No setting matches.</p>;
+  if (!found.length) return <Empty icon="search" name="No matches" />;
   return (
     <ul className="settingsResults">
       {found.map((x) => (

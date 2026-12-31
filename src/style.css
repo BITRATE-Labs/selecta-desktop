@@ -1174,6 +1174,11 @@ footer .interfaceZoom button.bare:not([data-id="size-reset"]) {
 footer .interfaceZoom [data-id="size-reset"] {
   min-width: calc(4ch + 9px);
 }
+/* The lines sit halfway between what they part. */
+footer:not([data-without~="gaps"]) :is(.interfaceZoom, .installStatus.bare) {
+  margin-left: -5px;
+  padding-left: 9px;
+}
 footer[data-without~="gaps"] {
   gap: 6px;
 }

@@ -491,7 +491,7 @@ fn an_unanswered_or_cancelled_sign_in_gives_its_key_back() {
     ask(&s, json!({"op":"sign_in"})).unwrap();
     fake.expired.store(true, Ordering::SeqCst);
     let e = ask(&s, json!({"op":"poll"})).unwrap_err().to_string();
-    assert!(e.contains("not approved in time"), "{e}");
+    assert!(e.contains("has expired"), "{e}");
     fake.expired.store(false, Ordering::SeqCst);
     ask(&s, json!({"op":"sign_in"})).unwrap();
     // Approved in the browser just as the member cancelled here.
@@ -538,6 +538,62 @@ fn a_kept_sign_in_survives_a_restart_and_an_expired_one_does_not() {
     // A file this Windows account can't open is not an account.
     fs::write(&file, b"from another computer").unwrap();
     assert!(!session(&fake, Some(file.clone())).active() && !file.exists());
+}
+#[cfg(windows)]
+#[test]
+fn a_portable_copy_stays_signed_in_when_its_app_files_are_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    let copy = |name: &str| {
+        let app = folder.path().join(name);
+        fs::create_dir(&app).unwrap();
+        fs::write(app.join("Selecta.exe"), "one").unwrap();
+        assert!(!selecta_room::version::installed(&app));
+        let root = selecta_room::version::data_dir(&app);
+        fs::create_dir(&root).unwrap();
+        (app, root)
+    };
+    let opened = |root: &Path| {
+        let services = crate::services::Services::new(root, "");
+        services
+            .handle("selecta", &json!({"op":"session"}))
+            .unwrap()
+    };
+    let (app, root) = copy("Portable");
+    assert_eq!(opened(&root)["configured"], false);
+    let fake = Arc::new(Fake::default());
+    fake.invited.store(true, Ordering::SeqCst);
+    let first = session(&fake, Some(root.join("Selecta.signin")));
+    approved(&fake, &first);
+    first.close();
+    for build in ["one", "two"] {
+        fs::write(app.join("Selecta.exe"), build).unwrap();
+        let state = opened(&root);
+        assert_eq!(state["configured"], true, "{build}");
+        let scopes = state["scopes"].as_array().unwrap();
+        assert!(scopes.contains(&json!("agent:chat")), "Ask after {build}");
+    }
+
+    // A second copy for the same Windows account uses the same key. Nothing
+    // renews it, so neither can lock the other out by reading the account.
+    let (_, other) = copy("Second");
+    fs::copy(root.join("Selecta.signin"), other.join("Selecta.signin")).unwrap();
+    let [one, two] = [&root, &other].map(|r| session(&fake, Some(r.join("Selecta.signin"))));
+    for s in [&one, &two, &one] {
+        ask(s, json!({"op":"account"})).unwrap();
+        assert_eq!(s.assistant("member", None).unwrap()["enabled"], true);
+    }
+    two.close();
+    assert_eq!(one.assistant("member", None).unwrap()["enabled"], true);
+    // Signing out ends the key itself, so it ends both.
+    ask(&two, json!({"op":"disconnect"})).unwrap();
+    assert!(ask(&one, json!({"op":"account"})).is_err() && !one.active());
+
+    // A rehearsal keeps nothing, even a file that is already there.
+    let (_, lab) = copy("Rehearsal");
+    fs::write(lab.join(".isolated"), "").unwrap();
+    fs::write(lab.join("Selecta.signin"), "kept").unwrap();
+    assert_eq!(opened(&lab)["configured"], false);
+    assert_eq!(fs::read(lab.join("Selecta.signin")).unwrap(), b"kept");
 }
 #[test]
 fn a_session_only_sign_in_ends_with_the_app() {

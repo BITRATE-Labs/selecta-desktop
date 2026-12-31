@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Empty, Failed } from "./empty";
 import type { EntryPoint } from "./beatport";
 import { send, type Library } from "./api";
 import { Icon } from "./icons";
@@ -171,6 +172,8 @@ export function Selecta({
   const [state, configure] = useState<Status>();
   const [job, busy] = useState<Job>();
   const [problem, warn] = useState("");
+  const [attempt, again] = useState(0);
+  const [arrived, arrive] = useState(false);
   const [page, setPage] = useState<Page>();
   const [friend, showFriend] = useState<Person>();
   const [kind, choose] = useState<Tab | undefined>(
@@ -214,7 +217,7 @@ export function Selecta({
             .catch((e) => mounted && void lost(e));
       })
       .catch(() => {
-        if (mounted) warn("Couldn’t open the Selecta account. Try again.");
+        if (mounted) warn("Couldn’t open your account");
       });
     return () => {
       mounted = false;
@@ -222,7 +225,7 @@ export function Selecta({
     };
     // Once for each opening. The callbacks only set state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [attempt]);
   // The queue belongs to the app and goes on without this window.
   const online = !!state?.configured && !state.lab;
   // Enter through the library at the exact linked playlist. The desktop
@@ -381,6 +384,7 @@ export function Selecta({
         if (task.current === current && !current.signal.aborted) {
           task.current = null;
           busy(undefined);
+          arrive(false);
         }
       });
   }
@@ -624,6 +628,7 @@ export function Selecta({
           dropKeep={dropKeep}
           run={(fn) => run("vault", fn)}
           busy={!!job}
+          problem={problem}
           moves={moves}
           act={act}
           landed={landed}
@@ -655,47 +660,64 @@ export function Selecta({
           }}
         />
       );
+    if (job === "browse" && arrived)
+      return (
+        <Empty
+          icon="check"
+          name={state.name ? "Signed in as " + state.name : "Signed in"}
+          note="Getting playlists…"
+        />
+      );
+    if (job === "match" || job === "browse")
+      return (
+        <Empty
+          state="busy"
+          name={
+            job === "match" ? "Checking local files…" : "Getting playlists…"
+          }
+          note={progress}
+        >
+          <button onClick={stop} data-id="selecta-stop">
+            Cancel
+          </button>
+        </Empty>
+      );
+    if (problem)
+      return (
+        <Failed
+          problem={problem}
+          id="selecta-refresh"
+          retry={() =>
+            selected
+              ? open(selected)
+              : browse(
+                  !kind || kind === "friends" ? "owned" : kind,
+                  false,
+                  group,
+                  friend,
+                )
+          }
+        />
+      );
+    if (kind === "groups" && groups && !group)
+      return <Empty icon="people" name="No groups yet" />;
     return (
-      <div className="selEmpty">
-        {job === "match" || job === "browse" ? (
-          <>
-            <b role="status">
-              {job === "match" ? "Checking local files…" : "Getting playlists…"}{" "}
-              {progress}
-            </b>
-            <button onClick={stop} data-id="selecta-stop">
-              Cancel
-            </button>
-          </>
-        ) : (
-          <>
-            <Icon name={kind === "groups" ? "people" : "playlist"} size={24} />
-            <h3>
-              {problem
-                ? "Couldn’t open playlists"
-                : kind === "groups" && groups && !group
-                  ? "No group playlists yet"
-                  : "Choose a playlist"}
-            </h3>
-            {selected && (
-              <button
-                data-id="selecta-refresh"
-                onClick={() => open(selected)}
-                disabled={!!job}
-              >
-                <Icon name="reset" />
-                Refresh
-              </button>
-            )}
-          </>
+      <Empty icon="playlist" name="Choose a playlist">
+        {selected && (
+          <button data-id="selecta-refresh" onClick={() => open(selected)}>
+            <Icon name="reset" />
+            Refresh
+          </button>
         )}
-      </div>
+      </Empty>
     );
   }
 
   const blocked = !!job && job !== "search";
   const host = !keep && !reviewWhole ? libraryHost : null;
   const listing = !!page && !selected;
+  const area = kind === "vault" || kind === "friends" ? kind : "playlists";
+  const barred = !!state?.more?.includes(area + ":read");
   const paused = cloud.sessionPaused || cloud.plan.paused;
   return (
     <SelectaSurface
@@ -734,9 +756,15 @@ export function Selecta({
                 }
               />
             </div>
-            <AllowRest more={state.more} done={configure} warn={warn} />
+            <AllowRest
+              more={state.more}
+              whole={barred}
+              done={configure}
+              warn={warn}
+            />
             <div
               className="selPanes"
+              hidden={barred}
               data-list-only={(listing && !groups) || undefined}
             >
               <PlaylistNav
@@ -802,17 +830,29 @@ export function Selecta({
             )}
           </>
         ) : state && !state.lab ? (
-          <SelectaSignIn state={state} update={configure} warn={warn} />
+          <SelectaSignIn
+            state={state}
+            update={(next) => {
+              arrive(next.configured);
+              configure(next);
+            }}
+            warn={warn}
+            problem={problem}
+          />
+        ) : state ? (
+          <Empty icon="cloud" name="Offline in this test profile" />
+        ) : problem ? (
+          <Failed
+            problem={problem}
+            retry={() => {
+              warn("");
+              again((n) => n + 1);
+            }}
+          />
         ) : (
-          !problem && (
-            <p role="status">
-              {state?.lab
-                ? "Connections are disabled in this test profile."
-                : "Checking connection…"}
-            </p>
-          )
+          <Empty state="busy" name="Opening Selecta Cloud…" />
         )}
-        {problem && (
+        {problem && state?.configured && (
           <div className="selError" role="alert" data-id="selecta-error">
             <Icon name="warning" />
             {problem}

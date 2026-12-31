@@ -40,6 +40,7 @@ import { stageDjsNow } from "./dj-board";
 import { codeForTake, drawListenerLink } from "./stream-layout";
 import { drawDmx, supportsDmx } from "./dmx";
 import { FlashLimiter } from "./shader/limiter";
+import { heldGate } from "./stage-hold";
 import { monitorSize, PreviewPerformance } from "./stage-resolution";
 
 const query = new URLSearchParams(location.search);
@@ -348,7 +349,21 @@ function drawLights(report: Packet | undefined, t: number) {
     drawDmx(ctx, report.dmx, t, true);
 }
 
-function drawOutputs(t: number) {
+const gate = heldGate();
+/** Only what the audience sees goes dark, never a private preview. */
+function blackout(t: number) {
+  const dark = gate(live && packet?.black === true, t);
+  if (dark) {
+    ctx.save();
+    ctx.resetTransform();
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+  }
+  return dark;
+}
+
+function drawMarks(t: number) {
   const report = recentLiveReport(t);
   // Draw after the limiter so no earlier frame can retain a revoked code.
   if (
@@ -359,7 +374,11 @@ function drawOutputs(t: number) {
     drawListenerLink(ctx, report.listenerCode, report.listenerJoin, t, music);
   if (!test && packet?.logo?.mark !== false)
     cornerMark(ctx, program.current?.layout ?? layout!, t, music);
-  drawLights(report, t);
+}
+
+function drawOutputs(t: number, dark: boolean) {
+  if (!dark) drawMarks(t);
+  drawLights(recentLiveReport(t), t);
   encode?.(canvas, t - performance.timeOrigin);
 }
 
@@ -369,9 +388,10 @@ function paint() {
   const t = frozen ? heardAt : now();
   if (paced && !previewDue(t)) return;
   if (drawPicture(t)) {
+    const dark = blackout(t);
     if (clear) limitClear(t);
     else limitFlashing(t);
-    drawOutputs(t);
+    drawOutputs(t, dark);
   }
   paints++;
   reportPaint(t);

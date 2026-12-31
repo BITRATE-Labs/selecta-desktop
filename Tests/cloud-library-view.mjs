@@ -12,7 +12,7 @@ const source =
   `
 {
  const prior=__TAURI_INTERNALS__.invoke;
- const me={member:"self",name:"Test DJ",configured:true,lab:false,vault:true,stays:true};
+ const me={member:"self",name:"Test DJ",configured:true,lab:false,vault:true};
  const summary=(id,name,itemCount=1)=>({id,name,itemCount,revision:1});
  const shared=summary("shared","Shared picks");
  const here=summary("here",catalog.playlists[0].name,40);

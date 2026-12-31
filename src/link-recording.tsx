@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { BeatportAcquire } from "./beatport-account";
 import { useBeatportActivity, quality } from "./beatport-activity";
 import "./beatport.css";
@@ -171,7 +172,9 @@ export function LinkRecording({
                 ))}
               </div>
             )}
-            {text.trim() && !files.length && <p>No matches</p>}
+            {text.trim() && !files.length && (
+              <Empty small icon="search" name="No matches" />
+            )}
           </>
         )}
         {error && (

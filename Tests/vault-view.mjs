@@ -16,7 +16,7 @@ const fixture =
 {
  snap.room.online=true;
  const prior=window.__TAURI_INTERNALS__.invoke;
- const me={member:"self", configured:true, vault:true,lab:false,stays:true,scopes:["vault:read","vault:write","library:read","playlists:read","playlists:write"]};
+ const me={member:"self", configured:true, vault:true,lab:false,scopes:["vault:read","vault:write","library:read","playlists:read","playlists:write"]};
  const shelf=Array.from({length:1593},(_,i)=>({entry:"e"+i,id:(i+10000).toString(16).padStart(64,"0"),file:"f"+i,credit:i===0?{title:"Sample 0000 (Extended Mix)",artist:"Test Artist",musicalKey:"8A",bpm:174,durationMs:185000}:undefined,name:"Test Artist - Sample "+String(i).padStart(4,"0")+" (Extended Mix).wav",size:1000241+i,here:false}));
  const seen=window.vaultCalls=[];
  const plan=window.plan={whole:false,paused:false,playlists:[],uploads:[],downloads:[]};
