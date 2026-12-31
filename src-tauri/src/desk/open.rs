@@ -117,7 +117,8 @@ impl Desk {
             route.clone(),
             if tray { audio::TRAY } else { &qa },
             preferences.get().speakers,
-            microphone::saved(&root),
+            microphone::saved(&root, microphone::FILE),
+            microphone::saved(&root, microphone::OUTPUTS),
         );
         let midi = Arc::new(Midi::using(root.join("midi.json"), preferences.clone()));
         let (saver, saves) = crossbeam_channel::bounded(1);
@@ -145,11 +146,7 @@ impl Desk {
                 &app_dir,
                 tray || !qa.is_empty() || crate::candidate::active(),
             ),
-            services: crate::services::Services::new(
-                &root,
-                &qa,
-                selecta_room::version::installed(&app_dir) && !root.join(".isolated").exists(),
-            ),
+            services: crate::services::Services::new(&root, &qa),
             stems: stems::Jobs::new(&app_dir),
             recordings: takes::Recordings::open(&root),
             preload: Default::default(),
@@ -164,6 +161,7 @@ impl Desk {
             visuals_output: Mutex::default(),
             stage: Mutex::default(),
             agent: Default::default(),
+            on_transport: Default::default(),
             closing: Mutex::default(),
             start_with_windows: std::sync::atomic::AtomicBool::new(
                 qa.is_empty()
@@ -184,11 +182,10 @@ impl Desk {
             beatport: Default::default(),
             vault: Default::default(),
             account_work: Default::default(),
-            generation: AtomicU64::new(0),
+            generation: Default::default(),
             profile_revision: AtomicU64::new(0),
             phrase_lines: Default::default(),
             opened: AtomicU64::new(0),
-            last_placement: Mutex::new(None),
             startup_claimed: AtomicBool::new(skip_startup_room(&app_dir, &qa)),
             app_dir,
             qa,

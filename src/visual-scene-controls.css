@@ -6,20 +6,48 @@
   padding-bottom: 7px;
   border-bottom: 1px solid var(--line);
 }
-.vjScenePresets {
+.vjScenes {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-.vjScenePresets strong {
+.vjScenes strong {
   margin-right: 4px;
 }
-.vjScenePresets button {
-  min-width: 7rem;
+.vjScenes button,
+.vjScenes input {
+  height: 34px;
 }
-.vjScenePresets small {
-  margin-left: auto;
+.vjScenes input {
+  width: 14rem;
+}
+.vjScenes [data-scene] {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 22rem;
+  padding: 3px 9px 3px 3px;
+}
+.vjScenes [data-scene] > span:last-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vjScenes .vjLook {
+  flex: none;
+  height: 26px;
+}
+.vjScenes em {
+  color: var(--red);
+  font-style: normal;
+  font-weight: 700;
+}
+.vjScenes [data-insert="before"] {
+  box-shadow: -4px 0 0 -1px var(--accent);
+}
+.vjScenes [data-insert="after"] {
+  box-shadow: 4px 0 0 -1px var(--accent);
 }
 .vjSceneSwitches {
   display: grid;

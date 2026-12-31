@@ -7,6 +7,8 @@ use super::*;
 pub struct LoadOptions {
     pub sync: bool,
     pub lock: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub match_loudness: bool,
 }
 impl LoadOptions {
     pub fn empty(&self) -> bool {
@@ -21,6 +23,11 @@ fn doubling(ratio: f64) -> Option<i8> {
     let n = ratio.log2().round();
     (n.abs() <= 2. && (ratio / 2_f64.powi(n as i32) - 1.).abs() <= 0.1).then_some(n as i8)
 }
+
+/// A deck that plays goes back to its own tempo in 300 ms, 10 ms at a time.
+/// A step at once is heard as a jump, above all with Key Lock off.
+pub(super) const RETURN: u32 = 14_400;
+const RETURN_STEP: u32 = 480;
 
 // A grid crossing between output samples belongs to this frame.
 fn phase_wait(offset: f64, step: f64, speed: f64) -> Result<u64> {
@@ -132,6 +139,24 @@ impl Deck {
     pub fn follows(&self, side: usize) -> bool {
         self.sync && self.leader != side
     }
+    /// The tempo a controller's fader has to come past before it moves this
+    /// deck. On the way back to the own tempo that is already zero.
+    pub fn pickup_bpm(&self) -> Option<f64> {
+        if self.returning != 0 {
+            return Some(self.marks.bpm);
+        }
+        self.held_bpm
+    }
+    /// Tempo reset is on: this deck plays at its own tempo until a DJ turns it
+    /// off, presses Sync or loads the next track.
+    pub fn tempo_locked(&self, side: usize) -> bool {
+        self.ready() && self.tempo_lock && !self.follows(side)
+    }
+    /// In earlier takes the lock stayed on through Sync and a load, and held
+    /// no tempo.
+    pub(super) fn old_tempo_lock(&self) -> bool {
+        self.tempo_lock && self.held_bpm.is_none()
+    }
     pub(super) fn effective_pitch(&self) -> f64 {
         self.held_bpm
             .map_or(self.pitch, |tempo| (tempo / self.marks.bpm - 1.) * 100.)
@@ -142,6 +167,7 @@ impl Deck {
     fn hold(&mut self, bpm: f64) {
         // Releasing sync or promoting a follower must never change the mix.
         self.doubling = 0;
+        self.returning = 0;
         // The most a recording or a room accepts.
         let bpm = bpm.min(720.);
         // A non-native tempo can no longer truthfully show a locked zero.
@@ -158,6 +184,10 @@ impl Deck {
             return;
         }
         let next = value.clamp(-self.range, self.range);
+        // A hand on the fader ends the way back to zero.
+        if std::mem::take(&mut self.returning) != 0 {
+            self.held_bpm = Some(self.marks.bpm);
+        }
         let target = self.effective_pitch();
         // Retain the accepted tempo across a handoff until the physical fader
         // catches up. A deliberate reset always returns to the original tempo.
@@ -376,6 +406,49 @@ impl Board {
             }
         }
     }
+    /// Back to the track's own tempo. A follower leaves Sync, so the decks it
+    /// played with stay as they are. The decks on a source follow it back.
+    /// The fader is held at zero until a controller's own comes past it.
+    pub(super) fn reset_tempo(&mut self, i: usize, lock: bool) {
+        let tempo = self.bpm(i);
+        let d = &mut self.decks[i];
+        let own = d.marks.bpm;
+        let changed = (tempo - own).abs() > 1e-8;
+        if d.follows(i) && (changed || lock) {
+            d.release_sync(tempo);
+        }
+        if lock {
+            // Also a source, or the next Master would take it along.
+            d.sync = false;
+            d.explicit_sync = false;
+        }
+        d.pitch = 0.;
+        let glides = changed && d.playing;
+        d.held_bpm = Some(if glides { tempo } else { own });
+        d.returning = if glides { RETURN } else { 0 };
+        d.tempo_lock |= lock;
+    }
+    pub(super) fn glide_tempo(&mut self, frames: u64) {
+        for (i, d) in self.decks.iter_mut().enumerate() {
+            if d.returning == 0 {
+                continue;
+            }
+            // `motion_span` ends at every step.
+            d.returning = d.returning.saturating_sub(frames as u32);
+            if !d.playing || d.follows(i) {
+                d.returning = 0;
+            }
+            let own = d.marks.bpm;
+            let steps = f64::from(d.returning / RETURN_STEP);
+            if d.returning == 0 {
+                d.held_bpm = Some(own);
+            } else if d.returning % RETURN_STEP == 0
+                && let Some(bpm) = &mut d.held_bpm
+            {
+                *bpm = own + (*bpm - own) * steps / (steps + 1.);
+            }
+        }
+    }
     pub(super) fn choose_master(&mut self, i: usize, on: bool) -> Result<()> {
         if on {
             ensure!(!self.decks[i].no_tempo, "Deck {} has no BPM yet", i + 1);
@@ -441,6 +514,7 @@ impl Board {
         // Choose half or double time before moving the playhead. A correction
         // in the old count can leave the deck a whole beat away.
         let d = &mut self.decks[i];
+        d.tempo_lock = d.old_tempo_lock();
         d.sync = true;
         d.leader = source;
         d.explicit_sync = self.tempo_master != Some(source);
@@ -808,6 +882,9 @@ impl Board {
             }
             if let Some(left) = d.jog.hold_left() {
                 span = span.min(left);
+            }
+            if d.returning != 0 {
+                span = span.min(u64::from((d.returning - 1) % RETURN_STEP + 1));
             }
             if d.playing && !d.jog.moving() && !d.looping() && self.base_speed(i) > 0. {
                 span = span.min(

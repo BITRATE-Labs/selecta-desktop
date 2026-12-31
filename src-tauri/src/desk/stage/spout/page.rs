@@ -29,8 +29,8 @@ pub(super) struct View {
     /// The page has its first picture. Before that it is a blank sheet.
     pub(super) drawn: Rc<Cell<bool>>,
     pub(super) gone: Rc<Cell<bool>>,
-    casting: Cell<u64>,
-    rendered: Cell<(u32, bool)>,
+    casting: Rc<Cell<u64>>,
+    rendered: Rc<Cell<(u32, bool)>>,
 }
 struct Window(HWND);
 impl Drop for Window {
@@ -100,6 +100,7 @@ impl View {
         unsafe {
             let mut token = 0;
             let (drawn, words) = (self.drawn.clone(), shared.clone());
+            let (casting, rendered) = (self.casting.clone(), self.rendered.clone());
             web.add_WebMessageReceived(
                 &WebMessageReceivedEventHandler::create(Box::new(move |web, a| {
                     let mut said = PWSTR::null();
@@ -107,7 +108,12 @@ impl View {
                         a.TryGetWebMessageAsString(&mut said)?;
                     }
                     match take_pwstr(said) {
-                        s if s == "drawn" => drawn.set(true),
+                        s if s == "drawn" => {
+                            // A page that loaded again was told nothing yet.
+                            casting.set(0);
+                            rendered.set(Default::default());
+                            drawn.set(true);
+                        }
                         s if s.starts_with("video ") => {
                             let cast = words.cast.lock().clone();
                             if let Some(ack) = cast.and_then(|c| c.receive(&s))
@@ -210,8 +216,8 @@ impl View {
                 page: host.cast()?,
                 drawn: Rc::default(),
                 gone: Rc::default(),
-                casting: Cell::new(0),
-                rendered: Cell::default(),
+                casting: Rc::default(),
+                rendered: Rc::default(),
             };
             let web = view.configure(w, h)?;
             view.listen(&web, shared)?;

@@ -634,6 +634,11 @@ impl State {
 }
 
 impl Profile {
+    /// Performance mode is on in the recording menu.
+    pub fn performing(&self) -> bool {
+        let state = self.current.lock();
+        state.saved.values.get("record.performance") == Some(&Value::Bool(true))
+    }
     pub(crate) fn practice_start(&self) -> bool {
         let state = self.current.lock();
         let values = &state.saved.values;

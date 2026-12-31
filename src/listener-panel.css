@@ -76,6 +76,28 @@
 .listenerDetails li:is([data-index="3"], [data-index="7"]) {
   --tone: #70e7ad;
 }
+.listenerDetails li:has(.deckReact) {
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 22%) auto auto;
+}
+.listenerDetails .deckReact {
+  display: grid;
+  place-items: center;
+  grid-column: 5;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: #edf5ff;
+  background: #1b2636;
+  border: 1px solid #354256;
+  border-radius: 4px;
+}
+.listenerDetails .deckReact:enabled:is(:hover, :focus-visible) {
+  background: #202c3c;
+  border-color: #7e91a8;
+}
+.listenerDetails .deckReact:disabled {
+  opacity: 0.45;
+}
 .listenerNumber {
   display: grid;
   place-items: center;
@@ -125,6 +147,12 @@
   .listenerDetails li {
     grid-template-columns: auto minmax(0, 1fr);
     gap: 4px 10px;
+  }
+  .listenerDetails li:has(.deckReact) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .listenerDetails .deckReact {
+    grid-area: 1 / 3;
   }
   .listenerNumber {
     align-self: start;

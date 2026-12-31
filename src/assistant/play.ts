@@ -1,10 +1,6 @@
-import { bpm, external, mayUse, send, type Side, type Deck } from "../api";
-import { firstFreeDeck } from "../deck-load";
+import { external, mayUse, send, type Side, type Deck } from "../api";
 import { blocked } from "../control-choices";
 import { samePick } from "../queue-pick";
-import { analysis } from "./markers";
-import { beforeDrop } from "./audio";
-import { compareDrops, dropPositions } from "./timing";
 import {
   count,
   frames,
@@ -17,14 +13,14 @@ import {
   seconds,
   type Args,
 } from "./input";
-import { nameOf, playable } from "./library";
+import { nameOf } from "./library";
 import { receipt, stale, type Desk, type State } from "./desk";
 import type { Approval } from "./turn";
 
 export const sideOf = (n: unknown) => (count(n, 1, 8) - 1) as Side;
 export const edit = (side: Side, d: Deck) => ({ side, id: d.id, rev: d.rev });
-const pairEdit = (side: Side, d: Deck) => [side, d.id, d.rev];
-const same = (a: Deck, b: Deck) => a.id === b.id && a.rev === b.rev;
+export const pairEdit = (side: Side, d: Deck) => [side, d.id, d.rev];
+export const same = (a: Deck, b: Deck) => a.id === b.id && a.rev === b.rev;
 export function permitted(state: State, i: Side) {
   const { s, shown, auto } = state,
     d = s.view.board.decks[i];
@@ -115,332 +111,6 @@ export async function moves(
     );
   }
 }
-async function prepareLoad(desk: Desk, a: Args, approve: Approval) {
-  only(a, "tracks decks phrasesBeforeDrop playTogether");
-  const refs = items(a.tracks, 4),
-    tracks = desk.dir.selection(refs);
-  requireThat(tracks.every(playable), "Choose local playable tracks.");
-  requireThat(a.playTogether == null || typeof a.playTogether === "boolean");
-  const play = a.playTogether === true;
-  const empty = (i: Side) =>
-    permitted(desk.read(), i) && firstFreeDeck(desk.read().s, [i]) === i;
-  const sides = a.decks
-    ? items(a.decks, 4).map(sideOf)
-    : desk.read().shown.filter(empty).slice(0, tracks.length);
-  requireThat(
-    sides.length === tracks.length &&
-      new Set(sides).size === sides.length &&
-      sides.every(empty),
-    "Free one visible deck for each track. Stop Auto Mix first.",
-  );
-  const original = sides.map((i) => desk.read().s.view.board.decks[i]);
-  const files: Awaited<ReturnType<typeof analysis>>[] = [];
-  for (const ref of refs) files.push(await analysis(desk, ref));
-  const points =
-    a.phrasesBeforeDrop == null
-      ? []
-      : files.map((file) => beforeDrop(file, count(a.phrasesBeforeDrop, 0, 8)));
-  for (const side of sides) {
-    if (play) manual(side, "play");
-    if (points.length) manual(side, "seek");
-  }
-  const lines = sides.map(
-    (i, n) =>
-      `Deck ${i + 1} · ${nameOf(tracks[n])}` +
-      (points.length ? ` · ${seconds(points[n])}s` : ""),
-  );
-  await approve({
-    kind: play ? "live" : "change",
-    title: play ? "Load and start together" : "Load paused",
-    lines,
-  });
-  requireThat(
-    sides.every(
-      (i, n) =>
-        empty(i) && same(original[n], desk.read().s.view.board.decks[i]),
-    ) && refs.every((ref, n) => desk.dir.track(ref).path === tracks[n].path),
-    stale,
-  );
-  return { sides, tracks, original, files, points, play };
-}
-export async function load(desk: Desk, a: Args, approve: Approval) {
-  const { sides, tracks, original, files, points, play } = await prepareLoad(
-    desk,
-    a,
-    approve,
-  );
-  for (const [n, i] of sides.entries()) {
-    desk.account.valid();
-    requireThat(
-      desk.read().put(i, tracks[n], "stage"),
-      "Loading stopped. Check the decks. No group start was sent.",
-    );
-  }
-  await until(
-    desk,
-    () =>
-      sides.every((i, n) => {
-        const d = desk.read().s.view.board.decks[i];
-        if (d.rev === original[n].rev || !d.length) return false;
-        requireThat(d.id === files[n].deck.id && !d.playing, stale);
-        return permitted(desk.read(), i);
-      }),
-    20000,
-  );
-  const loaded = sides.map((i, n) => {
-    const d = ready(desk, i);
-    requireThat(
-      !d.playing &&
-        d.id === files[n].deck.id &&
-        d.length === files[n].deck.length &&
-        (!points.length ||
-          JSON.stringify(d.marks) === JSON.stringify(files[n].deck.marks)),
-      stale,
-    );
-    return d;
-  });
-  if (play)
-    desk.record("Loaded paused on decks " + sides.map((i) => i + 1).join(", "));
-  if (points.length) {
-    await moves(
-      desk,
-      sides.map((side, n) => ({
-        ...edit(side, loaded[n]),
-        op: "seek",
-        value: points[n],
-        expected_playing: false,
-      })),
-    );
-    await until(desk, () =>
-      sides.every(
-        (i, n) => Math.abs(ready(desk, i, loaded[n]).pos - points[n]) <= 1,
-      ),
-    );
-  }
-  if (play) {
-    const decks = sides.map((i, n) => {
-      manual(i, "play");
-      const d = ready(desk, i, loaded[n]);
-      requireThat(
-        !d.playing && (!points.length || Math.abs(d.pos - points[n]) <= 1),
-        stale,
-      );
-      return pairEdit(i, d);
-    });
-    desk.account.valid();
-    await send("play_all", { decks });
-    await until(desk, () =>
-      sides.every((i, n) => {
-        const d = desk.read().s.view.board.decks[i];
-        requireThat(same(loaded[n], d), stale);
-        return d.playing;
-      }),
-    );
-  }
-  return receipt(
-    (play ? "Started together on decks " : "Loaded paused on decks ") +
-      sides.map((i) => i + 1).join(", "),
-  );
-}
-function currentDrop(desk: Desk, side: Side, deck: Deck) {
-  const song = desk.read().songs[side];
-  if (song?.id === deck.id && song.primary_drop != null)
-    return song.primary_drop;
-  if (deck.marks.drop > 0) return deck.marks.drop;
-}
-
-async function dropCheck(desk: Desk, sides: Side[]) {
-  const originals = sides.map((i) => ready(desk, i));
-  const targets = await Promise.all(
-    originals.map(async (d, n) => {
-      const side = sides[n];
-      const loaded = currentDrop(desk, side, d);
-      if (loaded != null) return loaded;
-      const file = await analysis(
-        desk,
-        desk.dir.describe(desk.dir.read().track(d.id)!).id,
-      );
-      requireThat(
-        file.deck.id === d.id &&
-          file.deck.length === d.length &&
-          file.deck.marks.bpm === d.marks.bpm &&
-          file.deck.marks.grid === d.marks.grid,
-        "The loaded grid on deck " +
-          (side + 1) +
-          " differs from the saved grid.",
-      );
-      return beforeDrop(file, 0);
-    }),
-  );
-  function sample(n: number) {
-    const side = sides[n],
-      deck = side + 1;
-    const d = ready(desk, side);
-    const primary = currentDrop(desk, side, d);
-    requireThat(
-      same(originals[n], d) &&
-        originals[n].marks.bpm === d.marks.bpm &&
-        originals[n].marks.grid === d.marks.grid &&
-        originals[n].marks.drop === d.marks.drop &&
-        (primary == null || primary === targets[n]),
-      "The track or grid on deck " + deck + " changed.",
-    );
-    requireThat(
-      !d.no_tempo &&
-        d.has_grid !== false &&
-        targets[n] > 0 &&
-        targets[n] < d.length,
-      "Check the grid and primary drop on deck " + deck + ".",
-    );
-    requireThat(
-      !(d.loop_out > d.loop_in),
-      "Exit the loop on deck " + deck + " first.",
-    );
-    return {
-      deck,
-      position: d.pos,
-      playing: d.playing,
-      drop: targets[n],
-      sourceBpm: d.marks.bpm,
-      tempo: bpm(desk.read().s.view.board, side),
-    };
-  }
-  return { originals, targets, sample };
-}
-export async function drops(desk: Desk, a: Args, approve: Approval) {
-  only(a, "action decks phrasesBeforeDrop");
-  const action = oneOf(a.action, ["compare", "cue", "start"]);
-  const sides = items(a.decks, 8).map(sideOf);
-  requireThat(new Set(sides).size === sides.length, "Choose each deck once.");
-  const { originals, targets, sample } = await dropCheck(desk, sides);
-  const rows = sides.map((_, n) => sample(n));
-  if (action === "compare") {
-    requireThat(a.phrasesBeforeDrop == null);
-    return {
-      result: {
-        timing: compareDrops(rows),
-        reference: rows[0].deck,
-        note: "Signed times at current tempos. Paused decks assume a simultaneous start. Negative times have passed.",
-      },
-    };
-  }
-  const phrases = count(a.phrasesBeforeDrop ?? 1, 0, 8);
-  const positions = dropPositions(rows, phrases);
-  const start = action === "start";
-  requireManual(sides, rows, start);
-  const names = sides.map((i) => i + 1).join(", ");
-  const label = (sides.length === 1 ? "deck " : "decks ") + names;
-  const lines = sides.map(
-    (i, n) =>
-      "Deck " +
-      (i + 1) +
-      " · " +
-      nameOf(desk.dir.read().track(originals[n].id)!) +
-      " · " +
-      seconds(positions[n]) +
-      "s → drop " +
-      seconds(targets[n]) +
-      "s",
-  );
-  await approve({
-    kind: "live",
-    title:
-      (start ? "Line up drops and start " : "Cue drops and pause ") + label,
-    lines,
-  });
-  function checked(n: number) {
-    const t = sample(n);
-    requireThat(
-      Math.abs(t.tempo - rows[n].tempo) < 0.001,
-      "The tempo on deck " + t.deck + " changed. Check the alignment.",
-    );
-    return t;
-  }
-  const pause = sides.flatMap((side, n) => {
-    const t = checked(n);
-    requireThat(
-      t.playing === rows[n].playing &&
-        (t.playing || t.position === rows[n].position),
-      "Playback on deck " + t.deck + " changed.",
-    );
-    return t.playing
-      ? [
-          {
-            ...edit(side, originals[n]),
-            op: "pause",
-            value: 0,
-            expected_playing: true,
-          },
-        ]
-      : [];
-  });
-  if (pause.length) {
-    await moves(desk, pause);
-    await until(desk, () => sides.every((_, n) => !checked(n).playing));
-    desk.record(
-      "Paused " +
-        (pause.length === 1 ? "deck " : "decks ") +
-        pause.map((p) => p.side + 1).join(", "),
-    );
-  }
-  const seek = sides.flatMap((side, n) => {
-    const t = checked(n);
-    requireThat(!t.playing, "Deck " + t.deck + " started playing.");
-    return Math.abs(t.position - positions[n]) > 1
-      ? [
-          {
-            ...edit(side, originals[n]),
-            op: "seek",
-            value: positions[n],
-            expected_playing: false,
-          },
-        ]
-      : [];
-  });
-  const positioned = (n: number) => {
-    const t = checked(n);
-    requireThat(!t.playing, "Deck " + t.deck + " started playing.");
-    return Math.abs(t.position - positions[n]) <= 1;
-  };
-  if (seek.length) await moves(desk, seek);
-  await until(desk, () => sides.every((_, n) => positioned(n)));
-  const cued = "Lined up drops on " + label;
-  if (start) {
-    desk.record(cued);
-    const decks = sides.map((side, n) => {
-      manual(side, "play");
-      requireThat(
-        positioned(n),
-        "Deck " + (side + 1) + " moved before playback.",
-      );
-      return pairEdit(side, originals[n]);
-    });
-    desk.account.valid();
-    await send("play_all", { decks });
-    await until(desk, () => sides.every((_, n) => checked(n).playing));
-  }
-  const completed = start
-    ? "Started " + label + (sides.length > 1 ? " together" : "")
-    : cued;
-  const timing = compareDrops(sides.map((_, n) => checked(n)));
-  return {
-    receipt: completed,
-    result: { completed, timing, cues: positions.map(seconds) },
-  };
-}
-
-function requireManual(
-  sides: Side[],
-  rows: { playing: boolean }[],
-  start: boolean,
-) {
-  for (const [n, i] of sides.entries()) {
-    if (rows[n].playing) manual(i, "pause");
-    manual(i, "seek");
-    if (start) manual(i, "play");
-  }
-}
-
 function playingDecks(desk: Desk) {
   const state = desk.read();
   return state.shown.filter(
@@ -499,62 +169,99 @@ function controlValue(op: string, d: Deck, a: Args) {
       return numberIn(a.value, 0, op === "fader" ? 1 : 2);
   }
 }
+const controls = [
+  "play",
+  "pause",
+  "return_cue",
+  "seek",
+  "sync",
+  "unload",
+  "fader",
+  "low",
+  "mid",
+  "high",
+  "trim",
+  "pitch",
+] as const;
+type Control = (typeof controls)[number];
+type Target = { side: Side; deck: Deck; value: number };
+
+const settled = (op: Control, { deck, value }: Target) =>
+  (op === "seek" && !deck.playing && Math.abs(deck.pos - value) <= 3) ||
+  (op === "pause" && !deck.playing) ||
+  (op === "play" && deck.playing) ||
+  (["fader", "low", "mid", "high", "trim"].includes(op) &&
+    deck[op as "fader"] === value);
+
+function changeText(op: Control, value: number, given: boolean) {
+  const name = op.replaceAll("_", " ");
+  if (!given) return name;
+  return op === "seek"
+    ? name + " to " + seconds(value) + "s"
+    : name + " → " + value;
+}
+
+/** One command for one deck or for several at once. */
 export async function control(desk: Desk, a: Args, approve: Approval) {
-  only(a, "deck action value");
+  only(a, "deck decks action value");
+  requireThat((a.deck == null) !== (a.decks == null), "Name deck or decks.");
   if (a.deck === "all") {
     requireThat(a.action === "pause" && a.value === undefined);
     return pauseAll(desk, approve);
   }
-  const side = sideOf(a.deck),
-    d = ready(desk, side);
-  const op = oneOf(a.action, [
-    "play",
-    "pause",
-    "return_cue",
-    "seek",
-    "sync",
-    "unload",
-    "fader",
-    "low",
-    "mid",
-    "high",
-    "trim",
-    "pitch",
-  ]);
-  manual(side, op);
-  const value = controlValue(op, d, a);
-  if (
-    (op === "seek" && !d.playing && Math.abs(d.pos - value) <= 3) ||
-    (op === "pause" && !d.playing) ||
-    (op === "play" && d.playing)
-  )
+  const op = oneOf(a.action, controls);
+  const sides =
+    a.decks != null ? items(a.decks, 8).map(sideOf) : [sideOf(a.deck)];
+  requireThat(new Set(sides).size === sides.length, "Choose each deck once.");
+  // Check every deck before the first one changes.
+  const all = sides.map((side): Target => {
+    const deck = ready(desk, side);
+    manual(side, op);
+    return { side, deck, value: controlValue(op, deck, a) };
+  });
+  const targets = all.filter((t) => !settled(op, t));
+  if (!targets.length)
     return {
       result: {
         unchanged: true,
-        deck: side + 1,
-        playing: d.playing,
-        position: seconds(d.pos),
+        decks: all.map(({ side, deck }) => ({
+          deck: side + 1,
+          playing: deck.playing,
+          position: seconds(deck.pos),
+        })),
       },
     };
-  const change =
-    op.replaceAll("_", " ") +
-    (a.value === undefined
-      ? ""
-      : op === "seek"
-        ? " to " + seconds(value) + "s"
-        : " → " + value);
-  const title = "Deck " + (side + 1) + " · " + change;
+  const label =
+    (targets.length === 1 ? "Deck " : "Decks ") +
+    targets.map((t) => t.side + 1).join(", ");
+  const title =
+    label + " · " + changeText(op, targets[0].value, a.value !== undefined);
   await approve({
     kind: "live",
     title,
-    lines: [nameOf(desk.dir.read().track(d.id)!)],
+    lines: targets.map((t) => nameOf(desk.dir.read().track(t.deck.id)!)),
   });
-  const latest = ready(desk, side, d);
-  if (op in d)
-    requireThat(d[op as keyof Deck] === latest[op as keyof Deck], stale);
-  await moves(desk, [
-    { ...edit(side, d), op, value, expected_playing: d.playing },
-  ]);
+  for (const { side, deck } of targets) {
+    const latest = ready(desk, side, deck);
+    if (op in deck)
+      requireThat(deck[op as keyof Deck] === latest[op as keyof Deck], stale);
+  }
+  if (op === "play" && targets.length > 1) {
+    // Starts on one frame. Separate presses would not.
+    await send("play_all", {
+      decks: targets.map((t) => pairEdit(t.side, t.deck)),
+    });
+    await until(desk, () => targets.every((t) => ready(desk, t.side).playing));
+  } else
+    await moves(
+      desk,
+      targets.map(({ side, deck, value }) => ({
+        ...edit(side, deck),
+        op,
+        value,
+        expected_playing: deck.playing,
+      })),
+    );
   return receipt(title);
 }
 

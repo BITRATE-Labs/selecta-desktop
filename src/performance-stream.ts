@@ -1,4 +1,5 @@
 import type { Venue } from "./visual-show.ts";
+import { setupSeen, sawSetup } from "./performance-steps.ts";
 
 // Only a deliberate switch from Practice can ask or start a stream. Reading
 // preferences, reloading a window and joining a room never trigger this path.
@@ -17,6 +18,7 @@ let source: Source | undefined;
 let blocked: (() => boolean) | undefined;
 let selected: PerformanceChoice | undefined;
 let prompt: PerformanceChoice | undefined;
+let settingUp = false;
 let turn = 0;
 const changed = new Set<() => void>();
 
@@ -24,18 +26,21 @@ export const pendingStreamName = () => selected?.name;
 export const pendingStreamAlways = () => !!selected?.always;
 type Mode = "ask" | "always" | "off";
 let desktopMode: Mode = "off";
-// The toolbar needs the warning only. Never cache a native destination or
-// a launch callback here. A press re-reads the encrypted book.
-export function notePerformanceMode(mode: Mode) {
-  if (mode === desktopMode) return;
+let desktopName = "";
+// The toolbar needs the warning and the service's name only. Never cache an
+// address or a launch callback here. A press re-reads the encrypted book.
+export function notePerformanceMode(mode: Mode, name = "") {
+  if (mode === desktopMode && name === desktopName) return;
   desktopMode = mode;
+  desktopName = name;
   notify();
 }
 export const performanceMode = (): Mode =>
   selected ? (selected.always ? "always" : "ask") : desktopMode;
+export const performanceName = () => desktopName;
 export type Prompt = Pick<
   PerformanceChoice,
-  "name" | "venue" | "detail" | "once"
+  "name" | "venue" | "detail" | "always" | "once"
 >;
 let visible: Prompt | undefined;
 export const performancePrompt = () => visible;
@@ -48,6 +53,7 @@ function notify() {
     name: prompt.name,
     venue: prompt.venue,
     detail: prompt.detail,
+    always: prompt.always,
     once: prompt.once,
   };
   for (const update of changed) update();
@@ -61,6 +67,7 @@ export function installPerformanceSource(
   return () => {
     if (blocked !== busy) return;
     source = blocked = undefined;
+    settingUp = false;
     notePerformanceMode("off");
     disarmStream();
   };
@@ -151,7 +158,32 @@ export async function answerPerformanceStream(
   if (!choice || !event.isTrusted || event.type !== "click") return;
   if (blocked?.()) return stayOffline();
   prompt = undefined;
-  await launch(choice, always);
+  await launch(choice, always || choice.always);
+}
+
+// The setup and the go-live question take turns, never both at once.
+export const performanceSetup = () => settingUp;
+export function showPerformanceSetup() {
+  sawSetup();
+  settingUp = true;
+  stayOffline();
+  notify();
+}
+export function closePerformanceSetup() {
+  settingUp = false;
+  notify();
+}
+function ask(choice: PerformanceChoice) {
+  settingUp = false;
+  prompt = choice;
+  notify();
+}
+/** Only shows the question. Its own button is what starts a stream. */
+export async function askToGoLive() {
+  const id = ++turn;
+  const choice = selected ?? (await source?.());
+  if (id !== turn || blocked?.()) return;
+  if (choice) ask(choice);
 }
 export async function startPerformanceStream(
   event: Event | undefined,
@@ -168,10 +200,11 @@ export async function startPerformanceStream(
     return;
   const id = ++turn;
   const choice = selected ?? (await source?.());
-  if (id !== turn || !choice || blocked?.()) return;
-  if (choice.always) return launch(choice, true);
-  prompt = choice;
-  notify();
+  if (id !== turn || blocked?.()) return;
+  if (choice?.always) return launch(choice, true);
+  // Without the Visuals tools there is nobody to show it.
+  if (blocked && !setupSeen()) return showPerformanceSetup();
+  if (choice) ask(choice);
 }
 if (typeof window !== "undefined")
   window.addEventListener("pagehide", disarmStream);

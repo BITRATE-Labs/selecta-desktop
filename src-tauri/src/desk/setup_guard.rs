@@ -17,7 +17,7 @@ impl Desk {
     }
 
     pub(super) fn restart_mode(&self, update: Option<&Restart>) -> Result<MutexGuard<'_, Mode>> {
-        self.check_restart_work()?;
+        self.check_restart_work(update.is_some())?;
         let mode = self.mode.try_lock_for(WAIT).context(BUSY)?;
         let Mode::Active(session) = &*mode else {
             bail!("Return to the decks first.")
@@ -38,7 +38,7 @@ impl Desk {
         // its audio tap in place until the window next reads its status.
         let direct = self.direct.try_lock_for(WAIT).context(BUSY)?;
         let failed = update.is_none() && direct.as_ref().is_some_and(direct::Active::failed);
-        ensure!(direct.is_none() || failed, "Stop the VRCDN stream first.");
+        ensure!(direct.is_none() || failed, "Stop the stream first.");
         ensure!(
             !self
                 .stage
@@ -78,7 +78,7 @@ impl Desk {
         Ok(())
     }
 
-    fn check_restart_work(&self) -> Result<()> {
+    fn check_restart_work(&self, updating: bool) -> Result<()> {
         ensure!(
             !selecta_room::stage::keeping_time_for_others() && !session::previous_clock(&self.root),
             "This computer is keeping a room in time. Wait for the room to end first."
@@ -101,12 +101,20 @@ impl Desk {
             !self.beatport_downloads_pending(),
             "Finish or cancel your Beatport downloads first."
         );
+        // The account syncs in the background. An update closes Selecta as the
+        // DJ would, which stops this work. Saved transfers go on at the next
+        // launch.
+        let transfers = {
+            let vault = self.vault.lock();
+            if updating {
+                vault.unsaved()
+            } else {
+                vault.unfinished()
+            }
+        };
+        ensure!(!transfers, "Finish or cancel your cloud transfers first.");
         ensure!(
-            !self.vault.lock().unfinished(),
-            "Finish or cancel your cloud transfers first."
-        );
-        ensure!(
-            self.account_work.try_write_for(WAIT).is_some(),
+            updating || self.account_work.try_write_for(WAIT).is_some(),
             "Wait for the account request to finish."
         );
         ensure!(
@@ -121,7 +129,7 @@ fn check_audio(live: &Live, failed_stream: bool, update: Option<&Restart>) -> Re
     ensure!(live.master_send.is_none(), "Disconnect OBS audio first.");
     ensure!(
         live.stream_send.is_none() || failed_stream,
-        "Stop the VRCDN stream first."
+        "Stop the stream first."
     );
     // Check the next queued board too. A controller press may be accepted
     // before the audio thread has played its first sample.
@@ -248,7 +256,7 @@ mod tests {
             check_audio(&live, false, None)
                 .unwrap_err()
                 .to_string()
-                .contains("VRCDN")
+                .contains("Stop the stream")
         );
         check_audio(&live, true, None).map(drop)
     }
@@ -324,6 +332,7 @@ mod tests {
         drop(writer);
         let account = desk.account_work.read();
         blocked(&desk, "account");
+        drop(desk.restart_mode(Some(&Restart::Idle))?);
         drop(account);
         desk.native.pending.lock()[2] = Some(19);
         blocked(&desk, "track to load");

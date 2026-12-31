@@ -109,6 +109,7 @@ impl Mixer {
                 d.parts = parts::ALL;
                 d.part_eq = false;
                 d.pad_fx = 0;
+                d.match_gain = None;
             }
             self.route(i, d, if on { parts::ALL } else { fx_parts });
         }
@@ -214,6 +215,7 @@ impl Mixer {
             peak.merge(frame.peaks());
             self.frame += 1;
         }
+        self.board.glide_tempo(out.len() as u64);
         self.board.complete_motion(moving, live, 0, None);
         self.meter_channels(&mut peak, levels, out.len());
         peak.rider_state = self.processors.rider_state(&bus);
@@ -249,7 +251,7 @@ impl Mixer {
                 &self.clips[i],
                 routing.rates[i],
                 &mut self.readers[i],
-                fx_parts,
+                (b.heard_parts(i, &self.clips[i]), fx_parts),
                 b.follower_loop(i).unwrap_or(false),
             )
         };

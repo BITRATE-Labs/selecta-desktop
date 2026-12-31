@@ -168,6 +168,7 @@ export async function deckTools(
     }
   }
   await click("edit3");
+  await click("editor-grid");
   const start = find('input[name="grid"]') as HTMLInputElement;
   Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
@@ -812,6 +813,7 @@ export async function deckTools(
     recordedAfter: activeRecording[0],
   };
   await click("takes");
+  await click("more-" + keyName);
   await wait(
     () => !!document.querySelector('[data-id="flag-clip-' + flag + '"]'),
     "clip from saved flag",

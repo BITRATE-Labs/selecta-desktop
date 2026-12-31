@@ -14,6 +14,7 @@ import { waveScales } from "./visible-audio";
 import {
   createContext,
   useContext,
+  useRef,
   useEffect,
   useSyncExternalStore,
   useState,
@@ -370,6 +371,7 @@ export function LayoutPanel({
 }) {
   const preset = useContext(DisplayPreset);
   const [left, dock] = useState(false);
+  const panel = useRef<HTMLElement>(null);
   const shown = useVisibleSides();
   useEffect(() => seen("layout." + tab), [tab]);
   useEffect(() => {
@@ -377,8 +379,22 @@ export function LayoutPanel({
       if (e.key === "Escape" && !document.querySelector("dialog[open]"))
         close();
     };
+    // A press anywhere else closes the panel and still does its own job.
+    const outside = (e: PointerEvent) => {
+      const at = e.target as Element;
+      if (
+        e.button === 0 &&
+        !panel.current!.contains(at) &&
+        !at.closest(".layoutButton, dialog, [popover]")
+      )
+        close();
+    };
     window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
+    window.addEventListener("pointerdown", outside, true);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("pointerdown", outside, true);
+    };
   }, [close]);
   const swatches = (
     key:
@@ -418,6 +434,7 @@ export function LayoutPanel({
   };
   return (
     <aside
+      ref={panel}
       className={"preferences " + (left ? "left" : "")}
       aria-label="Customize layout"
     >

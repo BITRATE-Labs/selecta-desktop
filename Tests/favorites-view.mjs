@@ -60,7 +60,7 @@ async function geometry(width) {
       const title=c.querySelector(".rowTitle").getBoundingClientRect();
       const star=c.querySelector(".trackStar").getBoundingClientRect();
       const marks=Array.from(c.querySelectorAll(":scope > span:not(.rowTitle),:scope > small")).map(s=>s.getBoundingClientRect());
-      return {left:title.left, width:title.width, star:star.width, after:star.left>=title.right-0.5 && marks.every(b=>b.left>=star.right-0.5), fits:star.right<=bounds.right && marks.every(b=>b.right<=bounds.right+0.5)};
+      return {left:title.left, width:title.width, star:star.width, after:star.left>=title.right+4 && marks.every(b=>b.left>=star.right+4) && star.top>=bounds.top+1 && star.bottom<=bounds.bottom-1, fits:star.right<=bounds.right && marks.every(b=>b.right<=bounds.right+0.5)};
     })
   })()`);
   assert.ok(sample.length > 2);

@@ -157,6 +157,7 @@ impl Desk {
                                 | "high"
                                 | "trim"
                                 | "pitch"
+                                | "reset_pitch"
                                 | "unload"
                         )
                     ),
