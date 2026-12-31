@@ -77,7 +77,7 @@ export const Ink = memo(
       const { line, times } = going.current;
       if (leaves !== undefined && times)
         return leave(svg.current!, line, times, leaves - performance.now());
-    }, [leaves, path]);
+    }, [leaves, path, color]);
     return (
       <svg
         ref={svg}
