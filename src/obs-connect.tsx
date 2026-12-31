@@ -17,7 +17,7 @@ import "./obs-connect.css";
 
 const widths = [640, 960, 1280, 1600, 1920, 2560, 3840];
 /** `Control::status` in src-tauri/src/desk/obs_control.rs. */
-type Link = {
+export type Link = {
   state: "connected" | "waiting" | "password" | "disabled" | "missing";
   collection: string | null;
   port: number;
@@ -197,16 +197,17 @@ function StreamReadout() {
 }
 
 const serverSettings = "OBS > Tools > WebSocket Server Settings";
-const linkName = {
+export const linkName = {
   connected: "Connected",
   waiting: "Waiting for OBS",
   password: "Wrong password",
   disabled: "Turn on the WebSocket server in OBS",
   missing: "OBS not found",
 } satisfies Record<Link["state"], string>;
+export const useObsLink = () => useSyncExternalStore(watch, () => link);
 /** Under the OBS button in Visuals, and in Audio. */
 export function ObsConnect({ venue }: { venue: Venue }) {
-  const now = useSyncExternalStore(watch, () => link);
+  const now = useObsLink();
   return now && <Panel key={venue} venue={venue} link={now} />;
 }
 function needsConnection(link: Link) {

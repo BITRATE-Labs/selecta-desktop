@@ -97,7 +97,8 @@ impl History {
         } = Checkpoint::read(root)?;
         info.check_replay()?;
         let mut events: Vec<Event> = lines_into(
-            &root.join("moves.jsonl"),
+            root,
+            "moves.jsonl",
             limits[0],
             info.version,
             Vec::push,
@@ -111,7 +112,8 @@ impl History {
         let joined = info.version >= 7;
         let mut rows = levels(root, limits[1], info.version, tail, keep)?;
         let mut screens: Vec<Screen> = lines_into(
-            &root.join("display.jsonl"),
+            root,
+            "display.jsonl",
             limits[2],
             info.version,
             Vec::push,
@@ -133,9 +135,9 @@ impl History {
             reconstruction(root, &info, limits[3], voice_bytes, trimmed, keep.is_some())?;
         let entries = passages(&rows, &events, &info)?;
         let notes = read_notes(root, &info, phrase_bytes, &events);
-        let previews = fs::read(root.join("overviews.json"))
+        let previews = open_log(root, "overviews.json", u64::MAX)
             .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|file| serde_json::from_reader(BufReader::new(file)).ok())
             .unwrap_or_default();
         Ok(Self {
             notes,
@@ -180,7 +182,7 @@ impl History {
     }
 }
 
-fn levels(
+pub(super) fn levels(
     root: &Path,
     limit: u64,
     version: u32,
@@ -188,7 +190,8 @@ fn levels(
     keep: KeepReading<'_>,
 ) -> Result<Vec<Row>> {
     let mut rows: Vec<Row> = lines_into(
-        &root.join("levels.jsonl"),
+        root,
+        "levels.jsonl",
         limit,
         version,
         // Older versions wrote a row for every block, silent or not.
@@ -268,11 +271,10 @@ fn reconstruction(
 }
 
 fn read_pointers(root: &Path, limit: u64, info: &Info, trimmed: bool) -> Result<Vec<Pointer>> {
-    let pointer_file = root.join("readers.jsonl");
-    if !pointer_file.is_file() {
+    if !has_log(root, "readers.jsonl") {
         return Ok(vec![]);
     }
-    let mut pointers: Vec<Pointer> = lines(&pointer_file, limit, info.version)?;
+    let mut pointers: Vec<Pointer> = lines(root, "readers.jsonl", limit, info.version)?;
     if trimmed {
         pointers.retain(|p| p.at() <= info.frames);
     }
@@ -280,11 +282,10 @@ fn read_pointers(root: &Path, limit: u64, info: &Info, trimmed: bool) -> Result<
 }
 
 fn read_voice(root: &Path, limit: u64, version: u32) -> Result<Vec<Spoken>> {
-    let path = root.join("voice.jsonl");
-    if !path.is_file() {
+    if !has_log(root, "voice.jsonl") {
         return Ok(vec![]);
     }
-    let voice: Vec<Spoken> = lines(&path, limit, version)?;
+    let voice: Vec<Spoken> = lines(root, "voice.jsonl", limit, version)?;
     ensure!(voice.is_sorted_by_key(|s| s.at), "Voice order");
     Ok(voice)
 }
@@ -354,7 +355,7 @@ fn read_notes(
         // A crash during close can leave a newer room.json. Only expose
         // the journal prefix committed alongside the rest of this replay.
         let mut phrases: Vec<PhraseSnapshot> = if bytes > 0 {
-            lines(&root.join("phrases.jsonl"), bytes, info.version).unwrap_or_default()
+            lines(root, "phrases.jsonl", bytes, info.version).unwrap_or_default()
         } else {
             Vec::new()
         };

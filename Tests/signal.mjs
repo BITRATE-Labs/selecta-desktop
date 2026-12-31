@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
+import { logText } from "./take-log.mjs";
 
 const [crate, root, role] = process.argv.slice(2);
 const dir = path.join(root, role);
@@ -31,8 +32,7 @@ const songs = crateInfo.map((e, i) => {
   return pcm;
 });
 const lines = (f) =>
-  read(dir, f)
-    .toString()
+  logText(path.join(dir, f))
     .trim()
     .split(/\r?\n/)
     .map((x) => JSON.parse(x));

@@ -12,6 +12,13 @@ import {
   type PerformanceChoice,
   type Prompt,
 } from "./performance-stream";
+import {
+  outputName,
+  outputsOf,
+  programLine,
+  streamName,
+  transportOf,
+} from "./stream-services";
 import { Pop } from "./widgets";
 import { StreamPreview } from "./stream-preview";
 
@@ -25,7 +32,10 @@ async function policyRequest(action: string, args?: Record<string, unknown>) {
   const ticket = ++currentRead;
   const policy = await broadcast<Policy>(action, args);
   if (ticket === currentRead)
-    notePerformanceMode(policy?.profile ? policy.mode : "off");
+    notePerformanceMode(
+      policy?.profile ? policy.mode : "off",
+      policy?.profile ? streamName(policy.profile) : "",
+    );
   return policy;
 }
 export const streamPolicy = () => policyRequest("performance");
@@ -69,10 +79,14 @@ async function desktopChoice(): Promise<PerformanceChoice | undefined> {
   const { mode, profile } = policy;
   if (!profile || mode === "off") return;
   return {
-    name: "VRCDN · " + profile.name,
+    name: [...new Set([streamName(profile), profile.name])].join(" · "),
     venue: profile.venue,
-    detail:
-      "VRCDN receives this picture, your master mix and your stream key over unencrypted RTMP.",
+    detail: [
+      ...outputsOf(profile).map(
+        (o) => outputName(o, profile) + " · " + transportOf(o),
+      ),
+      programLine(profile),
+    ].join("\n"),
     always: mode === "always",
     start: (remember, active) =>
       startProfile(profile.id, policy, remember, active),
@@ -103,8 +117,10 @@ function GoLive({ choice }: { choice: Prompt }) {
       <div className="castPanel performancePrompt" data-agent-secret>
         <h3>{choice.name}</h3>
         <StreamPreview venue={choice.venue} />
-        <p>{choice.detail ?? "Stream your master mix and current picture."}</p>
-        {!choice.once && (
+        <p className="castDetail">
+          {choice.detail ?? "Stream your master mix and current picture."}
+        </p>
+        {!choice.once && !choice.always && (
           <label className="check">
             <input
               data-id="cast-always"

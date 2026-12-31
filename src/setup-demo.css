@@ -6,7 +6,7 @@
   display: flex;
   align-items: center;
   gap: 0.8em;
-  background: linear-gradient(155deg, #18212e, #090e15 80%);
+  background: #0d131c;
   border: 1px solid #303d4f;
   border-radius: 5px;
   padding: 0.8em;
@@ -50,7 +50,7 @@
 .setupKey.play {
   color: var(--setup-play);
   background: color-mix(in srgb, currentColor 13%, var(--setup-screen));
-  border-radius: 8px;
+  border-radius: 6px;
   border-width: 2px;
 }
 .setupKey.play svg {
@@ -58,9 +58,11 @@
   height: auto;
 }
 .setupKey.play.running {
-  background: var(--setup-play);
-  color: var(--setup-screen);
-  box-shadow: 0 0 10px #5ae6a127;
+  background: radial-gradient(closest-side, #04100b 40%, #07281d 68%, #1a7a54);
+  color: #f2fff8;
+  border-color: var(--setup-play);
+  border-radius: 99px;
+  box-shadow: 0 0 10px #5ae6a18c;
 }
 .setupTracks,
 .setupLane {
@@ -154,11 +156,15 @@
   left: 75%;
   top: 0;
   bottom: 0;
-  padding-left: 0.65em;
   border-left: 1px dashed #a4b6c8;
-  text-shadow: 0 1px 2px #000;
-  color: #f7f9fcff;
   font-size: 0.88em;
+}
+.setupLoading .setupDrop b {
+  display: block;
+  padding: 1px 6px;
+  background: #0d131c;
+  color: #f7f9fc;
+  font-weight: 600;
 }
 .setupSync {
   display: flex;

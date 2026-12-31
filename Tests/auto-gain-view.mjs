@@ -13,9 +13,9 @@ const setup =
  const raw=__TAURI_INTERNALS__.invoke;
  const timing={attack_ms:250,recovery_db_s:2,hold_s:5};
  const fresh=()=>({eq:{low:0,mid:0,high:0},multiband:true,
-  upward:true,lift_threshold:-36,lift_max:1,lift_ratio:1.5,lift_attack_ms:300,lift_release_ms:4,lift_makeup:0,
-  compressor:true,threshold:-1,ratio:4,attack_ms:1.5,release_ms:160,makeup:0,
-  limiter:true,clip:true,ceiling:-1.5,recovery_ms:120,headroom:4,rider:true,rider_max:1,response:{...timing}});
+  upward:true,lift_threshold:-22,lift_max:2,lift_ratio:1.5,lift_attack_ms:300,lift_release_ms:4,lift_makeup:0,
+  compressor:true,threshold:-6,ratio:4,attack_ms:1.5,release_ms:160,makeup:0,
+  limiter:true,clip:true,ceiling:-1.5,recovery_ms:120,headroom:4,rider:true,rider_max:2,response:{...timing}});
  const board=snap.view.board;
  board.output=fresh();
  Object.assign(snap.view.levels,{rider:1.25,rider_state:"cutting",limiting:0.5,compression:1.1});
@@ -95,7 +95,7 @@ try {
   await click("bus-reset");
   await until('!!find("rider-status")');
   await until(
-    'find("bus-lift-max")?.value==="1" && find("bus-rider-max")?.value==="1" && !!document.querySelector(".splitReadings")',
+    'find("bus-lift-max")?.value==="2" && find("bus-rider-max")?.value==="2" && !!document.querySelector(".splitReadings")',
   );
   await click("bus-upward");
   await click("bus-full");

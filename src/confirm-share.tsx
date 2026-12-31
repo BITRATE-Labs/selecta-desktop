@@ -1,3 +1,4 @@
+import { creditOf } from "./display-credits";
 import type { LoadReplacement } from "./deck-load";
 import { isComputer } from "./computer-rows";
 import { computerLoad } from "./computers";
@@ -72,7 +73,7 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
   return (
     <Pop title="Load in this room?" close={close}>
       <p>
-        <strong>{song.title}</strong> · Deck {letter(i)}
+        <strong>{creditOf(song).title}</strong> · Deck {letter(i)}
       </p>
       <p>
         Anyone in the room can hear and record the audio. DJs see the waveform,

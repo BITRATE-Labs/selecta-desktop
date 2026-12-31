@@ -6,14 +6,14 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { logText } from "./take-log.mjs";
 const members = ["one", "two", "three", "four"];
 const formats = ["aiff", "flac", "m4a", "webm"];
 const digest = (data) => createHash("sha256").update(data).digest("hex");
 const json = (p) =>
   JSON.parse(fs.readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
 const rows = (p) =>
-  fs
-    .readFileSync(p, "utf8")
+  logText(p)
     .trim()
     .split(/\r?\n/)
     .map((line) => JSON.parse(line));

@@ -13,9 +13,9 @@ pub(super) struct Writer {
     files: Option<Replay>,
     master: Option<Master>,
     addresses: PathBuf,
-    readers: Option<BufWriter<File>>,
+    readers: Option<Log>,
     spoken: PathBuf,
-    voice: Option<BufWriter<File>>,
+    voice: Option<Log>,
     journal: PhraseJournal,
 }
 
@@ -50,9 +50,9 @@ impl Writer {
             end: None,
             files,
             master,
-            addresses: root.join("readers.jsonl"),
+            addresses: root.join("readers.jsonl.gz"),
             readers: None,
-            spoken: root.join("voice.jsonl"),
+            spoken: root.join("voice.jsonl.gz"),
             voice: None,
             journal: PhraseJournal {
                 pending: Some(pending),
@@ -183,11 +183,11 @@ impl Writer {
     }
 
     fn finish(mut self) -> Result<Info> {
-        for mut f in [self.readers.take(), self.voice.take()]
+        for log in [self.readers.take(), self.voice.take()]
             .into_iter()
             .flatten()
         {
-            f.flush()?
+            end_log(log)?;
         }
         let written = self.info.frames;
         let frames = self.end.unwrap_or(written);
@@ -211,11 +211,11 @@ impl Writer {
     fn remove_empty(&self, parts: u32) {
         for name in [
             "master.wav",
-            "moves.jsonl",
-            "levels.jsonl",
-            "display.jsonl",
-            "readers.jsonl",
-            "voice.jsonl",
+            "moves.jsonl.gz",
+            "levels.jsonl.gz",
+            "display.jsonl.gz",
+            "readers.jsonl.gz",
+            "voice.jsonl.gz",
             "phrases.jsonl",
             "checkpoint.json",
         ] {
@@ -229,21 +229,18 @@ impl Writer {
 }
 
 struct Replay {
-    moves: BufWriter<File>,
-    levels: BufWriter<File>,
-    display: BufWriter<File>,
+    moves: Log,
+    levels: Log,
+    display: Log,
     // The level row still growing, until one that can't join it.
     tail: Option<Row>,
 }
 impl Replay {
     fn open(root: &Path) -> Result<Self> {
-        let open = |name: &str| {
-            File::create(root.join(name)).map(|f| BufWriter::with_capacity(IO_BUFFER, f))
-        };
         Ok(Self {
-            moves: open("moves.jsonl")?,
-            levels: open("levels.jsonl")?,
-            display: open("display.jsonl")?,
+            moves: create_log(&root.join("moves.jsonl.gz"))?,
+            levels: create_log(&root.join("levels.jsonl.gz"))?,
+            display: create_log(&root.join("display.jsonl.gz"))?,
             tail: None,
         })
     }
@@ -270,9 +267,9 @@ impl Replay {
             row.n = row.n.min((frames - row.at).min(u32::MAX.into()) as u32);
             line(&mut self.levels, &row)?;
         }
-        self.moves.flush()?;
-        self.levels.flush()?;
-        self.display.flush()?;
+        for log in [self.moves, self.levels, self.display] {
+            end_log(log)?;
+        }
         Ok(())
     }
 }
@@ -375,22 +372,23 @@ impl Master {
         Ok(())
     }
 }
-fn line(file: &mut BufWriter<File>, value: &impl Serialize) -> Result<()> {
-    serde_json::to_writer(&mut *file, value)?;
+fn line(mut file: impl Write, value: &impl Serialize) -> Result<()> {
+    serde_json::to_writer(&mut file, value)?;
     file.write_all(b"\n")?;
     Ok(())
 }
 /// To a file that most recordings never need.
-fn append(file: &mut Option<BufWriter<File>>, path: &Path, value: &impl Serialize) -> Result<()> {
+fn append(file: &mut Option<Log>, path: &Path, value: &impl Serialize) -> Result<()> {
     let file = match file {
         Some(file) => file,
-        None => file.insert(BufWriter::with_capacity(IO_BUFFER, File::create(path)?)),
+        None => file.insert(create_log(path)?),
     };
     line(file, value)
 }
-fn flush_size(file: &mut BufWriter<File>) -> Result<u64> {
-    file.flush()?;
-    Ok(file.get_ref().metadata()?.len())
+/// Everything so far can be read back from this many bytes.
+fn flush_size(log: &mut Log) -> Result<u64> {
+    log.flush()?;
+    Ok(log.get_ref().get_ref().metadata()?.len())
 }
 
 // Keep checkpoints small even after a long set. Only the disk worker owns
@@ -417,6 +415,7 @@ impl PhraseJournal {
         for p in rx.try_iter().take(rx.len()) {
             line(&mut file, &p)?;
         }
-        flush_size(&mut file)
+        file.flush()?;
+        Ok(file.get_ref().metadata()?.len())
     }
 }

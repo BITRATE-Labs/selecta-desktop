@@ -78,9 +78,7 @@ function recordingMonitor(ctx: AudioContext, desk: AudioWorkletNode) {
       function blocked({ data }: MessageEvent) {
         if (data.type === "monitor-stop" && active && data.ticket === active) {
           pause();
-          fail(
-            "Use separate headphones or stop the mix and leave the room to preview.",
-          );
+          fail("Use separate headphones or stop the mix to preview.");
         }
       }
       stop = pause;

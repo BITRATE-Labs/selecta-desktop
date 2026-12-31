@@ -9,12 +9,13 @@ import {
   type RefObject,
 } from "react";
 import { HZ, issue, mayUse, type Side, type Snapshot, type Song } from "./api";
-import { snapStart } from "./control-choices";
+import { snapStarts } from "./control-choices";
 import { callAt, type CallStops, type DetailCalls } from "./call-positions";
 import { guideOpacity, previewCount, type Landing } from "./snap-overview";
 import { MixContext } from "./mix-context";
 import { listen, current } from "./motion";
 import { now } from "./transport-view";
+import { roles, whole } from "./indicators";
 import { SnapGuide } from "./snap-guide";
 import type { WaveClick } from "./wave-gesture";
 import { NavigationHints, type Targets } from "./navigation-hints";
@@ -27,14 +28,19 @@ type Line = {
   playhead: number;
   overview: boolean;
   pointer?: RefObject<OverviewPointer | null>;
-  detailCalls?: (calls?: DetailCalls) => void;
+  publish: (calls?: DetailCalls) => void;
 };
 export type OverviewPointer = {
   move: (at?: number, shift?: boolean) => void;
   seek: (at: number) => number | undefined;
   click: (at: number) => WaveClick | undefined;
 };
-type Paint = (position?: number, head?: number, stops?: CallStops) => void;
+type Paint = (
+  position?: number,
+  head?: number,
+  stops?: CallStops,
+  moving?: boolean,
+) => void;
 type Register = (paint: Paint, side: Side) => () => void;
 type Guides = {
   register: Register;
@@ -103,15 +109,19 @@ export function SnapLines({
     };
   }, [s, board, songs, tags, gesture]);
   const moving = visible && board.decks.some((d) => d.playing);
-  const [paintSide] = useState(() => (paint: Paint, i: Side) => {
-    if (checking.current?.[i]) paint();
-    else
-      paint(
-        snapping.current ? guide.destination(i) : undefined,
-        guide.head(i),
-        guide.calls(i),
-      );
-  });
+  const [paintSide] = useState(
+    () =>
+      (paint: Paint, i: Side, moving = false) => {
+        if (checking.current?.[i]) paint();
+        else
+          paint(
+            snapping.current ? guide.destination(i) : undefined,
+            guide.head(i),
+            guide.calls(i),
+            moving,
+          );
+      },
+  );
   // Use the same display timestamp as the wave painter. One animation
   // callback serves every guide, even when a packet and a snapshot arrive
   // together. Scoring stays on the guide's cue-change schedule.
@@ -119,7 +129,7 @@ export function SnapLines({
     let pending = 0;
     function paint(t: number, live: boolean) {
       const moving = guide.advance(live ? current() : undefined, t);
-      for (const [paintLine, i] of lines) paintSide(paintLine, i);
+      for (const [paintLine, i] of lines) paintSide(paintLine, i, moving);
       return moving;
     }
     function frame(at: number) {
@@ -160,8 +170,8 @@ export function SnapLines({
       const { s, autoMix } = latest.current;
       const d = s.view.board.decks[side];
       const at = Math.min(d.length - 1, Math.round(pick.destination));
-      const { live, muted } = snapStart(s, side, autoMix);
-      if (!d.playing && !live) return at;
+      if (!d.playing && (s.review || autoMix || !snapStarts(s, side)))
+        return at;
       const motion = guide.motion(side, pick);
       // A deck can mount before the first transport packet. Hold the guide
       // at its snapshot position until the audio clock becomes available.
@@ -183,14 +193,12 @@ export function SnapLines({
           })),
         };
       const done = issue("control", {
-        catch: muted,
         change: {
           side,
           id: d.id,
           rev: d.rev,
           op: "align_point",
           overview_snap: d.playing ? "playing" : "paused",
-          mute_on_load: muted,
           value: motion.value,
           align: motion.align,
         },
@@ -233,48 +241,48 @@ export function SnapLine({
   playhead,
   overview,
   pointer,
-  detailCalls,
+  publish,
 }: Line) {
   const guides = useContext(Guides);
   const ref = useRef<HTMLSpanElement>(null);
   const hover = useRef<HTMLSpanElement>(null);
-  const previous = useRef<HTMLSpanElement>(null);
-  const following = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!guides || !element || !width || !(span > 0)) return;
     const scale = window.devicePixelRatio || 1;
-    const line = (el: HTMLSpanElement, smooth = false) => {
+    const half = (whole(roles.guide.width, scale) >> 1) / scale;
+    // A gliding guide moves by parts of a pixel. At rest it is sharp.
+    let gliding = false;
+    const line = (el: HTMLSpanElement) => {
       let last: number | undefined;
-      return (position: number | undefined, head: number, avoid = -4) => {
+      return (position: number | undefined, head: number) => {
         const fraction =
           position == null
             ? -1
             : overview
               ? position / span
               : playhead + (position - head) / span;
-        const pixel =
+        const at = fraction * width;
+        const x =
           fraction < 0 || fraction >= 1
             ? -1
-            : smooth
-              ? fraction * width
-              : Math.round(fraction * width * scale) / scale;
-        const x = Math.abs(pixel - avoid) < 2 ? -1 : pixel;
+            : gliding
+              ? at
+              : Math.round(at * scale) / scale;
         if (last === x) return x;
         last = x;
         if (el.hidden !== x < 0) el.hidden = x < 0;
-        if (x >= 0) el.style.transform = "translate3d(" + x + "px,0,0)";
+        if (x >= 0)
+          el.style.transform = "translate3d(" + (x - half) + "px,0,0)";
         return x;
       };
     };
-    const snap = line(element, true),
-      back = previous.current && line(previous.current),
-      next = following.current && line(following.current);
+    const snap = line(element);
     const previews =
       hover.current &&
       Array.from(hover.current.children, (el) => {
         const mark = el as HTMLSpanElement;
-        const draw = line(mark, true);
+        const draw = line(mark);
         let last: number | undefined;
         return (position: number | undefined, cursor: number | undefined) => {
           const x = draw(position, 0);
@@ -326,21 +334,20 @@ export function SnapLine({
       window.addEventListener("keydown", shift);
       window.addEventListener("keyup", shift);
     }
-    // A detail lane paints CALL on its own clock. Publish only a new stop
-    // list or a change in which marker the blue sync guide covers.
+    // The painter draws CALL among the marks on its own clock. Publish only a
+    // new stop list, or a change in which stop the blue guide stands on.
     let last: DetailCalls | undefined;
-    const paint: Paint = (position, head = 0, stops) => {
+    const paint: Paint = (position, head = 0, stops, moving = false) => {
+      gliding = moving;
       const x = snap(position, head);
-      if (detailCalls) {
-        if (!stops) {
-          if (last) detailCalls(undefined);
-          last = undefined;
-          return;
-        }
+      if (!stops) {
+        if (last) publish(undefined);
+        last = undefined;
+      } else {
         const covered = (forward: boolean) => {
           if (x < 0 || position == null) return false;
           const at = callAt(stops, head, forward);
-          return at != null && Math.abs(at - position) * width < 2 * span;
+          return at != null && Math.abs(at - position) * width < span;
         };
         const hideBack = covered(false),
           hideNext = covered(true);
@@ -350,44 +357,24 @@ export function SnapLine({
           last.hideNext !== hideNext
         ) {
           last = { stops, hideBack, hideNext };
-          detailCalls(last);
+          publish(last);
         }
-        return;
       }
-      const avoid = x < 0 ? undefined : x;
-      back?.(stops && callAt(stops, head, false), head, avoid);
-      next?.(stops && callAt(stops, head, true), head, avoid);
       redraw();
     };
     const unregister = guides.register(paint, side);
     return () => {
       unregister();
-      if (last) detailCalls?.();
+      if (last) publish();
       if (!pointer) return;
       pointer.current = null;
       window.removeEventListener("blur", clear);
       window.removeEventListener("keydown", shift);
       window.removeEventListener("keyup", shift);
     };
-  }, [guides, side, width, span, playhead, overview, pointer, detailCalls]);
+  }, [guides, side, width, span, playhead, overview, pointer, publish]);
   return guides && width > 0 && span > 0 ? (
     <>
-      {overview && (
-        <>
-          <span
-            className="callLanding previousCall"
-            aria-hidden="true"
-            hidden
-            ref={previous}
-          />
-          <span
-            className="callLanding nextCall"
-            aria-hidden="true"
-            hidden
-            ref={following}
-          />
-        </>
-      )}
       <span className="snapLanding" aria-hidden="true" hidden ref={ref} />
       {pointer && (
         <span ref={hover} aria-hidden="true" style={{ display: "contents" }}>
