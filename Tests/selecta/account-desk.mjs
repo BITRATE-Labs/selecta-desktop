@@ -38,7 +38,6 @@ const signedOut = {
   configured: false,
   lab: false,
   vault: false,
-  stays: false,
   pending: null,
 };
 let account = signedOut;

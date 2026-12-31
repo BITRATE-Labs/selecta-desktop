@@ -16,6 +16,9 @@ footer button.bare.askToggle[aria-pressed="true"] {
   background: color-mix(in srgb, #997aff 22%, var(--panel));
   border-color: #a689ff;
 }
+footer .askToggle[data-off] {
+  opacity: 0.55;
+}
 footer .askToggle[data-review]::after {
   content: "";
   position: absolute;
@@ -435,12 +438,10 @@ footer:has(> .askToggle) {
   margin-left: auto;
   border-radius: 0 0 0 4px;
 }
-.askOffer .allowMore,
 .askOffer > p {
-  padding: 14px;
-}
-.askOffer > p {
-  padding-top: 0;
+  margin: 0;
+  padding: 0 14px 16px;
+  text-align: center;
   color: var(--amber);
 }
 footer .askToggle[data-live]:not([data-review])::after {

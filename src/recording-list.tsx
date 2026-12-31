@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { Empty } from "./empty";
 import { timeLabel, type Library, type Song, type Take } from "./api";
 import { songMap } from "./library-data";
 import { recordingClock } from "./mix-labels";
@@ -377,9 +378,10 @@ export const RecordingList = memo(function RecordingList({
     : first;
   if (!first)
     return (
-      <p className="recordingsEmpty">
-        {view === "Sets" ? "No sets" : "No recordings"}
-      </p>
+      <Empty
+        icon="takes"
+        name={view === "Sets" ? "No sets yet" : "No recordings yet"}
+      />
     );
   function renamed() {
     const name = renaming;

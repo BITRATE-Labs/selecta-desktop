@@ -209,7 +209,15 @@ impl Clock {
             return;
         }
         let now = self.mark_time();
-        self.remove_marks(|m| !m.visible(now));
+        let ends = annotations::gone_at(&self.marks);
+        let gone: Vec<u64> = self
+            .marks
+            .iter()
+            .zip(ends)
+            .filter(|(_, end)| end.is_some_and(|end| now >= end))
+            .map(|(m, _)| m.id)
+            .collect();
+        self.remove_marks(|m| gone.contains(&m.id));
     }
 
     pub(super) fn remove_marks(&mut self, remove: impl Fn(&RoomMessage) -> bool) {

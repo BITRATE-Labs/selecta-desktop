@@ -594,21 +594,14 @@ export function useVisuals(listenerRoom?: string) {
       )
         return;
       e.preventDefault();
-      showScene(Number(digit));
-    };
-    // The same scenes on a pad: visuals.scene-1 and on.
-    const pad = (e: Event) => {
-      const [, position] =
-        /^visuals\.scene-(\d+)$/.exec((e as CustomEvent<string>).detail) ?? [];
-      if (position) showScene(Number(position));
+      // As a pad does, so a quick second press waits for the first.
+      window.dispatchEvent(
+        new CustomEvent("visual-action", { detail: "visuals.scene-" + digit }),
+      );
     };
     window.addEventListener("keydown", press);
-    window.addEventListener("visual-action", pad);
-    return () => {
-      window.removeEventListener("keydown", press);
-      window.removeEventListener("visual-action", pad);
-    };
-  });
+    return () => window.removeEventListener("keydown", press);
+  }, [loaded]);
 
   /** Answers with the ID of what it changed or made. */
   async function changeLayout(edit: LayoutEdit) {
@@ -767,21 +760,21 @@ export function useVisuals(listenerRoom?: string) {
     if (!follows)
       go((s) => assign(s, surfacesOf(s, sceneTargets(s), venue), "+auto"));
   }
-  // What a pad asks while a clip or a visual chosen by hand is on: only the
-  // window can replace that. It waits until the visuals are read.
+  // What a pad asks that only the window can do: a scene, or a visual while a
+  // clip or one chosen by hand is on. It waits until the visuals are read.
   const asked = useRef("");
   useEffect(() => {
     const run = () => {
       const action = asked.current;
       if (!action || !loaded || pending) return;
       asked.current = "";
-      if (action === "visuals.next") next();
+      const position = /^visuals\.scene-(\d+)$/.exec(action)?.[1];
+      if (position) showScene(Number(position));
+      else if (action === "visuals.next") next();
       else follow();
     };
     const ask = (e: Event) => {
-      const action = (e as CustomEvent<string>).detail;
-      if (action.startsWith("visuals.scene-")) return;
-      asked.current = action;
+      asked.current = (e as CustomEvent<string>).detail;
       if (loaded) run();
       else void load().then((ok) => ok || (asked.current = ""));
     };

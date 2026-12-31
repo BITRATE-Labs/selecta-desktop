@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import type { ElsewhereList } from "./shared-browser";
 import { isComputer } from "./computer-rows";
 import { useFavorites } from "./use-hidden";
@@ -493,7 +494,9 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
         )}
       </div>
       {query && !view.total && (
-        <div className="sourceNoMatch">No playlists found</div>
+        <div className="sourceNoMatch">
+          <Empty small icon="search" name="No matches" />
+        </div>
       )}
       <div
         className="sourcesWindow"

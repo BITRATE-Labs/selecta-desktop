@@ -1,4 +1,5 @@
 import { memo, useCallback, useMemo, useState } from "react";
+import { Empty } from "./empty";
 import {
   complain,
   cssSide,
@@ -310,15 +311,19 @@ export const ReviewTracks = memo(function ReviewTracks({
         pending={pending}
       />
       {!entries.length ? (
-        <p>No tracks reached Master in this range.</p>
+        <Empty icon="song" name="No tracks on Master in this range" />
       ) : (
         <>
           {!visible.length && (
-            <p>
-              {range.verified
-                ? "No entries selected."
-                : "All entries were shorter than the minimum time on Master."}
-            </p>
+            <Empty
+              small
+              icon="song"
+              name={
+                range.verified
+                  ? "No tracks selected"
+                  : "All tracks shorter than the minimum"
+              }
+            />
           )}
           <ol>
             {visible.map((row) => (

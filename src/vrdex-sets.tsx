@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Empty } from "./empty";
 import { send } from "./api";
 import { Icon } from "./icons";
 import { accountProfile, isVrdexSlug, type VrdexProfile } from "./vrdex-data";
@@ -217,7 +218,7 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
                 ))}
               </ol>
             ) : (
-              <p className="vrdexHint">No events</p>
+              <Empty icon="clock" name="No events" />
             ))}
           {gig &&
             slots &&
@@ -253,7 +254,7 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
                 ))}
               </ol>
             ) : (
-              <p className="vrdexHint">No confirmed sets</p>
+              <Empty icon="clock" name="No confirmed sets" />
             ))}
           {gig && (
             <div className="vrdexSetHelp">
@@ -269,11 +270,7 @@ export function VrdexSets({ saved }: { saved: VrdexProfile | null }) {
           )}
         </section>
       )}
-      {busy && (
-        <p role="status" className="vrdexHint">
-          Checking…
-        </p>
-      )}
+      {busy && <Empty small state="busy" name="Checking…" />}
       {error && (
         <p role="alert" data-id="vrdex-set-error" className="bad">
           {error}

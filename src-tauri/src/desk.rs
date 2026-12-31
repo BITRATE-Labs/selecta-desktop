@@ -10,6 +10,7 @@ mod cuts;
 mod diagnostics;
 mod direct;
 mod discord;
+pub(crate) use discord::built_in as discord_built_in;
 mod hardware;
 mod health;
 mod loopback;

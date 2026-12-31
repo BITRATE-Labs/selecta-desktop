@@ -637,6 +637,8 @@ For an ASIO driver, assign the mono mic channel under **Local line and mic input
 
 If the Windows speaker device drops out, the master clock continues and Selecta retries the same outputs every three seconds. The mic returns muted.
 
+Selecta remembers the Windows master output and headphones and opens them at the next start. If one is missing, it plays on the Windows default device, says which one it did not find, and switches back when it returns while nothing plays. ASIO opens only when you choose it or connect its controller.
+
 Solo and rooms you create start with your saved master EQ and dynamics. Your own changes as room owner update those preferences. Joining another DJ's room uses that room's mix without replacing your defaults.
 
 ### Cue through speakers

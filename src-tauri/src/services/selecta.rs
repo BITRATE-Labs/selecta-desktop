@@ -303,7 +303,7 @@ impl Session {
         self.load(&mut state);
         let mut out = json!({
             "configured":state.connection.is_some(),"lab":!matches!(mode,Mode::Online),
-            "stays":if state.connection.is_some() {state.saved} else {self.file.is_some()},"vault":false,
+            "vault":false,
             "pending":state.pending.as_ref().map(|p| json!({"code":p.code})),
         });
         match state.connection.as_deref() {
@@ -437,7 +437,7 @@ impl Session {
                 }
                 drop(state);
                 self.give_back(pending.key.clone());
-                bail!("Sign-in was not approved in time. Try again.")
+                bail!("This code has expired.")
             }
             Answer::Approved => match Client::context(&self.site, pending.key.clone()) {
                 Ok(client) => client,

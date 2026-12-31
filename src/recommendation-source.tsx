@@ -57,7 +57,7 @@ function SourceChoices({ scopes, scopeKey, choose }: Picker) {
       choose={choose}
       label="Recommendation sources"
       placeholder="Search playlists and folders"
-      empty="No sources found"
+      empty="No matches"
     />
   );
 }
