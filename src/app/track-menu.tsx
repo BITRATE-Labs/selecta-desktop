@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { useRoomView } from "../deck-presentation";
-import type { Side, Snapshot, Library } from "../api";
+import { useCallback, useState } from "react";
+import type { Side, Snapshot, Library, Song } from "../api";
 import { OpenBeatport, type EntryPoint } from "../beatport";
 import { BufferHints } from "../buffer-hint-feed";
+import { DeckMenu, type DeckSlots } from "../deck-menu";
+import type { StripProps } from "../deck-state";
 import { TrackOptions, ListEdit } from "../library-parts";
 
 import type { deckTracks, deckSongs } from "./deck-tracks";
@@ -22,50 +23,52 @@ export function TrackMenu({
   tracks: { can, loadTrack },
   put,
   openBeatport,
+  strip,
+  arrange,
 }: {
   selection: ReturnType<typeof useTrackMenu>;
   lib: Library;
   tracks: ReturnType<typeof deckTracks>;
   put: ReturnType<typeof useLoads>["put"];
   openBeatport: (entry?: EntryPoint) => void;
+  strip: (i: Side) => StripProps;
+  arrange: () => void;
 }) {
-  const density = useRoomView();
-  const deck = trackMenu?.deck;
-  const fold =
-    deck !== undefined && !!(density.others & (1 << deck)) ? (
-      <button
-        type="button"
-        className="bare"
-        data-id="toggle-deck-controls"
-        onClick={() => {
-          density.toggle(deck);
-          showTrackMenu(undefined);
-        }}
-      >
-        {density.folded & (1 << deck) ? "Expand" : "Collapse"} deck {deck + 1}
-      </button>
-    ) : null;
+  const close = useCallback(() => showTrackMenu(undefined), [showTrackMenu]);
+  const options = (song: Song, slots?: DeckSlots) => (
+    <TrackOptions
+      {...slots}
+      at={trackMenu!.at}
+      song={song}
+      close={close}
+      source=""
+      lib={lib}
+      can={[can(0), can(1), can(2), can(3)]}
+      put={(side, t) =>
+        side === undefined ? put(undefined, t) : loadTrack(side, t.id)
+      }
+      rename={(id) => {
+        close();
+        setNewList(id);
+      }}
+    />
+  );
   return (
     <>
       <OpenBeatport.Provider value={openBeatport}>
-        {trackMenu && (
-          <TrackOptions
-            at={trackMenu.at}
-            deckAction={fold}
-            song={trackMenu.song}
-            close={() => showTrackMenu(undefined)}
-            source=""
-            lib={lib}
-            can={[can(0), can(1), can(2), can(3)]}
-            put={(side, t) =>
-              side === undefined ? put(undefined, t) : loadTrack(side, t.id)
-            }
-            rename={(id) => {
-              showTrackMenu(undefined);
-              setNewList(id);
-            }}
-          />
-        )}
+        {trackMenu &&
+          (trackMenu.deck === undefined ? (
+            options(trackMenu.song)
+          ) : (
+            <DeckMenu
+              key={trackMenu.deck}
+              strip={strip(trackMenu.deck)}
+              at={trackMenu.at}
+              close={close}
+              arrange={arrange}
+              track={options}
+            />
+          ))}
       </OpenBeatport.Provider>
       {newList && (
         <ListEdit

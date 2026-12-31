@@ -1,6 +1,7 @@
 import type { Snapshot } from "./api";
 import { publicCode, roomOrigin, surfaces } from "./room-link.ts";
 import { drawLogoBars, logoPulse, stillBars } from "./logo-bars.ts";
+import { streamDjs } from "./stage-layout.ts";
 import type { Music } from "./stage-music";
 import { face, ink, type Ctx } from "./stage-canvas.ts";
 import type { VisualScene } from "./visual-show.ts";
@@ -10,6 +11,7 @@ export const streamLayout: VisualScene = {
   name: "Stream",
   size: [1280, 720],
   streamPreset: true,
+  djs: true,
   zones: [
     {
       id: "Visual",
@@ -20,26 +22,16 @@ export const streamLayout: VisualScene = {
       inset: 0,
     },
     {
-      id: "Playing1",
-      rect: [45, 151, 538, 227],
-      content: "deck",
-      display: "playing",
-      titles: "audible",
-      overlay: true,
-      inset: 0,
-    },
-    {
       id: "Waveform1",
       rect: [0, 384, 1280, 256],
       content: "waveform",
       waveStyle: "mix",
       waveAlign: "bottom",
-      waveRows: 4,
       beats: 16,
-      titles: "audible",
       overlay: true,
       inset: 0,
     },
+    streamDjs,
   ],
 };
 

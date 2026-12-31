@@ -17,14 +17,14 @@ dialog:has(.selecta) .popHead {
 dialog:has(.selecta) .popHead h2 {
   font-size: min(2.1rem, 28px);
 }
-dialog:has(.selConnect) {
+dialog:has(.signIn) {
   width: min(43rem, 580px, 94vw);
   border: 1px solid #3c495a;
   border-radius: 14px;
   background: #181e28;
   padding: clamp(18px, 3.5vmin, 30px);
 }
-dialog:has(.selConnect) .popHead {
+dialog:has(.signIn) .popHead {
   margin-bottom: 12px;
 }
 .selBrand {
@@ -41,9 +41,7 @@ dialog:has(.selConnect) .popHead {
 }
 .selecta,
 .selLists,
-.selReview,
-.selConnect,
-.selEmpty {
+.selReview {
   display: flex;
   flex-direction: column;
   gap: 0.72em;
@@ -167,6 +165,21 @@ dialog:has(.selConnect) .popHead {
 .selReview h3 {
   color: var(--accent);
 }
+/* Said once: in the pane that failed, or in a line under a list. */
+.selecta:has(.emptyState[data-state="failed"]) > .selError {
+  display: none;
+}
+.selPages:has(> .emptyState) {
+  display: flex;
+  flex-direction: column;
+}
+.selecta .selPanes[hidden] {
+  display: none;
+}
+.selecta > .allowMore:has(> .emptyState:not(.small)) {
+  display: flex;
+  flex: 1;
+}
 .selPages,
 .selTracks {
   overflow: auto;
@@ -224,18 +237,6 @@ dialog:has(.selConnect) .popHead {
 .selTracks [data-match="exact"] .selResult {
   color: var(--accent);
 }
-.selReview .selEmpty {
-  align-items: center;
-  justify-content: center;
-  flex: 1;
-  padding: 1em;
-  text-align: center;
-  margin: auto;
-  max-width: 28em;
-}
-.selEmpty > svg {
-  color: var(--accent);
-}
 .selSave {
   align-items: flex-end;
 }
@@ -247,72 +248,6 @@ dialog .selecta label:not(.check) {
 dialog .selecta :is(input:not([type="checkbox"]), button) {
   font-size: 1em;
   min-height: 2.3em;
-}
-.selConnect {
-  gap: 1.22em;
-}
-.selecta .selConnect p {
-  line-height: 1.55;
-  font-size: 1.03em;
-  color: #bdc9da;
-}
-.selConnect small,
-.selSignInStatus,
-.selSignInStatus span {
-  display: flex;
-  align-items: center;
-  gap: 0.55em;
-}
-.selConnect small {
-  justify-content: center;
-}
-dialog .selecta .selConnect .selContinue {
-  min-height: 3.05em;
-  border-radius: 7px;
-  gap: 0.65em;
-  font-weight: 650;
-  font-size: 1.06em;
-  white-space: normal;
-}
-.selSignInStatus {
-  justify-content: space-between;
-  color: var(--muted);
-  margin: -0.5em -0.6em -0.6em 0;
-  font-size: 0.95em;
-}
-.selSignInStatus i {
-  width: 0.55em;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.selCodeBox {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  background: #0b111a;
-  border: 1px solid #364555;
-  border-radius: 8px;
-  padding: 1.12em 0.8em;
-}
-.selCodeBox button {
-  padding: 0.5em;
-  border-radius: 5px;
-}
-.selecta .selConnect .selManual {
-  color: var(--amber);
-  font-size: 0.96em;
-}
-.selCode {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--mono);
-  font-size: min(2.3em, 7.3vw);
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-align: center;
-  color: var(--accent);
-  user-select: all;
 }
 .selChange summary {
   cursor: pointer;
@@ -357,9 +292,6 @@ dialog .selecta .selConnect .selContinue {
   color: #d8cec0;
 }
 @media (max-height: 650px) {
-  .selConnect {
-    gap: 0.65em;
-  }
   .selConfirm,
   .selError {
     padding: 0.42em 0.64em;
@@ -428,7 +360,7 @@ dialog .selecta .selConnect .selContinue {
   border: 1px solid var(--line);
   border-radius: 5px;
 }
-dialog .selecta .vaultChoices label:not(.check) {
+:is(dialog, .cloudLibrary) .selecta .vaultChoices label:not(.check) {
   display: flex;
   flex: none;
   flex-direction: row;
@@ -543,6 +475,16 @@ dialog .selecta .vaultChoices label:not(.check) {
 .selSync small {
   display: block;
 }
+.selActivity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.6em;
+}
+.selActivity > div {
+  display: grid;
+  gap: 0.6em;
+}
 .selecta .selBad {
   color: #ffbc89;
 }
@@ -597,4 +539,7 @@ dialog .selecta .vaultChoices label:not(.check) {
 }
 .selecta .joined {
   flex-wrap: wrap;
+}
+.selecta [data-id="friend-link"] {
+  max-width: 36em;
 }

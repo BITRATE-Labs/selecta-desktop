@@ -25,7 +25,27 @@ window.land=(which,selector=".snapLanding")=>{
  const mark=box?.querySelector(selector+':not([hidden])');
  if(!mark)return null;
  const rect=box.getBoundingClientRect();
- return {position:mark.getBoundingClientRect().x-rect.x, width:rect.width, beats: Number(box.dataset.beats), head: box.querySelector(".needle").getBoundingClientRect().x-rect.x+1, inert:getComputedStyle(mark).pointerEvents==="none"};
+ const own=mark.getBoundingClientRect();
+ return {position:own.x+own.width/2-rect.x, width:rect.width, beats: Number(box.dataset.beats), head: box.querySelector(".needle").getBoundingClientRect().x-rect.x+1, inert:getComputedStyle(mark).pointerEvents==="none"};
+};
+// The arrows are painted among the marks. Find the line of one by its color.
+window.call=(which,[r,g,b],share=.4)=>{
+ const canvas=document.querySelector('[data-point='+which+'] > canvas');
+ const {width,height}=canvas;
+ const row=canvas.getContext("2d").getImageData(0,Math.floor(height*share),width,1).data;
+ const hits=[];
+ for(let x=0;x<width;x++)if(row[4*x+3]===255&&Math.abs(row[4*x]-r)+Math.abs(row[4*x+1]-g)+Math.abs(row[4*x+2]-b)<9)hits.push(x);
+ return hits.length?{position:(hits[0]+hits.at(-1)+1)/2,width}:null;
+};
+window.callAt=(ink,seconds)=>{
+ const line=call("overview0",ink);
+ return !!line&&Math.abs(line.position-(seconds/300)*line.width)<1.5;
+};
+// On a marker there is only the arrow, right beside the line of the marker.
+window.arrowAt=(ink,seconds)=>{
+ const {height}=document.querySelector('[data-point=overview0] > canvas');
+ const arrow=call("overview0",ink,1-12/height);
+ return !!arrow&&Math.abs(arrow.position-(seconds/300)*arrow.width)<12;
 };
 window.pick=()=>sent.filter(x=>x.change?.op==='align_point').at(-1)?.change;
 window.runTo=t=>{lead.pos=t*48000;snap.token++};
@@ -59,6 +79,8 @@ async function check(expected) {
     "px.",
   );
 }
+const previous = "[245,182,107]",
+  next = "[115,235,210]";
 try {
   await install(code);
   await navigate("decks=2");
@@ -99,20 +121,9 @@ try {
   );
   await e(`snap.view.board.decks[0].loop_out=0;
     snap.deck_settings.phrase_call=true; snap.token++`);
+  const away = (64 * 60) / 174;
   await until(`document.querySelector('[data-id=memory-next0]')?.ariaLabel.startsWith("Next phrase")
-    && !!land("overview0",".previousCall") && !!land("overview0",".nextCall")`);
-  for (const [selector, beats] of [
-    [".previousCall", -64],
-    [".nextCall", 64],
-  ]) {
-    const line = await e(`land("overview0","${selector}")`);
-    assert.ok(line.inert);
-    assert.ok(
-      Math.abs(line.position - ((40 + (beats * 60) / 174) / 300) * line.width) <
-        1.5,
-      JSON.stringify(line),
-    );
-  }
+    && callAt(${previous},${40 - away}) && callAt(${next},${40 + away})`);
   await shot("phrase-call");
   await e(`document.querySelector('[data-id=memory-next0]').click()`);
   await until(
@@ -120,16 +131,11 @@ try {
   );
   await e("runTo(290)");
   await until(
-    `!land("overview0",".nextCall")&&document.querySelector('[data-id=memory-next0]').disabled`,
+    `!call("overview0",${next})&&document.querySelector('[data-id=memory-next0]').disabled`,
   );
   await e("snap.view.board.decks[0].playing=false; runTo(40)");
   await until(`document.querySelector('[data-id=memory-next0]')?.ariaLabel.startsWith("Next marker")
-    && !!land("overview0",".nextCall")`);
-  const paused = await e('land("overview0",".nextCall")');
-  assert.ok(
-    Math.abs(paused.position - (48 / 300) * paused.width) < 1.5,
-    JSON.stringify(paused),
-  );
+    && arrowAt(${next},48) && !callAt(${next},48)`);
   await e(
     "snap.deck_settings.phrase_call=false; snap.view.board.decks[0].playing=true; snap.token++",
   );
