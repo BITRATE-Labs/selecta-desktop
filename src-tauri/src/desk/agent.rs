@@ -14,7 +14,7 @@ mod routes;
 mod watch;
 use controls::{controls, flash_target, readback, row};
 use http::{Link, Shared};
-use permissions::{named, never, not_for_agents};
+use permissions::{named, never, not_for_agents, only_reads};
 #[cfg(test)]
 use {controls::OPS, http::Bucket, permissions::deletes};
 mod room;
@@ -464,7 +464,7 @@ fn now_ms() -> u64 {
 /// Full by key. `/access` only lowers the level.
 fn route_level(method: &str, path: &str) -> Option<(Level, bool)> {
     Some(match path {
-        "settings" if method == "POST" => (Level::Play, true),
+        "settings" | "visuals" if method == "POST" => (Level::Play, true),
         "sharing" | "playlists" | "dialog" if method == "POST" => (Level::Full, true),
         "state" | "controls" | "library" | "events" | "ui" | "visuals" | "room" | "settings"
         | "playlists" | "dialog" => (Level::Watch, false),

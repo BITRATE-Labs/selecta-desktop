@@ -18,6 +18,7 @@ const views = new Map<number, Painter>();
 let frame: Anchor | undefined;
 let scheduled = false;
 let trace: number[][] | undefined;
+let painted = -Infinity;
 function schedule() {
   if (scheduled || !views.size) return;
   scheduled = true;
@@ -25,6 +26,9 @@ function schedule() {
 }
 function paint(at: number) {
   scheduled = false;
+  // A 240 Hz screen gets every second frame. Up to 200 Hz each one is painted.
+  if (at - painted < 4.9) return schedule();
+  painted = at;
   const t = performance.timeOrigin + at;
   const start = now();
   let moving = false,
@@ -52,6 +56,7 @@ self.onmessage = ({ data: m }: MessageEvent<Drawing>) => {
     case "set":
       if (m.data) keepSwings(m.data, m.swings, m.detail);
       views.get(m.n)?.setup(m.lane, m.data);
+      painted = -Infinity;
       break;
     case "tick":
       frame = m.frame;

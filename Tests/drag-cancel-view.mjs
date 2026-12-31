@@ -11,6 +11,7 @@ const { install, navigate, e, call, until, key, shot, dispose } =
 const song = '[data-pane="0"] .song[data-position="1"] .title';
 const deck = '[data-point="deck0"] .trackInfo';
 const destination = '[data-point="deck1"] .trackInfo';
+const art = "[data-id=eject0]";
 const channel = '[data-point="channel1"] .channelGain';
 const list = '[data-pane="0"] [data-list="mine-1"]';
 
@@ -116,6 +117,24 @@ try {
   await key("Escape");
   await mouse("mouseReleased", atChannel, "left", 0);
   assert.deepEqual(await e(hover), []);
+  // The artwork starts the same drag. Back on itself, it doesn't eject.
+  const ejects = "sent.filter(r=>r.change.op==='unload').length";
+  await e("snap.view.board.decks[0].owner=snap.room.role;snap.token++");
+  await until('!!at("' + art + '")');
+  await drag(art, destination);
+  await mouse("mouseMoved", await spot(art), "left", 1);
+  await mouse("mouseReleased", await spot(art), "left", 0);
+  await delay(80);
+  assert.equal(await e("carrying()"), false);
+  assert.notEqual(await e("document.activeElement.dataset.id"), "eject0");
+  assert.equal(await e(ejects), 0, JSON.stringify(await e("gestures")));
+  // Nor does Escape during that drag.
+  await drag(art, destination);
+  await mouse("mouseMoved", await spot(art), "left", 1);
+  await key("Escape");
+  await mouse("mouseReleased", await spot(art), "left", 0);
+  await delay(80);
+  assert.equal(await e(ejects), 0, JSON.stringify(await e("gestures")));
   const same = await drag(deck, "[data-point=channel0] .channelGain");
   assert.deepEqual(await e(hover), []);
   await mouse("mouseReleased", same, "left", 0);

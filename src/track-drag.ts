@@ -1,3 +1,4 @@
+import { creditOf } from "./display-credits.ts";
 import { writable } from "./master-playlist";
 import { originalRow } from "./room-copies";
 import { sharedOrigin, type ElsewhereList } from "./shared-browser";
@@ -162,10 +163,11 @@ export function grabTrack(
   }
   dragOrigin(data, songs, origin);
   if (song.room_row) data.effectAllowed = "copyMove";
+  const shown = creditOf(song);
   const card =
     songs.length > 1
-      ? dragCard(songs.length + " tracks", song.title)
-      : dragCard(song.title, song.artist || "Unknown artist");
+      ? dragCard(songs.length + " tracks", shown.title)
+      : dragCard(shown.title, shown.artist || "Unknown artist");
   if (card) data.setDragImage(card, 8, 8);
   return card;
 }

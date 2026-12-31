@@ -216,7 +216,7 @@ impl Desk {
         let Ok(session) = mode.session() else {
             return false;
         };
-        if session.status.lock().role != Actor::Solo {
+        if session.status.lock().with_people() {
             return false;
         }
         let live = session.live.lock();

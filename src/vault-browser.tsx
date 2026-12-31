@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Empty, Failed } from "./empty";
 import { complain, type Song } from "./api";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
@@ -14,6 +15,7 @@ import {
 import { useVaultProgress } from "./vault-progress";
 import { transferLabel } from "./sync-pause";
 import { vaultRows } from "./vault-rows";
+import { VaultUsage } from "./vault-usage";
 import "./vault-browser.css";
 
 export function useVaultSource(
@@ -106,83 +108,79 @@ export function VaultBar({ source }: { source: Source }) {
     vault.batch && reading && !problem
       ? transferLabel(vault.batch, reading)
       : vaultStatus(vault, tracks.length);
+  if (!member) return null;
   return (
     <div className="vaultBar">
       <Icon name="cloud" size={16} />
-      {member ? (
-        <>
-          {folderControls(source, listing)}
-          {reading && reading.total > 0 && (
-            <progress
-              value={reading.bytes}
-              max={reading.total}
-              aria-label="Vault transfer progress"
-            />
-          )}
-          <small
-            className={problem ? "bad" : ""}
-            data-hint={reading?.current || status}
-          >
-            {status}
-          </small>
-          {entries.length > 0 && !busy && (
+      {folderControls(source, listing)}
+      {reading && reading.total > 0 && (
+        <progress
+          value={reading.bytes}
+          max={reading.total}
+          aria-label="Vault transfer progress"
+        />
+      )}
+      <small
+        className={problem ? "bad" : ""}
+        data-hint={reading?.current || status}
+      >
+        {status}
+      </small>
+      <VaultUsage />
+      {entries.length > 0 && !busy && (
+        <button
+          data-id="vault-get-view"
+          disabled={listing}
+          data-hint={
+            "Keep all " +
+            entries.length +
+            " missing files from this view on this computer · " +
+            bytes
+          }
+          onClick={() => request(entries)}
+        >
+          Get {entries.length.toLocaleString()} · {bytes}…
+        </button>
+      )}
+      {confirm && (
+        <Pop title="Keep on this computer" close={() => request(undefined)}>
+          <p>
+            Download {confirm.length.toLocaleString()} files (
+            {size(confirm.reduce((n, t) => n + t.size, 0))}) from this Vault
+            view? They stay in your Vault too.
+          </p>
+          <div className="selLine">
+            <button className="bare" onClick={() => request(undefined)}>
+              Cancel
+            </button>
+            <span className="grow" />
             <button
-              data-id="vault-get-view"
-              disabled={listing}
-              data-hint={
-                "Keep all " +
-                entries.length +
-                " missing files from this view on this computer · " +
-                bytes
-              }
-              onClick={() => request(entries)}
+              data-id="vault-confirm-download"
+              className="primary"
+              onClick={() => {
+                request(undefined);
+                void chooseVault({
+                  downloads: confirm.map((row) => row.entry),
+                  paused: false,
+                }).catch(complain);
+              }}
             >
-              Get {entries.length.toLocaleString()} · {bytes}…
+              Download
             </button>
-          )}
-          {confirm && (
-            <Pop title="Keep on this computer" close={() => request(undefined)}>
-              <p>
-                Download {confirm.length.toLocaleString()} files (
-                {size(confirm.reduce((n, t) => n + t.size, 0))}) from this Vault
-                view? They stay in your Vault too.
-              </p>
-              <div className="selLine">
-                <button className="bare" onClick={() => request(undefined)}>
-                  Cancel
-                </button>
-                <span className="grow" />
-                <button
-                  data-id="vault-confirm-download"
-                  className="primary"
-                  onClick={() => {
-                    request(undefined);
-                    void chooseVault({
-                      downloads: confirm.map((row) => row.entry),
-                      paused: false,
-                    }).catch(complain);
-                  }}
-                >
-                  Download
-                </button>
-              </div>
-            </Pop>
-          )}
-          {(busy || paused) && (
-            <button onClick={() => void toggleVaultPause().catch(complain)}>
-              {paused ? "Resume" : "Pause"}
-            </button>
-          )}
-        </>
-      ) : (
-        <strong>Selecta Vault</strong>
+          </div>
+        </Pop>
+      )}
+      {(busy || paused) && (
+        <button onClick={() => void toggleVaultPause().catch(complain)}>
+          {paused ? "Resume" : "Pause"}
+        </button>
       )}
       <button
         className="vaultOpen"
         data-id="vault-settings"
         onClick={() => openVault()}
       >
-        {member ? "Sync…" : "Sign in"}
+        Sync…
       </button>
     </div>
   );
@@ -190,16 +188,27 @@ export function VaultBar({ source }: { source: Source }) {
 
 export function VaultEmpty() {
   const { member, problem, listing, ready, shelf } = useVault();
+  if (problem)
+    return (
+      <Failed
+        problem={problem}
+        retry={() => void refreshVault().catch(() => {})}
+      />
+    );
+  if (!ready || listing) return <Empty state="busy" name="Opening Vault…" />;
+  if (!member)
+    return (
+      <Empty icon="cloud" name="Selecta Vault">
+        <button className="primary" onClick={() => openVault()}>
+          Sign in
+        </button>
+      </Empty>
+    );
+  if (shelf?.folders.some((f) => f.entries.length))
+    return <Empty icon="search" name="No matches" />;
   return (
-    <div role="status" className="emptyLibrary">
-      {problem ||
-        (!ready || listing
-          ? "Checking Vault…"
-          : !member
-            ? "Sign in to browse your Vault."
-            : shelf?.folders.some((f) => f.entries.length)
-              ? "No tracks match this view."
-              : "Sync tracks or playlists to see them here.")}
-    </div>
+    <Empty icon="cloud" name="No tracks in your Vault">
+      <button onClick={() => openVault()}>Choose what to sync…</button>
+    </Empty>
   );
 }

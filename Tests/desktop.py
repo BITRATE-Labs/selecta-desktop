@@ -57,10 +57,10 @@ for scenario in ["controls", "response"]:
         assert all(
             not (take / name).exists()
             for name in (
-                "display.jsonl",
-                "moves.jsonl",
-                "levels.jsonl",
-                "readers.jsonl",
+                "display.jsonl.gz",
+                "moves.jsonl.gz",
+                "levels.jsonl.gz",
+                "readers.jsonl.gz",
             )
         )
         print("WAV only", result["checked"])

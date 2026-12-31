@@ -211,7 +211,7 @@ fn clean_bank_media(scene: &mut Value) -> Result<()> {
 }
 
 fn copy_layouts(data: &mut Value) -> Result<()> {
-    keep(data, &["revision", "items"])?;
+    keep(data, &["revision", "items", "started"])?;
     let items = data["items"]
         .as_array_mut()
         .context("Missing saved layouts.")?;

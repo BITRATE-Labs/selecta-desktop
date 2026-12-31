@@ -63,6 +63,8 @@ export type Song = {
   listRow?: import("./library-notes").ListRow;
   /** Session-local attribution, which can differ for two plays of one file. */
   historyDJ?: string;
+  /** This row stands for one side of a favorite mix. */
+  mixRow?: { mix: import("./mix-marks").Group; note: string };
   unavailable?: string;
   /** Library display only. The two counters below always belong to this copy. */
   recordingId?: string;
@@ -79,6 +81,8 @@ export type Song = {
   /** An exact edit available for download from the signed-in Vault. */
   vaultEntry?: string;
   vaultShareable?: boolean;
+  /** Somebody shared this one track with the signed-in member. */
+  vaultShare?: string;
   /** A playback offer only. Never a file to upload, save, or send to a room. */
   friendPlay?: import("./friend-vault").Borrowed;
   /** The matching item in the signed-in member's Selecta library. */

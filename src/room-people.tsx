@@ -1,8 +1,20 @@
-import { useState, useEffect, type CSSProperties } from "react";
+import {
+  useState,
+  useEffect,
+  useSyncExternalStore,
+  type CSSProperties,
+} from "react";
+import {
+  profileOf,
+  profilesVersion,
+  proveProfiles,
+  watchProfiles,
+} from "./dj-profiles";
+import { contacts } from "./room-social-session";
 import { ContactChoice, AddFriend } from "./room-social";
 import { displayName, djColor, nickname } from "./room-identity";
 import { djName, nameLimit } from "./shell-rules";
-import { chooseDjColor } from "./public-rooms";
+import { chooseDjColor, respond } from "./public-rooms";
 import { ChooseColor } from "./choose-color";
 import { hues } from "./room-colors";
 import { swatchInk, type Hex } from "./color-value";
@@ -23,8 +35,9 @@ import { Icon, type Glyph } from "./icons";
 import { inVoice, useVoice } from "./voice-store";
 
 type LiveRoom = { r: Room; g: RoomGroup };
-type Command = "grant" | "revoke" | "transfer" | "remove" | "propose" | "offer";
-type Choice = {
+type Command =
+  "grant" | "revoke" | "transfer" | "remove" | "propose" | "offer" | "never";
+export type Choice = {
   id: Command;
   icon: Glyph;
   label: string;
@@ -33,6 +46,15 @@ type Choice = {
   accept: string;
   danger?: boolean;
 };
+
+const never = (name: string): Choice => ({
+  id: "never",
+  icon: "shield",
+  label: "Never let ask to DJ…",
+  prompt: "Never let " + name + " ask to DJ?",
+  accept: "Never",
+  danger: true,
+});
 
 function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
   const current = g.people.find((p) => p.role === r.role);
@@ -45,20 +67,21 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
   const live = person.live && person.connected;
   const { leader, proposal } = g.timing;
   // Admission is a separate action on the roster.
-  if (person.access === "listener")
-    return !self && live && (own || mod)
-      ? [
-          {
-            id: "remove",
-            icon: "remove",
-            label: "Remove from room",
-            prompt: "Remove " + name + "?",
-            info: "They can join again.",
-            accept: "Remove listener",
-            danger: true,
-          },
-        ]
-      : [];
+  if (person.access === "listener") {
+    if (self || !live) return [];
+    if (own || mod || g.timing.leader === r.role) entries.push(never(name));
+    if (own || mod)
+      entries.push({
+        id: "remove",
+        icon: "remove",
+        label: "Remove from room…",
+        prompt: "Remove " + name + "?",
+        info: "They can join again.",
+        accept: "Remove listener",
+        danger: true,
+      });
+    return entries;
+  }
   if (current.access === "listener") return [];
   if (
     live &&
@@ -124,7 +147,7 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
       entries.push({
         id: "remove",
         icon: "remove",
-        label: "Remove from room",
+        label: "Remove from room…",
         prompt: "Remove " + name + "?",
         info: "The room code changes.",
         accept: "Remove DJ",
@@ -144,7 +167,7 @@ export function Avatar({
   cachedOnly = false,
   roster,
 }: {
-  person: Pick<Person, "name" | "role" | "profile" | "color">;
+  person: Pick<Person, "name" | "role" | "profile" | "contact" | "color">;
   cachedOnly?: boolean;
   roster?: Person[];
 }) {
@@ -162,8 +185,10 @@ export function Avatar({
     id: string;
     slug: string;
   }>();
-  const id = p.profile?.id,
-    slug = p.profile?.slug;
+  useSyncExternalStore(watchProfiles, profilesVersion);
+  const profile = profileOf(p);
+  const id = profile?.id,
+    slug = profile?.slug;
   useEffect(() => {
     if (!pictures || !id || !slug) return;
     const key = JSON.stringify([id, slug]);
@@ -296,6 +321,7 @@ function apply(r: Role, p: Person, cmd: Command) {
   if (cmd === "offer")
     return issue("lead", { change: { action: "offer", target } });
   if (target === r) return;
+  if (cmd === "never") return respond(target, false, true);
   return issue("manage", {
     change: { action: cmd, target, expected: p.access },
   });
@@ -438,7 +464,13 @@ export function Pending({ r, g }: LiveRoom) {
   return null;
 }
 
-function deckAccess(owner: boolean, me: boolean, g: RoomGroup, p: Person) {
+function deckAccess(
+  owner: boolean,
+  me: boolean,
+  g: RoomGroup,
+  p: Person,
+  done?: () => void,
+) {
   if (!owner || me || !p.live || !p.connected || !p.name) return null;
   const granted = g.settings?.deck_grants?.includes(p.role);
   const listener = p.access === "listener";
@@ -446,7 +478,7 @@ function deckAccess(owner: boolean, me: boolean, g: RoomGroup, p: Person) {
     return null;
   return (
     <button
-      className="deckAccess"
+      className={done ? "bare" : "deckAccess"}
       data-id={"deck-access-" + p.role}
       aria-pressed={listener ? undefined : granted}
       data-hint={
@@ -454,16 +486,18 @@ function deckAccess(owner: boolean, me: boolean, g: RoomGroup, p: Person) {
           ? "Limit this DJ to assigned decks"
           : "Let this person mix on every deck in this room"
       }
-      onClick={() =>
+      onClick={() => {
         void issue("manage", {
           change: {
             action: "deck_access",
             target: p.role,
             enabled: !granted,
           },
-        })
-      }
+        });
+        done?.();
+      }}
     >
+      {done && <Icon name="mix" size={17} />}
       {listener ? "Make DJ" : "All decks"}
     </button>
   );
@@ -473,10 +507,12 @@ function Nickname({
   person,
   g,
   back,
+  focus,
 }: {
   person: Person;
   g: RoomGroup;
   back: () => void;
+  focus?: boolean;
 }) {
   const shown = displayName(person, g.people);
   const set = shown !== person.name;
@@ -495,11 +531,12 @@ function Nickname({
       }}
     >
       <label htmlFor="room-nickname">Nickname</label>
-      <small>Only you see this name in this room.</small>
+      {!focus && <small>Only you see this name in this room.</small>}
       <div>
         <input
           id="room-nickname"
           data-id="room-nickname"
+          autoFocus={focus}
           data-agent-secret
           dir="auto"
           autoComplete="off"
@@ -573,8 +610,126 @@ function MyColor({ person }: { person: Person }) {
   );
 }
 
+/** What this DJ can do with someone else, in the people list and in chat. */
+export function PersonOptions({
+  r,
+  g,
+  person,
+  back,
+  pick,
+  chat,
+}: LiveRoom & {
+  person: Person;
+  back: () => void;
+  pick: (action: Choice) => void;
+  /** The short menu on a name in chat. They may have left. */
+  chat?: boolean;
+}) {
+  const [naming, rename] = useState(!chat);
+  const me = g.people.find((p) => p.role === r.role);
+  const present = g.people.some((p) => p.role === person.role);
+  const actions = (present ? choices(r, g, person) : []).filter(
+    (a) => !chat || ["grant", "revoke", "remove", "never"].includes(a.id),
+  );
+  if (chat && naming)
+    return <Nickname focus person={person} g={g} back={back} />;
+  return (
+    <>
+      {person.contact && (
+        <AddFriend key={person.contact} card={person.contact} />
+      )}
+      {chat ? (
+        <button
+          type="button"
+          className="bare"
+          data-id="chat-nickname"
+          onClick={() => rename(true)}
+        >
+          <Icon name="pencil" size={17} />
+          Nickname
+        </button>
+      ) : (
+        <Nickname key={person.role} person={person} g={g} back={back} />
+      )}
+      {chat &&
+        present &&
+        person.access === "listener" &&
+        deckAccess(
+          !!r.online && me?.access === "owner",
+          false,
+          g,
+          person,
+          back,
+        )}
+      {actions.map((a) => (
+        <Act key={a.id} action={a} pick={pick} />
+      ))}
+    </>
+  );
+}
+
+function Act({
+  action: a,
+  pick,
+}: {
+  action: Choice;
+  pick: (a: Choice) => void;
+}) {
+  return (
+    <button
+      data-command={a.id}
+      className={"bare " + (a.danger ? "roomDanger" : "")}
+      onClick={() => pick(a)}
+    >
+      <Icon name={a.icon} size={17} />
+      {a.label}
+    </button>
+  );
+}
+
+export function ConfirmAction({
+  action,
+  person,
+  me,
+  titled,
+  cancel,
+  done,
+}: {
+  action: Choice;
+  person: Person;
+  me: Role;
+  /** A window around it already asks. */
+  titled?: boolean;
+  cancel: () => void;
+  done: () => void;
+}) {
+  return (
+    <div className="confirmDJ">
+      {!titled && <h3>{action.prompt}</h3>}
+      {action.info && <p>{action.info}</p>}
+      <div className="roomButtons">
+        <button onClick={cancel}>Cancel</button>
+        <button
+          className={action.danger ? "dangerAction" : "primary"}
+          data-id={"confirm-" + action.id}
+          onClick={() => {
+            void apply(me, person, action.id);
+            done();
+          }}
+        >
+          {action.accept}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
   useVoice();
+  const { request } = useSyncExternalStore(contacts.subscribe, contacts.get);
+  useEffect(() => {
+    if (showVrdexPictures()) proveProfiles(r, request);
+  }, [r, request]);
   const [focus, select] = useState<Role>();
   const [confirm, pick] = useState<Command>();
   const [filter, search] = useState("");
@@ -615,46 +770,34 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
           </div>
         </div>
         {action ? (
-          <div className="confirmDJ">
-            <h3>{action.prompt}</h3>
-            {action.info && <p>{action.info}</p>}
-            <div className="roomButtons">
-              <button onClick={() => pick(undefined)}>Cancel</button>
-              <button
-                className={action.danger ? "dangerAction" : "primary"}
-                data-id={"confirm-" + action.id}
-                onClick={() => {
-                  void apply(r.role, current, action.id);
-                  back();
-                }}
-              >
-                {action.accept}
-              </button>
-            </div>
-          </div>
+          <ConfirmAction
+            action={action}
+            person={current}
+            me={r.role}
+            cancel={() => pick(undefined)}
+            done={back}
+          />
         ) : (
           <div className="djOptions">
-            {current.role === r.role &&
-              g.settings?.friend_cards &&
-              current.access !== "listener" && <ContactChoice />}
-            {current.role !== r.role && current.contact && (
-              <AddFriend key={current.contact} card={current.contact} />
+            {current.role !== r.role ? (
+              <PersonOptions
+                r={r}
+                g={g}
+                person={current}
+                back={back}
+                pick={(a) => pick(a.id)}
+              />
+            ) : (
+              <>
+                {g.settings?.friend_cards && current.access !== "listener" && (
+                  <ContactChoice />
+                )}
+                {canColor(current) && <MyColor person={current} />}
+                {actions.map((a) => (
+                  <Act key={a.id} action={a} pick={() => pick(a.id)} />
+                ))}
+              </>
             )}
-            {current.role !== r.role && (
-              <Nickname key={current.role} person={current} g={g} back={back} />
-            )}
-            {canColor(current) && <MyColor person={current} />}
-            {actions.map((a) => (
-              <button
-                key={a.id}
-                data-command={a.id}
-                className={"bare " + (a.danger ? "roomDanger" : "")}
-                onClick={() => pick(a.id)}
-              >
-                <Icon name={a.icon} size={17} />
-                {a.label}
-              </button>
-            ))}
           </div>
         )}
       </section>

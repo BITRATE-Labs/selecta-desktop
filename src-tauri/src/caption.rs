@@ -15,6 +15,8 @@ pub enum Action {
     Menu,
     ContextMenu,
     Close,
+    /// Flash the taskbar button until the window comes to the front. Silent.
+    Attention,
     /// Answers to the tray prompt. `true` stops asking when idle.
     KeepInTray(bool),
     Quit,
@@ -62,6 +64,7 @@ pub fn caption(window: WebviewWindow, action: Action) -> Result<bool, String> {
         Toggle => toggle(&window),
         Drag => window.start_dragging(),
         // Go through CloseRequested, including the clock guard and recording flush.
+        Attention => window.request_user_attention(Some(tauri::UserAttentionType::Informational)),
         Close => window.close().inspect_err(|_| {
             window.state::<Arc<Desk>>().updates.keep_running();
         }),

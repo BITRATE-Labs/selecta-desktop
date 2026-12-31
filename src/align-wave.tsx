@@ -215,7 +215,7 @@ function Targets({
               " · " +
               p.name +
               " · " +
-              clock(p.at, true)
+              clock(p.at)
             }
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {

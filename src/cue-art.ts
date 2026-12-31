@@ -27,7 +27,12 @@ export const cueColors = {
 export type CueArt = {
   ink: keyof typeof cueColors | Hex;
   icon: keyof typeof cuePaths;
+  /** Where the flag goes. Without it, wherever it hides nothing. */
+  side?: "left" | "right";
+  /** How much the marker matters. Without it, bold if it has a text. */
+  weight?: (typeof cueWeights)[number];
 };
+export const cueWeights = ["thin", "bold", "top"] as const;
 export const cueLabels: Record<CueArt["icon"], string> = {
   mark: "Flag",
   drop: "Drop",

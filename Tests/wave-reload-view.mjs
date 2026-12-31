@@ -57,7 +57,7 @@ try {
     await until("window.ready?.(0)");
     const { x, y } = await e(`(() => {
     window.initial = surfaces();
-    window.initialNeedle = waves()[1].querySelector(".needle").style.transform;
+    window.initialNeedle = getComputedStyle(waves()[1].querySelector(".needle")).transform;
     const b = waves()[${wave}].getBoundingClientRect();
     return { x:b.left+b.width*.32, y:b.top+b.height*.5 };
   })()`);
@@ -75,7 +75,7 @@ try {
     if (wave === 0) await until("sent.some(r=>r.change?.op==='scrub_to')");
     else {
       await until(
-        "waves()[1].querySelector('.needle').style.transform!==initialNeedle",
+        "getComputedStyle(waves()[1].querySelector('.needle')).transform!==initialNeedle",
       );
       assert.equal(
         await e("sent.some(r=>['scrub_to','seek'].includes(r.change?.op))"),

@@ -42,15 +42,13 @@ if ($Rehearsal) {
         if ($rc -ne 0) {throw "Local rehearsal install failed ($rc)"}
     }
     if (Test-Path -LiteralPath $seed) {
-        $backup = "$program.before-$version"
-        if ((Get-FileHash -LiteralPath "$backup/Selecta.exe").Hash -ne $before -or (Get-Content -LiteralPath "$backup/Old.txt" -Raw) -ne 'Unrelated file') {throw 'Missing previous files'}
+        if ((Get-ChildItem -Path "$program.before-*") -or (Test-Path -LiteralPath "$program/Old.txt")) {throw 'Setup left the previous program'}
         if ((Get-Content -LiteralPath "$personal/Keep.txt" -Raw) -ne 'Independent library' -or (Test-Path -LiteralPath "$program/Data")) {throw 'Profile isolation failed'}
-        & "$backup/Verify.ps1"
         foreach ($other in $setup,$seed) {
             $rc = (Start-Process -FilePath $other -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru).ExitCode
             if ($rc -ne 3) {throw "Expected a duplicate or downgrade refusal ($rc)"}
         }
-        "Rehearsed $prior to $version, busy file, preserved previous files, duplicate setup and downgrade refusal."
+        "Rehearsed $prior to $version, busy file, removed previous program, duplicate setup and downgrade refusal."
     }
 } else {
     $program = "$env:LOCALAPPDATA/Programs/Selecta"

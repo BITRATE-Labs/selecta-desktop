@@ -132,7 +132,7 @@ export function Flyout({
   at: Point;
   label: string;
   close: () => void;
-  parent?: HTMLDialogElement | null;
+  parent?: HTMLElement | null;
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -184,6 +184,7 @@ export function Flyout({
     <dialog
       className="libraryMenu"
       aria-label={label}
+      tabIndex={-1}
       ref={dialog}
       onCancel={close}
       onContextMenu={(e) => {

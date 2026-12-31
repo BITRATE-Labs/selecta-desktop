@@ -1,3 +1,4 @@
+import { creditOf, withCredit } from "./display-credits";
 import {
   useEffect,
   useMemo,
@@ -20,7 +21,7 @@ import {
   type Friend,
 } from "./friend-vault";
 import { checkSharing } from "./friend-check";
-import { songLayout } from "./library-catalog";
+import { sameLists, songLayout } from "./library-catalog";
 import { localStorage } from "./window-storage";
 import type { Shelf } from "./vault-work";
 import type { HistoryCredit } from "./session-loads";
@@ -189,11 +190,7 @@ async function queueCheck(
 }
 
 const assigned = new WeakMap<Borrowed, Session>();
-type Matches = {
-  session: Session;
-  layout: object;
-  rows: Map<string, Borrowed>;
-};
+type Matches = { session: Session; rows: Map<string, Borrowed> };
 export function useFriendLibrary(lib: Library, solo: boolean) {
   const session = useSyncExternalStore(subscribe, () => state.session);
   const value = useSyncExternalStore(subscribe, () => state.value);
@@ -203,12 +200,16 @@ export function useFriendLibrary(lib: Library, solo: boolean) {
   useLayoutEffect(() => {
     latest.current = lib;
   }, [lib]);
-  // Only play counts changed? Reuse the existing matches and ongoing check.
+  // Only plays, cues or notes changed? Reuse the existing matches and ongoing check.
   const songs = songLayout(lib.songs);
-  const layout = useMemo(
-    () => ({ songs, catalog: lib.catalog }),
-    [songs, lib.catalog],
-  );
+  const lists = useRef(lib.catalog);
+  const catalog = useMemo(() => {
+    const { current } = lists;
+    if (!current || !lib.catalog || !sameLists(current, lib.catalog))
+      lists.current = lib.catalog;
+    return lists.current;
+  }, [lib.catalog]);
+  const layout = useMemo(() => ({ songs, catalog }), [songs, catalog]);
   useEffect(() => {
     if (!session || (paused && !session.read)) return;
     const timer = window.setInterval(() => {
@@ -290,9 +291,7 @@ function useOffers(
         (next) => {
           if (stop.signal.aborted) return;
           for (const offer of next.values()) assigned.set(offer, session);
-          remember(
-            next.size ? { session, layout: getMissing, rows: next } : undefined,
-          );
+          remember(next.size ? { session, rows: next } : undefined);
         },
         () => {
           if (!stop.signal.aborted) remember(undefined);
@@ -309,10 +308,11 @@ function useOffers(
       !session ||
       !solo ||
       !value ||
-      found?.session !== session ||
-      found.layout !== getMissing
+      !getMissing ||
+      found?.session !== session
     )
       return;
+    // An offer names its row. It stays while a changed library is checked.
     const people = new Set(
       value.friends.filter((f) => f.incoming !== "off").map((f) => f.memberId),
     );
@@ -374,12 +374,18 @@ export async function playFromFriend(track: Song, side: Side) {
     discard();
     throw Error("Your access to this recording changed.");
   }
-  const song = {
-    ...loaded,
-    title: track.title,
-    artist: track.artist,
-    privateTrack: true,
-  };
+  const shown = creditOf(track);
+  const song = withCredit(
+    {
+      ...loaded,
+      title: track.title,
+      artist: track.artist,
+      privateTrack: true,
+    },
+    shown.title,
+    shown.artist,
+    shown.versionLabel,
+  );
   names.set(song.id, {
     song,
     credit: {

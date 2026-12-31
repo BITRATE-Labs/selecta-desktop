@@ -300,7 +300,9 @@ fn an_effect_already_running_at_capture_survives_random_seeks_and_restart() {
         live.render(&mut actual);
         live.recorder.take().unwrap().close().unwrap();
         assert!(!dir.join("master.wav").exists());
-        let pointers = std::fs::read_to_string(dir.join("readers.jsonl")).unwrap();
+        let pointers =
+            std::io::read_to_string(take::open_log(&dir, "readers.jsonl", u64::MAX).unwrap())
+                .unwrap();
         assert!(
             !pointers.contains("audio")
                 && !pointers.contains("phones")

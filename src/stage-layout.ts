@@ -25,6 +25,8 @@ export const contents = [
   "room-code",
   "last-track",
   "starting-soon",
+  // Who is on stage: a tile for each DJ.
+  "djs",
   // The DJ's camera. The layout says how it looks, never which camera it is.
   "webcam",
   "spout",
@@ -54,7 +56,7 @@ export const defaultOpacityDepth = 0.75;
 export const blends = ["normal", "screen", "add", "multiply"] as const;
 export type Zone = {
   bypassed?: boolean;
-  sceneHidden?: true | "intro";
+  sceneHidden?: true;
   blend: (typeof blends)[number];
   stack: (typeof passes)[number][];
   mask: string;
@@ -88,7 +90,8 @@ export type Zone = {
   /** Only the dark backing, independent of the waveform and its titles. */
   waveBackground?: number;
   waveAlign: "fill" | "top" | "center" | "bottom";
-  waveRows: number;
+  /** Title and artist in each lane. Off unless the DJ turns them on. */
+  trackNames: boolean;
   /** ring: which piece of the strip this zone shows, left to right. */
   part: number;
   parts: number;
@@ -259,9 +262,8 @@ export function defaultWaveBackground(style: string) {
 }
 
 function waveStack(z: RawZone, at: Report) {
-  const { waveBackground, waveRows = 2, waveAlign = "fill" } = z;
-  if (!whole(waveRows) || waveRows < 1 || waveRows > 8)
-    at("waveRows must be a whole number from 1 to 8.");
+  const { waveBackground, waveAlign = "center", trackNames = false } = z;
+  if (typeof trackNames !== "boolean") at("trackNames must be true or false.");
   if (!["fill", "top", "center", "bottom"].some((value) => value === waveAlign))
     at('waveAlign must be "fill", "top", "center" or "bottom".');
   if (
@@ -271,7 +273,7 @@ function waveStack(z: RawZone, at: Report) {
     at("waveBackground must be between 0 and 1.");
   return {
     waveBackground: waveBackground as number | undefined,
-    waveRows: whole(waveRows) ? waveRows : 2,
+    trackNames: trackNames === true,
     waveAlign: waveAlign as Zone["waveAlign"],
   };
 }
@@ -447,9 +449,7 @@ function layerVisibility(z: RawZone, at: Report) {
   return {
     ...(z.bypassed === true && { bypassed: true }),
     ...(z.bypassed === true &&
-      (z.sceneHidden === true || z.sceneHidden === "intro") && {
-        sceneHidden: z.sceneHidden as true | "intro",
-      }),
+      z.sceneHidden === true && { sceneHidden: true as const }),
   };
 }
 function layer(z: RawZone, at: Report) {
@@ -694,6 +694,16 @@ export function uprightPillars<T extends RawZone>(
   });
 }
 
+/** The credits of the first Stream layouts. The waveforms carry the names now.
+ * A layer the DJ moved, resized or set to always show is theirs. */
+export const retired = (o: { streamPreset?: unknown }, z: RawZone) =>
+  z.content === "badge" ||
+  (o.streamPreset === true &&
+    z.id === "Playing1" &&
+    z.display === "playing" &&
+    z.titles !== "always" &&
+    ["45,151,538,227", "45,247,333,259"].includes(String(z.rect)));
+
 function layoutZones(
   o: Record<string, unknown>,
   w: number,
@@ -708,7 +718,7 @@ function layoutZones(
     uprightPillars(o.zones as RawZone[], w, h).forEach((raw: unknown, i) => {
       const z = (raw ?? {}) as Record<string, unknown>;
       // Older layouts carry a name plate. The mark in the corner replaced it.
-      if (z.content === "badge") return;
+      if (retired(o, z)) return;
       const id = z.id;
       const name =
         typeof id === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(id)
@@ -733,6 +743,15 @@ function validateScene(o: Record<string, unknown>, bad: Report) {
   return sceneMix;
 }
 
+/** The DJ layer of a 1280 x 720 stream, above the waveforms. */
+export const streamDjs = {
+  id: "DJs",
+  content: "djs",
+  rect: [640, 36, 595, 324],
+  overlay: true,
+  inset: 0,
+};
+
 /** Throws an Error listing every problem, one per line. */
 export function parseLayout(input: unknown): Layout {
   const problems: string[] = [];
@@ -743,6 +762,7 @@ export function parseLayout(input: unknown): Layout {
   const { w, h } = layoutSize(o, bad);
   const { background, deckColors } = palette(o, bad);
   const sceneMix = validateScene(o, bad);
+  const stream = w === 1280 && h === 720 && o.streamPreset === true;
   const zones = layoutZones(o, w, h, bad);
   if (problems.length) throw Error(problems.join("\n"));
   return {
@@ -750,9 +770,7 @@ export function parseLayout(input: unknown): Layout {
     ...((o.cornerMark === false || zones.some((z) => z.content === "mark")) && {
       cornerMark: false as const,
     }),
-    ...(w === 1280 &&
-      h === 720 &&
-      o.streamPreset === true && { streamPreset: true }),
+    ...(stream && { streamPreset: true }),
     ...(typeof o.shaderLogo === "boolean" && { shaderLogo: o.shaderLogo }),
     ...(sceneMix !== undefined && { sceneMix: sceneMix as SceneMix }),
     w,

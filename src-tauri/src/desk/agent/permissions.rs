@@ -16,12 +16,26 @@ pub(super) fn not_for_agents(op: Op, level: Level) -> Option<&'static str> {
     }
 }
 
+/// A batch for POST /do that asks for reports and changes nothing.
+pub(super) fn only_reads(body: &[u8]) -> bool {
+    let batch: Value = serde_json::from_slice(body).unwrap_or_default();
+    batch["actions"].as_array().is_some_and(|actions| {
+        actions.iter().all(|a| {
+            matches!(
+                a["cmd"].as_str(),
+                Some("midi" | "midi_ports" | "headset_state" | "takes" | "features" | "build")
+            )
+        })
+    })
+}
+
 fn selecta_account(op: &str) -> bool {
     matches!(
         op,
         "connect"
             | "sign_in"
             | "open_page"
+            | "allow"
             | "poll"
             | "session"
             | "account"

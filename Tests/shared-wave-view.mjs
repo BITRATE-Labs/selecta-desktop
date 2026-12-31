@@ -253,7 +253,7 @@ try {
     );
     const start = Math.round(x + w * (index ? 0.8 : 0.2));
     const end = Math.round(x + w * (index ? 0.25 : 0.65));
-    const needle = `document.querySelector('${decks[1]} .needle').style.transform`;
+    const needle = `getComputedStyle(document.querySelector('${decks[1]} .needle')).transform`;
     const before = await e(needle);
     for (const [type, clientX] of [
       ["mousePressed", start],
@@ -305,7 +305,7 @@ try {
   await open("3band", 64000, 0, 32);
   await delay(120);
   const needle =
-    "document.querySelector('[data-point=overview0] .needle').style.transform";
+    "getComputedStyle(document.querySelector('[data-point=overview0] .needle')).transform";
   const old = await e(needle);
   const mouse = async (type, fraction) => {
     const { x, y } = await e(

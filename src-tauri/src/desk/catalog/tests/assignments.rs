@@ -1,5 +1,6 @@
 //! Simulated controllers, local profiles and a real desk/audio command queue.
 use super::*;
+use std::time::{Duration, Instant};
 
 fn eight() -> Result<Arc<Desk>> {
     let desk = flx_decks(480_000)?;
@@ -333,5 +334,76 @@ fn learned_side_and_numbered_actions_survive_a_cycle_and_a_held_button_advances_
     send(43, 127)?;
     let b = wait_for_midi(&desk, 2);
     assert!(b.decks[3].playing && b.decks[7].playing && !b.decks[0].playing);
+    Ok(())
+}
+
+#[test]
+fn a_new_session_takes_over_where_the_controller_stands_only_while_it_is_silent() -> Result<()> {
+    let desk = eight()?;
+    let answer = || {
+        // Crossfader hard left, deck 1 through. The controller sends this
+        // when it is asked, without anybody touching it.
+        desk.midi.test_replug();
+        desk.midi.test_message(
+            &desk,
+            "lab-flx",
+            vec![[0xb6, 31, 0], [0xb6, 63, 0], [0x90, 29, 127]],
+        )
+    };
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < end, "{what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let cross = || desk.snapshot(false)["view"]["board"]["cross"].as_f64();
+    answer()?;
+    until("the practice desk follows", &|| cross() == Some(-1.));
+    assert!(!desk.midi.ask_again(&desk), "Nothing new to read");
+
+    // Every way into and out of a room starts a session like this one.
+    desk.dispatch(json!({"cmd": "offline"}))?;
+    assert_eq!(cross(), Some(0.), "It starts with its own mixer");
+    let status = desk.mode.lock().session()?.status.clone();
+    status.lock().role = Actor::Dj(1);
+    assert!(!desk.midi.ask_again(&desk), "Who is here is not known yet");
+    status.lock().group = Some(Default::default());
+    until("the controller is asked again", &|| {
+        desk.midi.ask_again(&desk)
+    });
+    assert!(!desk.midi.ask_again(&desk), "Once is enough");
+    answer()?;
+    until("the new mixer follows", &|| cross() == Some(-1.));
+
+    // Music is already playing: the DJ's next move decides, not the answer.
+    let live = desk.mode.lock().session()?.live.clone();
+    live.lock().mix.board.decks[0].playing = true;
+    desk.midi.new_session();
+    assert!(!desk.midi.ask_again(&desk));
+    live.lock().mix.board.decks[0].playing = false;
+    assert!(!desk.midi.ask_again(&desk), "Never later, in a pause");
+    Ok(())
+}
+
+#[test]
+fn one_press_a_worn_pad_reports_twice_jumps_once() -> Result<()> {
+    let desk = eight()?;
+    // Jump pads one and two go a beat back and a beat ahead.
+    let press = |notes: &[u8]| {
+        let packets = notes.iter().flat_map(|&n| [[0x97, n, 127], [0x97, n, 0]]);
+        desk.midi
+            .test_message(&desk, "lab-flx", packets.collect())?;
+        thread::sleep(Duration::from_millis(100));
+        anyhow::Ok(desk.mode.lock().session()?.planned().decks[0].pos.round())
+    };
+    let start = press(&[])?;
+    let jump = press(&[0x21])? - start;
+    let beats = |pos: f64| ((pos - start) / jump).round();
+    assert!(jump > 0., "The pad jumps");
+    assert_eq!(beats(press(&[0x21, 0x21])?), 2., "Reported twice");
+    assert_eq!(beats(press(&[0x21])?), 3., "A roll by hand counts");
+    let last = beats(press(&[0x20, 0x21, 0x20])?);
+    assert_eq!(last, 2., "Other pads in between always count");
     Ok(())
 }

@@ -1,0 +1,146 @@
+/* A place with nothing to list. The box fills its pane and stays centred, so
+   nothing in it can stretch with the pane. */
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 42rem;
+  min-height: min-content;
+  margin: auto;
+  padding: 16px;
+  box-sizing: border-box;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.emptyState > svg {
+  flex: none;
+  color: var(--accent);
+}
+.emptyState b,
+.emptyState span {
+  display: block;
+}
+.emptyState b {
+  color: var(--ink);
+  font-size: 1.4rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.emptyState span {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 1.2rem;
+  line-height: 1.4;
+}
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.emptyState .emptyActions button {
+  flex: none;
+  width: auto;
+  max-width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding: 5px 14px;
+  border-radius: 4px;
+  font-size: 1.25rem;
+  white-space: normal;
+}
+.emptyState[data-state="failed"] > svg {
+  color: var(--amber);
+}
+.emptyState.small {
+  flex-direction: row;
+  flex-wrap: wrap;
+  flex: none;
+  justify-content: flex-start;
+  gap: 8px 10px;
+  max-width: none;
+  margin: 0;
+  padding: 10px 0;
+  text-align: left;
+}
+.emptyState.small b {
+  color: var(--muted);
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+.emptyState.small[data-state="failed"] b {
+  color: var(--ink);
+}
+.emptyState.small > svg {
+  color: var(--muted);
+}
+.emptyState.small .emptyActions button {
+  min-height: 28px;
+  padding: 3px 10px;
+}
+/* A low pane: everything on one line. */
+@container shelf (height < 250px) {
+  .emptyState:not(.small) {
+    flex-flow: row wrap;
+    gap: 8px 14px;
+    max-width: 60rem;
+    padding-block: 8px;
+  }
+}
+@container browser (height < 170px) {
+  .emptyState:not(.small) {
+    flex-flow: row wrap;
+    gap: 8px 14px;
+    max-width: 60rem;
+    padding-block: 8px;
+  }
+}
+
+/* The one sign of work: a ring, and only once the wait can be noticed. */
+.busyRing {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 2px solid #406461;
+  border-top-color: #78dfd6;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.emptyState > .busyRing {
+  width: 28px;
+  height: 28px;
+  border-width: 3px;
+}
+.emptyState.small > .busyRing {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+.busyRing.waits {
+  border-top-color: #406461;
+}
+.emptyState[data-state="busy"] {
+  animation: busy-shown 160ms step-end;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .busyRing:not(.waits) {
+    animation: busy-turn 0.85s linear infinite;
+  }
+}
+@keyframes busy-shown {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes busy-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
