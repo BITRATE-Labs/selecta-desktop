@@ -50,6 +50,7 @@ export const updates = `if(ask.has("update")){
       }
       return report();
     }
+    if(a==="check"&&up.policy==="off")return report();
     if(a==="download"&&up.deferred)return transfer(false);
     if(a==="prepare"){
       if(req.digest!==up.update.digest)throw "Wrong release";

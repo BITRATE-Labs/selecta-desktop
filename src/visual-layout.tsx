@@ -11,7 +11,6 @@ import {
   type ReactNode,
 } from "react";
 import { LayoutExchange } from "./visual-layout-exchange";
-import { LayoutLibrary } from "./visual-layout-library";
 import { indexLayers, layerSelection } from "./visual-layout-selection";
 import { SceneControls } from "./visual-scene-controls";
 import { streamLayout } from "./stream-layout";
@@ -249,7 +248,9 @@ function LayerList({
                     ? "Ticker"
                     : z.content === "starting-soon"
                       ? "Text"
-                      : z.content}
+                      : z.content === "djs"
+                        ? "Names"
+                        : z.content}
             </small>
           </button>
           <LayerVisibility layer={z} change={(patch) => change(z.id, patch)} />
@@ -732,7 +733,6 @@ export function VisualLayout({
           addLayer={addLayer}
           select={select}
         />
-        <LayoutLibrary key={desk.venue} desk={desk} />
         <LayoutExchange
           key={w}
           layout={stored}

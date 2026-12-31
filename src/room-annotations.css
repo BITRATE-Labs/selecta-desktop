@@ -151,6 +151,9 @@ dialog.annotationComposer[open] {
   z-index: 9998;
   inset: 0;
   pointer-events: none;
+  /* Without this the layer fits the stroke and starts between two screen
+     pixels at 125% and 150%. The pen stays blurred until it is lifted. */
+  overflow: hidden;
 }
 .roomPen:is([data-armed], [data-drawing]) {
   cursor: crosshair;
@@ -174,7 +177,7 @@ dialog.annotationComposer[open] {
 }
 .roomPen:not([data-drawing]) > svg,
 .roomPen[data-drawing] > .pinPrompt,
-.roomPin.inkPin::before {
+.roomPin:is(.inkPin, .pingPin)::before {
   display: none;
 }
 .sharedInk {
@@ -186,13 +189,94 @@ dialog.annotationComposer[open] {
   height: 0;
   pointer-events: none;
 }
-:is(.roomPen, .sharedInk) polyline {
+:is(.roomPen, .sharedInk) path {
   vector-effect: non-scaling-stroke;
   stroke-width: 3px;
 }
-:is(.roomPen, .sharedInk) polyline:first-child {
+:is(.roomPen, .sharedInk) path:first-child {
   stroke-width: 5px;
   opacity: 0.7;
+}
+/* Holding still. It starts late, so a click shows nothing of it. */
+.penHold {
+  display: none;
+  position: absolute;
+  left: var(--hold-x);
+  top: var(--hold-y);
+  width: 30px;
+  height: 30px;
+  margin: -15px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  outline: 1px solid #071520;
+}
+.roomPen[data-holding] > .penHold {
+  display: block;
+  animation: penHold 0.35s linear both;
+}
+@keyframes penHold {
+  0%,
+  40% {
+    opacity: 0;
+    scale: 1.6;
+  }
+  100% {
+    opacity: 1;
+    scale: 0.6;
+  }
+}
+.pingPin svg {
+  position: absolute;
+  overflow: visible;
+  width: 1px;
+  height: 1px;
+  fill: none;
+}
+.pingPin circle {
+  r: 4px;
+  stroke-width: 2.5px;
+  animation: pingRing 1.1s cubic-bezier(0.1, 0.7, 0.3, 1) both;
+}
+.pingPin circle:first-child {
+  stroke-width: 4.5px;
+}
+.pingPin g + g circle {
+  animation-delay: 0.28s;
+}
+@keyframes pingRing {
+  0% {
+    r: 4px;
+    opacity: 0;
+  }
+  12%,
+  55% {
+    opacity: 1;
+  }
+  100% {
+    r: 34px;
+    opacity: 0;
+  }
+}
+.pingPin bdi {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  max-width: min(156px, 21vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: var(--tone);
+  color: var(--tone-ink);
+  font-size: clamp(11px, 1.07rem, 16px);
+  line-height: 1.3;
+  font-weight: 650;
+  outline: 1px solid #0e131c;
+}
+.pingPin[data-edge="true"] bdi {
+  left: auto;
+  right: 14px;
 }
 .deckCheer .pinBody {
   align-items: center;
@@ -228,6 +312,18 @@ dialog.annotationComposer[open] {
 .roomMessages .sharedMark {
   animation: none;
 }
+.roomMessages .pingPin {
+  animation: pingLife 1.5s linear both;
+}
+@keyframes pingLife {
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
 @keyframes roomMessageLife {
   0% {
     opacity: 0;
@@ -243,6 +339,19 @@ dialog.annotationComposer[open] {
 @media (prefers-reduced-motion: reduce) {
   .roomMessages .roomPin {
     animation: none;
+  }
+  .roomMessages .pingPin {
+    animation: pingLife 1.5s step-end both;
+  }
+  .pingPin circle,
+  .roomPen[data-holding] > .penHold {
+    animation: none;
+  }
+  .pingPin circle {
+    r: 12px;
+  }
+  .pingPin g + g circle {
+    r: 20px;
   }
 }
 .writingPin .pinBody {

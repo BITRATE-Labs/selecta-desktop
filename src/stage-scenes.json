@@ -1,0 +1,77 @@
+[
+  {
+    "venue": "simple",
+    "name": "Main",
+    "zones": [
+      {
+        "id": "Waveform",
+        "content": "waveform",
+        "rect": [0, 490, 1280, 230],
+        "overlay": true,
+        "inset": 0,
+        "waveStyle": "mix",
+        "waveAlign": "bottom",
+        "waveRows": 4,
+        "waveBackground": 0,
+        "titles": "audible",
+        "beats": 16
+      },
+      {
+        "id": "DJs",
+        "content": "djs",
+        "rect": [640, 36, 595, 324],
+        "overlay": true,
+        "inset": 0
+      }
+    ]
+  },
+  {
+    "venue": "simple",
+    "name": "Starting soon",
+    "zones": [
+      {
+        "id": "StartingSoon",
+        "content": "starting-soon",
+        "rect": [0, 295, 1280, 130],
+        "overlay": true,
+        "inset": 0
+      }
+    ]
+  },
+  {
+    "venue": "orbit",
+    "name": "Main",
+    "zones": [
+      {
+        "id": "Waveform",
+        "content": "waveform",
+        "rect": [1408, 0, 94, 904],
+        "rotate": 90,
+        "flip": "",
+        "overlay": true,
+        "inset": 0,
+        "waveStyle": "mix",
+        "waveAlign": "bottom",
+        "waveRows": 4,
+        "waveBackground": 0,
+        "titles": "audible",
+        "beats": 16
+      }
+    ]
+  },
+  {
+    "venue": "orbit",
+    "name": "Starting soon",
+    "zones": [
+      {
+        "id": "StartingSoon",
+        "content": "starting-soon",
+        "rect": [1529, 0, 53, 904],
+        "rotate": 90,
+        "flip": "",
+        "overlay": true,
+        "inset": 0
+      }
+    ]
+  }
+]

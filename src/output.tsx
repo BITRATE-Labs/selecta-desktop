@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { mayEditMixer } from "./room-control";
 import { AutoGain } from "./auto-gain";
 import { Strip } from "./output-strip";
@@ -36,7 +37,7 @@ export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
       className={"outputPanel" + (master && !legacy ? " fullBus" : "")}
     >
       {legacy ? (
-        <p>No master effects in this recording</p>
+        <Empty icon="mix" name="No master effects in this recording" />
       ) : (
         <>
           {master && !s.review && (blocked || group) && (

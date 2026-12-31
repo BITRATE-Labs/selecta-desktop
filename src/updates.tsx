@@ -251,6 +251,58 @@ function useUpdateApproval(
   return { wanted, error, update };
 }
 
+const sameSession = (
+  a: ReturnType<typeof localSession>,
+  b: ReturnType<typeof localSession>,
+) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Download if needed, then restart, without leaving the window. A set that
+ * is playing or recording is ended only after a second press. */
+function useRestartNow(s: Snapshot, streaming: boolean | undefined) {
+  const latest = useRef({ s, streaming });
+  useEffect(() => {
+    latest.current = { s, streaming };
+  });
+  const [working, work] = useState(false);
+  const [asked, ask] = useState<ReturnType<typeof localSession>>();
+  const [error, warn] = useState("");
+  async function go() {
+    const digest = store.state?.update?.digest;
+    if (!digest) return;
+    warn("");
+    const session = localSession(latest.current.s);
+    if (session && !sameSession(session, asked)) return ask(session);
+    ask(undefined);
+    work(true);
+    try {
+      await task;
+      // This press is enough, also while Updates is off.
+      if (store.state?.update?.digest === digest && !store.state.pending)
+        await run("prepare", { digest, duringSession: true });
+      const { pending, update } = store.state ?? {};
+      if (!pending || update?.digest !== digest) return;
+      // A controller can start a deck or a take during the download.
+      const now = localSession(latest.current.s);
+      if (updateBlock(latest.current.s, latest.current.streaming)) return;
+      if (now && !sameSession(now, session)) ask(now);
+      else await restart(digest, now);
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      work(false);
+    }
+  }
+  return { working, asked: !!asked, cancel: () => ask(undefined), error, go };
+}
+
+function sessionWarning(s: Snapshot) {
+  const recording = s.recordings?.automatic ? "background" : "manual";
+  return restartWarning(
+    s.view.board.decks.some((d) => d.playing),
+    s.record ? recording : undefined,
+  );
+}
+
 function UpdateProgress({
   state,
   busy,
@@ -307,14 +359,7 @@ export function UpdateOffer({
     block ||
     (session &&
       (ready
-        ? restartWarning(
-            s.view.board.decks.some((d) => d.playing),
-            s.record
-              ? s.recordings?.automatic
-                ? "background"
-                : "manual"
-              : undefined,
-          )
+        ? sessionWarning(s)
         : "Your session can continue during the download. Selecta will ask before restarting."));
   const message = error || failure;
   return (
@@ -325,19 +370,20 @@ export function UpdateOffer({
         (ready || state.downloaded ? " is ready to install" : " is available")
       }
       close={close}
+      dismissal={restarting ? "locked" : undefined}
     >
       <div className="updatePanel" data-id="update-offer">
         {state.update.notes && (
-          <p className="updateSummary">{state.update.notes}</p>
+          <div className="updateDetail">
+            <span>What’s new</span>
+            <p>{state.update.notes}</p>
+          </div>
         )}
         {!state.update.compatible && <OldRooms />}
         {warning && (
           <p role="status" className={confirm ? "updateSummary" : undefined}>
             {warning}
           </p>
-        )}
-        {confirm && (
-          <p>If you cancel, the update will wait until the next launch.</p>
         )}
         {message && (
           <p role="alert" className="amber">
@@ -364,7 +410,7 @@ export function UpdateOffer({
             disabled={restarting}
             onClick={close}
           >
-            {confirm ? "Cancel" : "Not now"}
+            {ready ? "On next launch" : "Not now"}
           </button>
           <button
             key={confirm ? "confirm" : "update"}
@@ -376,7 +422,7 @@ export function UpdateOffer({
               void (ready ? restart(digest, session) : update(!!session))
             }
           >
-            {ready && !confirm ? "Restart" : "Update"}
+            {ready ? "Restart" : "Update"}
           </button>
         </div>
       </div>
@@ -420,24 +466,103 @@ function UpdateDetails({ state, streaming }: UpdateView) {
       <span>{(update.bytes / 1e6).toFixed(1)} MB</span>
       {update.notes && <p>{update.notes}</p>}
       {!update.compatible && <OldRooms />}
-      {streaming && !state.pending && (
-        <p>Stop the VRCDN stream before updating.</p>
+      {streaming && !state.pending && <p>Stop the stream before updating.</p>}
+    </div>
+  );
+}
+
+function UpdateActions({
+  state,
+  streaming,
+  busy,
+  start,
+  now,
+  block,
+}: UpdateView & {
+  busy: boolean;
+  start: (op: string, fields?: object) => Promise<void>;
+  now: ReturnType<typeof useRestartNow>;
+  block: string;
+}) {
+  const { update, pending } = state;
+  const restartButton = update && (
+    <button
+      className="primary"
+      data-id="update-restart"
+      // A press can join a download that is already running.
+      disabled={now.working || !!block}
+      onClick={() => void now.go()}
+    >
+      {pending ? "Restart" : "Update and restart"}
+    </button>
+  );
+  if (now.asked)
+    return (
+      <div className="updateActions">
+        <button ref={focusCancel} className="bare" onClick={now.cancel}>
+          Cancel
+        </button>
+        {restartButton}
+      </div>
+    );
+  return (
+    <div className="updateActions">
+      {pending ? (
+        <button
+          data-id="update-cancel"
+          disabled={busy}
+          onClick={() => void start("cancel")}
+        >
+          Cancel update
+        </button>
+      ) : (
+        <>
+          <button
+            data-id="update-check"
+            disabled={busy}
+            onClick={() => void start("check")}
+          >
+            Check now
+          </button>
+          {update && (
+            <button
+              data-id="update-prepare"
+              disabled={busy || streaming !== false}
+              onClick={() =>
+                void start("prepare", {
+                  digest: update.digest,
+                  duringSession: true,
+                })
+              }
+            >
+              Update on next launch
+            </button>
+          )}
+        </>
       )}
+      {restartButton}
     </div>
   );
 }
 
 function UpdateOptions({
+  s,
   state,
   streaming,
   action,
   start,
+  now,
+  restarting,
 }: UpdateView & {
+  s: Snapshot;
   action: string;
   start: (op: string, fields?: object) => Promise<void>;
+  now: ReturnType<typeof useRestartNow>;
+  restarting: boolean;
 }) {
-  const { update } = state;
-  const busy = !!action || state.busy;
+  const locked = now.working || restarting;
+  const busy = !!action || state.busy || locked;
+  const block = state.update ? updateBlock(s, streaming) : "";
   return (
     <>
       {state.isolated && <small>Offline update test · Local files only</small>}
@@ -445,7 +570,7 @@ function UpdateOptions({
         Updates
         <select
           data-id="update-policy"
-          disabled={!!action && action !== "prepare"}
+          disabled={locked || (!!action && action !== "prepare")}
           value={state.policy}
           onChange={(e) =>
             void start("policy", { policy: e.currentTarget.value })
@@ -459,60 +584,35 @@ function UpdateOptions({
         </select>
       </label>
       <UpdateDetails state={state} streaming={streaming} />
-      <div className="updateActions" aria-live="polite">
-        {busy && (
-          <span>
-            {state.progress == null
-              ? "Checking…"
-              : updateButton(state, false)?.label}
-          </span>
-        )}
-        {state.pending ? (
-          <button
-            data-id="update-cancel"
-            disabled={busy}
-            onClick={() => void start("cancel")}
-          >
-            Cancel update
-          </button>
-        ) : (
-          <>
-            <button
-              data-id="update-check"
-              disabled={busy}
-              onClick={() => void start("check")}
-            >
-              Check now
-            </button>
-            {update && (
-              <button
-                className="primary"
-                data-id="update-prepare"
-                disabled={busy || streaming !== false}
-                onClick={() =>
-                  void start("prepare", {
-                    digest: update.digest,
-                    duringSession: true,
-                  })
-                }
-              >
-                Update on next launch
-              </button>
-            )}
-          </>
-        )}
-      </div>
+      <UpdateProgress state={state} busy={busy} restarting={restarting} />
+      {now.asked ? (
+        <p role="status" className="updateSummary">
+          {sessionWarning(s)}
+        </p>
+      ) : (
+        state.pending && block && <p role="status">{block}</p>
+      )}
+      <UpdateActions
+        state={state}
+        streaming={streaming}
+        busy={busy}
+        start={start}
+        now={now}
+        block={block}
+      />
     </>
   );
 }
 
 export function AboutSelecta({
+  s,
   close,
   notes,
   diagnostics,
   installed,
   dataFolder,
 }: {
+  s: Snapshot;
   close: () => void;
   notes: () => void;
   diagnostics: () => void;
@@ -520,8 +620,9 @@ export function AboutSelecta({
   dataFolder?: string;
 }) {
   const desktop = "__TAURI_INTERNALS__" in window;
-  const { state } = useUpdates();
+  const { state, restarting, failure } = useUpdates();
   const streaming = useBroadcastActive();
+  const now = useRestartNow(s, streaming);
   const [action, working] = useState("");
   const [error, warn] = useState("");
   const [linkError, setLinkError] = useState("");
@@ -538,8 +639,15 @@ export function AboutSelecta({
     setLinkError("");
     await send("repository_page").catch((e) => setLinkError(String(e)));
   }
+  const message = error || now.error || failure;
   return (
-    <Pop title="About Selecta" close={close} closeId="about-close" scrollBody>
+    <Pop
+      title="About Selecta"
+      close={close}
+      closeId="about-close"
+      dismissal={now.working || restarting ? "locked" : undefined}
+      scrollBody
+    >
       <section className="updatePanel">
         <div className="updateBuilds" data-id="update-build">
           <SelectaMark className="aboutMark" />
@@ -588,6 +696,9 @@ export function AboutSelecta({
           state &&
           (state.configured ? (
             <UpdateOptions
+              s={s}
+              now={now}
+              restarting={restarting}
               state={state}
               streaming={streaming}
               action={action}
@@ -606,9 +717,9 @@ export function AboutSelecta({
               </p>
             </div>
           ))}
-        {error && (
+        {message && (
           <p role="alert" className="amber">
-            {error}
+            {message}
           </p>
         )}
       </section>

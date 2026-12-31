@@ -10,6 +10,7 @@ import {
   landmarks,
   type Point,
 } from "./smart-snap.ts";
+import { leadingDecks, onMaster } from "./silence-rule.ts";
 import { SnapSchedule } from "./snap-schedule.ts";
 import {
   atScreen,
@@ -51,8 +52,7 @@ function sameClock(a: Deck, b: Deck) {
     a.doubling === b.doubling &&
     a.sync === b.sync &&
     a.leader === b.leader &&
-    !!busy(a) === !!busy(b) &&
-    (a.fader === 0) === (b.fader === 0)
+    !!busy(a) === !!busy(b)
   );
 }
 
@@ -89,6 +89,7 @@ export class SnapGuide {
   private decks: Deck[] = [];
   private choices: (Choice | undefined)[] = [];
   private master: Board["tempo_master"];
+  private heard = 0;
   private clock = 0;
   private board?: Board;
   private callKey?: number;
@@ -122,6 +123,12 @@ export class SnapGuide {
       this.master !== board.tempo_master ||
       this.sources.length !== board.decks.length;
     this.master = board.tempo_master;
+    const heard = board.decks.reduce(
+      (bits, _, i) => bits | (Number(onMaster(board, i, () => false)) << i),
+      0,
+    );
+    changed ||= this.heard !== heard;
+    this.heard = heard;
     for (const [n, d] of board.decks.entries()) {
       const old = this.sources[n];
       const next = sourceFor(old, board, n as Side, songs[n], tags.get(d.id));
@@ -212,7 +219,7 @@ export class SnapGuide {
     const destination = this.destination(i);
     const pick = this.choices[i]?.pick;
     return overviewSnap(
-      this.decks,
+      this.leading(i),
       this.master,
       i,
       (n) => this.sources[n].card.points,
@@ -235,6 +242,10 @@ export class SnapGuide {
     );
   }
 
+  private leading(i: Side) {
+    return leadingDecks(this.board!, i, this.decks);
+  }
+
   destination(i: Side) {
     if (!this.decks[i]?.length) return;
     let choice = this.choices[i];
@@ -244,7 +255,7 @@ export class SnapGuide {
     ) {
       const schedule = new SnapSchedule();
       const pick = this.choose(
-        this.decks,
+        this.leading(i),
         this.master,
         i,
         (n) => this.sources[n].card.points,

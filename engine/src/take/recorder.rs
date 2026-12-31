@@ -290,7 +290,7 @@ impl Recorder {
             seq: m.seq,
             who: Actor::System,
             change: Change::new(0, Op::Resume, 0.),
-            board: m.board,
+            board: m.heard_board(),
         });
         m.waiting_voice().for_each(|s| self.voice(s));
     }
@@ -316,7 +316,7 @@ impl Recorder {
             return false;
         }
         self.flush_batch();
-        let mut board = old.board;
+        let mut board = old.heard_board();
         board.mic = None;
         for d in &mut board.decks {
             d.playing = false;
@@ -342,7 +342,7 @@ impl Recorder {
             self.written += gap;
             self.unheard = 0;
         }
-        self.event(event(new.frame, new.seq, new.board));
+        self.event(event(new.frame, new.seq, new.heard_board()));
         new.waiting_voice().for_each(|s| self.voice(s));
         self.next_mark = new.frame;
         self.idle = false;

@@ -145,11 +145,7 @@ impl Desk {
                 &app_dir,
                 tray || !qa.is_empty() || crate::candidate::active(),
             ),
-            services: crate::services::Services::new(
-                &root,
-                &qa,
-                selecta_room::version::installed(&app_dir) && !root.join(".isolated").exists(),
-            ),
+            services: crate::services::Services::new(&root, &qa),
             stems: stems::Jobs::new(&app_dir),
             recordings: takes::Recordings::open(&root),
             preload: Default::default(),
@@ -164,6 +160,7 @@ impl Desk {
             visuals_output: Mutex::default(),
             stage: Mutex::default(),
             agent: Default::default(),
+            on_transport: Default::default(),
             closing: Mutex::default(),
             start_with_windows: std::sync::atomic::AtomicBool::new(
                 qa.is_empty()
@@ -184,7 +181,7 @@ impl Desk {
             beatport: Default::default(),
             vault: Default::default(),
             account_work: Default::default(),
-            generation: AtomicU64::new(0),
+            generation: Default::default(),
             profile_revision: AtomicU64::new(0),
             phrase_lines: Default::default(),
             opened: AtomicU64::new(0),

@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { Empty } from "./empty";
 import { setSetting } from "./settings-store";
 import { on } from "./flags";
 import { Icon, type Glyph } from "./icons";
@@ -103,13 +104,14 @@ function Navigation({
 
 function SignIn({ browser: { tab, account, viewSettings } }: Props) {
   return (
-    <div className="bpEmpty">
-      <Icon name={tab === "lists" ? "playlist" : "search"} size={32} />
-      <h3>{tab === "lists" ? "Your Beatport playlists" : "Search Beatport"}</h3>
+    <Empty
+      icon={tab === "lists" ? "playlist" : "search"}
+      name={tab === "lists" ? "Your Beatport playlists" : "Search Beatport"}
+    >
       <button className="primary" data-id="bp-sign" onClick={viewSettings}>
         {account?.configured ? "Sign in" : "Connection settings"}
       </button>
-    </div>
+    </Empty>
   );
 }
 
@@ -410,10 +412,7 @@ function Content({ browser }: Props) {
     );
   if (checking)
     return (
-      <div className="bpEmpty" role="status" data-id="bp-indexing">
-        <Icon name="library" size={32} />
-        <h3>Checking your library</h3>
-      </div>
+      <Empty state="busy" name="Checking your library…" id="bp-indexing" />
     );
   if (showPlaylists(browser)) return <Playlists browser={browser} />;
   return <Browse browser={browser} />;

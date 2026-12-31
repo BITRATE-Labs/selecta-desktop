@@ -473,12 +473,6 @@ dialog .editorRail .tempoScale input {
   border-top: 1px solid #38424f;
   padding-top: var(--space);
 }
-.editorEmpty {
-  padding: var(--space) 0;
-  color: #abc1d5;
-  text-align: center;
-  border-top: 1px solid #343e4a;
-}
 .editorEntry[data-active="true"] {
   background: #212d3c;
 }
