@@ -48,6 +48,7 @@ export { splitNames, splits } from "./library-state";
 const sourceNames = new Map([
   ["recommended", "Recommended"],
   ["favorites", "Favorites"],
+  ["mixes", "Favorite mixes"],
   ["hidden", "Hidden"],
   ["all", "All tracks"],
   ["local", "Local"],
@@ -87,6 +88,7 @@ type Props = {
     gesture?: "double" | "shift" | "queue",
   ) => void;
   xml: () => void;
+  libraries: () => void;
   music: () => void;
   shared: boolean;
   demo: () => void;
@@ -104,6 +106,7 @@ export const Browser = memo(function Browser({
   allowed,
   put,
   xml,
+  libraries,
   music,
   shared,
   demo,
@@ -566,6 +569,7 @@ export const Browser = memo(function Browser({
               catalog={catalog}
               keys={keys}
               xml={xml}
+              libraries={libraries}
               music={music}
               camelot={layout.camelot}
               dense={layout.dense}

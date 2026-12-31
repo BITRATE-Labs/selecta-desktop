@@ -1,0 +1,208 @@
+dialog[open]:has(> .performSetup) {
+  display: flex;
+  flex-direction: column;
+  width: min(112rem, 95vw);
+  padding: min(2.4rem, 3vh) min(2.4rem, 3vw);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--panel);
+}
+dialog:has(> .performSetup) .popHead {
+  flex: none;
+}
+.performSetup {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 2rem;
+  font-size: 1.4rem;
+}
+.performSetup ol {
+  display: flex;
+  gap: 1.6rem;
+  min-height: 0;
+  margin: -4px;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+}
+.performCard {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--muted) 40%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 50%, var(--dark));
+}
+.performCard:has(> button:hover) {
+  border-color: var(--accent);
+}
+.performCard[data-next="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.performCard > button {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  justify-items: start;
+  justify-content: stretch;
+  gap: 0.4rem;
+  padding: 1.4rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: inherit;
+  text-align: left;
+  white-space: normal;
+}
+.performCard > button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.performCard strong {
+  margin-top: 0.7rem;
+  font-size: 1.5em;
+  font-weight: 650;
+}
+.performState {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.performState svg {
+  flex: none;
+}
+.performCard[data-done="true"] .performState {
+  color: var(--green);
+}
+.performSetup[data-known="false"] .performState {
+  visibility: hidden;
+}
+.performCard b {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+  padding: 0.7rem 1.1rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, transparent);
+  border-radius: 5px;
+  font-weight: 600;
+}
+.performSetup[data-ready="false"] .performCard[data-next="true"] b {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--desk-onAccent, #081711);
+}
+.performArt {
+  display: flex;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  position: relative;
+  border-radius: 5px;
+  background: #05080c;
+}
+.performArt .vjLook {
+  flex: 1;
+  align-self: center;
+}
+.performCard[data-done="false"]:not([data-next="true"]) .performArt {
+  opacity: 0.6;
+}
+.performPlayer {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.7rem 0.9rem;
+  background: #05080ccc;
+  color: #fff;
+}
+.performPlayer i {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: #fff;
+}
+.performArt[data-art="outputs"] {
+  gap: 6px;
+  padding: 6px;
+  background: #2a323e;
+}
+.performSources {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  width: 22%;
+  padding: 6px;
+  border-radius: 3px;
+  background: #161c25;
+}
+.performSources i {
+  height: 6px;
+  border-radius: 2px;
+  background: #55647a;
+}
+.performSources i:first-child {
+  background: #78eade;
+}
+.performMode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 1rem 1.2rem 1.2rem;
+  border-top: 1px solid color-mix(in srgb, var(--muted) 25%, transparent);
+}
+.performMode > span {
+  margin-right: 4px;
+  color: var(--muted);
+}
+.performMode button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* The panel of OBS is made for the narrow menu in Visuals. */
+dialog:has(> .obsConnect) {
+  width: min(48rem, 95vw);
+}
+dialog > .obsConnect :is(select, input:not([type="checkbox"])) {
+  flex: none;
+  width: 16rem;
+}
+.performActions {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  gap: 1rem;
+}
+.performActions button {
+  min-height: 3.4rem;
+  padding-inline: 1.8rem;
+  font-size: 1.05em;
+}
+@media (max-width: 760px) {
+  .performSetup ol {
+    flex-direction: column;
+  }
+  .performCard > button {
+    grid-template-columns: 28% minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    column-gap: 1.2rem;
+  }
+  .performCard .performArt {
+    grid-row: 1 / -1;
+    align-self: center;
+  }
+  .performCard :is(strong, b) {
+    margin-top: 0;
+  }
+}

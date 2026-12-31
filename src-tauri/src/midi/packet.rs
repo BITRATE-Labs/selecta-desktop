@@ -41,15 +41,20 @@ fn normalize_message(
         0x90 | 0xb0 | 0xe0 => (msg[0], msg[2]),
         _ => return None,
     };
+    let leaving = match model {
+        Some(Model::Denon(kind)) => kind.leaving(status, msg[1], value),
+        Some(Model::Numark(kind)) => kind.leaving(status, msg[1], value),
+        _ => None,
+    };
     if let Some(Model::Denon(kind)) = model {
         // The MCX8000 sends PC as velocity zero. A separate Note Off
         // must never send the channel back to PC.
         if kind == super::denon::Kind::Mcx8000 && matches!(msg, [0x8f, 87..=89 | 96, _]) {
             return None;
         }
-        if let Some(leaving) = kind.leaving(status, msg[1], value) {
-            held.retain(|k| k.port != port || !leaving.contains(&k.status));
-        }
+    }
+    if let Some(leaving) = leaving {
+        held.retain(|k| k.port != port || !leaving.contains(&k.status));
     }
     Some((status, value))
 }

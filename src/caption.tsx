@@ -80,7 +80,7 @@ function WindowMenu() {
 // What the bar does without when it is full, first to last. caption.css says
 // what each one is. The window buttons do not depend on this.
 const spare =
-  "names words menus clip panels visuals modes clock labels signs icons".split(
+  "names words menus clip panels visuals modes clock labels signs icons reactions".split(
     " ",
   );
 // Renders nothing until a newer version is known. Never forces a restart.
