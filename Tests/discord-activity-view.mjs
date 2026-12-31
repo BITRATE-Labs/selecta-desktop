@@ -35,7 +35,7 @@ try {
   {
     const bridge=window.__TAURI_INTERNALS__,run=bridge.invoke;
     window.activityChanges=[];
-    let preferences={enabled:false,tracks:false};
+    let preferences={enabled:true,tracks:false};
     bridge.invoke=async(cmd,a)=>{
       const r=a?.req;
       if(r?.cmd!=="discord_activity")return run(cmd,a);
@@ -48,7 +48,7 @@ try {
   await until('!!document.querySelector(".deck")');
   await settings();
   assert.deepEqual(await e("activityChanges"), []);
-  assert.equal(await e(modes + "[0].ariaPressed"), "true");
+  assert.equal(await e(modes + "[1].ariaPressed"), "true");
   await choose(2);
   await shot("public-room");
   await choose(1);
@@ -60,7 +60,7 @@ try {
   ]);
   assert.equal(await e(row + '.querySelector("[role=status]")===null'), true);
   console.log(
-    "Discord activity starts off. Room, optional track and clear actions passed.",
+    "Discord activity starts on. Optional track, room and clear actions passed.",
   );
 } finally {
   await dispose();

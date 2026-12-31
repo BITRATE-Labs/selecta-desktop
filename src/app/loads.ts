@@ -248,16 +248,11 @@ function liveReplacement(
   t: Song,
   intent: Intent,
   askReplace: AskReplace,
-  oldClock: boolean,
 ) {
   const d = (now.plan ?? now.view.board).decks[requested];
   // Recheck a Vault selection once the file is actually available.
   if (!d.playing || t.vaultEntry || t.friendPlay) return;
-  if (
-    getSetting("load.offMaster") &&
-    (!oldClock || d.fader === 0) &&
-    !inMix(now, requested)
-  ) {
+  if (getSetting("load.offMaster") && !inMix(now, requested)) {
     intent.replacement = { before: d.rev, mute: false, offMasterOnly: true };
     return;
   }
@@ -287,13 +282,8 @@ function requestDeck(
     return "blocked";
   }
   const d = (now.plan ?? now.view.board).decks[requested];
-  const oldClock = (now.room?.group?.network?.minor ?? Infinity) < 24;
-  if (d.playing && sharedOrigin(t) && oldClock) {
-    complain("Pause this deck to load a shared track in an older room");
-    return "blocked";
-  }
   if (!mayUse(d, now) && ask()) return "handled";
-  return liveReplacement(now, requested, t, intent, askReplace, oldClock);
+  return liveReplacement(now, requested, t, intent, askReplace);
 }
 
 function smartDeck(

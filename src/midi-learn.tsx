@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { send, complain, type Snapshot } from "./api";
-import { DialogClose, useDismissal } from "./modal";
+import { useDismissal } from "./modal";
 import { WindowTools } from "./window-tools";
 import { Icon } from "./icons";
 import {
@@ -580,7 +580,6 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
           >
             {pending ? "Discard & close" : "Done"}
           </button>
-          <DialogClose close={dismiss} policy={dismissal} />
           <WindowTools />
         </div>
         {status && (

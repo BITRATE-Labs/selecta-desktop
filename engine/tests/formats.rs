@@ -287,7 +287,7 @@ fn a_file_read_into_memory_is_the_same_edit() -> Result<()> {
     let a = decode(&scan(&file.0)?)?;
     let b = decode_bytes(&in_memory, bytes.clone(), &|| true)?;
     assert!(a.frames() == 144000 && a.data == b.data && a.peaks == b.peaks);
-    let rebuilt = Clip::with_wave(b.id, b.data.clone(), &b.wave())?;
+    let rebuilt = Clip::with_wave(b.id, b.data.clone(), &b.measured_wave())?;
     assert!(rebuilt.peaks == a.peaks && rebuilt.swings == a.swings);
     assert!(Clip::with_wave(b.id, b.data.clone(), &[]).is_err());
     let mut changed = bytes;
@@ -426,7 +426,20 @@ fn sound_after_a_damaged_flac_packet_keeps_its_place() -> Result<()> {
     let (file, entry) = saved("whole.flac", &bytes)?;
     let whole = decode(&entry)?;
     assert_eq!((whole.frames(), whole.lost), (20 * N, 0));
-    assert!(audio_id::sound(&file.0, entry.id, &|| true).is_ok());
+    let sound = audio_id::sound(&file.0, entry.id, &|| true)?;
+    // Some programs put an MP3's tag in front. The recording stays the same.
+    let mut tag = b"ID3\x03\0\0\0\0\x02\x05TIT2".to_vec();
+    tag.resize(10 + 2 * 128 + 5, 0);
+    let (tagged, other) = saved("tagged.flac", &[&tag[..], &bytes].concat())?;
+    assert_eq!(audio_id::sound(&tagged.0, other.id, &|| true)?, sound);
+    let [plain, tagged] = [&file.0, &tagged.0].map(|p| audio_id::audio_facts(p, &|| true));
+    let (plain, tagged) = (plain?, tagged?);
+    assert_ne!(plain.file_sha, tagged.file_sha);
+    assert_eq!((tagged.format, tagged.audio_domain), ("flac", "pcm"));
+    assert_eq!(
+        (plain.audio_sha, plain.duration_ms),
+        (tagged.audio_sha, tagged.duration_ms)
+    );
 
     bytes[start + 7 * packet(0).len() + 8] ^= 0x55;
     let (file, entry) = saved("damaged.flac", &bytes)?;

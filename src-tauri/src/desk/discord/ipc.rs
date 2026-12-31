@@ -135,12 +135,11 @@ fn line(s: &str) -> String {
 }
 
 fn activity(a: &Activity) -> Value {
-    let room = line(&format!("DJing in {}", a.room));
-    let mut result = json!({
-        "type": 0,
-        "details": room,
-        "buttons":[{"label":"Join room", "url":format!("https://selecta.basicbit.net/#listen={}",a.public_id)}]
-    });
+    let mut result = json!({"type": 0});
+    if let Some(room) = &a.room {
+        result["details"] = line(&format!("DJing in {}", room.name)).into();
+        result["buttons"] = json!([{"label":"Join room", "url":format!("https://selecta.basicbit.net/#listen={}",room.public_id)}]);
+    }
     if let Some(track) = &a.track {
         let title = line(track);
         if title.chars().count() > 1 {
@@ -227,10 +226,9 @@ impl<T: Read + Write> Session<T> {
             return Ok("connecting");
         }
         if let Some((last, at)) = &self.last {
-            let redact = last.track.is_some() && a.track.is_none();
-            if last == &a
-                || (!redact && last.public_id == a.public_id && now.duration_since(*at) < INTERVAL)
-            {
+            let redact = (last.track.is_some() && a.track.is_none())
+                || (last.room.is_some() && last.room != a.room);
+            if last == &a || (!redact && now.duration_since(*at) < INTERVAL) {
                 return Ok(if self.waiting.is_none() {
                     "live"
                 } else {
@@ -264,16 +262,7 @@ impl Client {
         }
         self.retry = None;
     }
-    pub(super) fn update(
-        &mut self,
-        id: &str,
-        activity: Option<Activity>,
-        now: Instant,
-    ) -> &'static str {
-        let Some(activity) = activity else {
-            self.clear();
-            return "idle";
-        };
+    pub(super) fn update(&mut self, id: &str, activity: Activity, now: Instant) -> &'static str {
         if self.retry.is_some_and(|at| now < at) {
             return "offline";
         }

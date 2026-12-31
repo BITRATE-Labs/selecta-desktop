@@ -131,7 +131,7 @@ export function snapshotDetails(m: MixSnapshot) {
   const eq = equalizer(m);
   const color = effect(m);
   return {
-    time: clock(m.pos, true),
+    time: clock(m.pos),
     tempo: Number.isFinite(m.bpm)
       ? Number(m.bpm!.toFixed(2)) + " BPM"
       : undefined,

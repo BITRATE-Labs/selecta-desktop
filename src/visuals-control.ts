@@ -2,6 +2,7 @@ import { localStorage } from "./window-storage.ts";
 import { useSetting } from "./settings-store";
 import { showsProgram } from "./desk-monitor";
 import { registerVisualActions } from "./agent-app";
+import { combo } from "./keyboard-bindings";
 import { onProfileStorageFlush } from "./profile-storage";
 import {
   useState,
@@ -205,6 +206,7 @@ export function useVisuals(listenerRoom?: string) {
     {},
   );
   const writingLayout = useRef(false);
+  const latestLayouts = useRef(noLayouts);
   const [tab, browse] = useState<"bank" | "all" | "layouts" | "laptop">(
     "layouts",
   );
@@ -281,9 +283,12 @@ export function useVisuals(listenerRoom?: string) {
         error: data.savedLayoutsError,
       };
     } catch {
-      return { ...noLayouts, error: "Cannot read saved layouts." };
+      return { ...noLayouts, error: "Cannot read the scenes." };
     }
   }, [data.savedLayouts, data.savedLayoutsError]);
+  useEffect(() => {
+    latestLayouts.current = savedLayouts;
+  }, [savedLayouts]);
   const named = useMemo(
     () => savedLayouts.items.filter((item) => item.venue === venue),
     [savedLayouts.items, venue],
@@ -295,6 +300,11 @@ export function useVisuals(listenerRoom?: string) {
         ? chosenLayout.id
         : undefined,
     [chosenLayout, signature],
+  );
+  // Equal to Program, whichever way it got there.
+  const liveLayout = useMemo(
+    () => named.find((s) => JSON.stringify(s.layout) === liveSignature)?.id,
+    [named, liveSignature],
   );
   const stopAuto = () => {
     setAuto(false);
@@ -540,44 +550,83 @@ export function useVisuals(listenerRoom?: string) {
   useEffect(() => {
     if (loaded && !saved && !edited && !pending) void save();
   });
-  function chooseLayout(id: string, to = venue) {
-    pickLayout((choices) => ({ ...choices, [to]: id }));
+  function chooseLayout(id: string) {
+    pickLayout((choices) => ({ ...choices, [venue]: id }));
   }
 
   function recall(item: SavedLayout) {
-    if (pending || !savedLayouts.items.includes(item)) return;
+    if (pending) return;
     try {
-      const preview = recallLayout(item, item.venue);
+      const preview = recallLayout(item, venue);
       warn("");
-      if (item.venue !== venue) pickVenue(item.venue);
-      else stopAuto();
-      chooseLayout(item.id, item.venue);
-      patch(preview, true, item.venue);
+      chooseLayout(item.id);
+      edit(preview);
+      return preview.draft;
     } catch (e) {
       warn(e instanceof Error ? e.message : String(e));
     }
   }
 
-  async function changeLayout(edit: LayoutEdit, expectedRevision: number) {
+  /** On air at once, by its place in the list. A scene that would show a
+   * webcam or a window waits in Preview for the DJ's own Take. */
+  function showScene(position: number) {
+    const item = named[position - 1];
+    const layout = item && recall(item);
+    if (layout) take(layout, layout.sceneMix?.takeBeats ?? "fade");
+  }
+  useEffect(() => {
+    if (!loaded) return;
+    const press = (e: KeyboardEvent) => {
+      const digit = /^Shift\+Digit([1-9])$/.exec(combo(e))?.[1];
+      if (
+        !digit ||
+        e.repeat ||
+        e.defaultPrevented ||
+        (e.target as Element).closest?.(
+          "input,textarea,select,[contenteditable],dialog",
+        ) ||
+        document.querySelector("dialog:modal")
+      )
+        return;
+      e.preventDefault();
+      showScene(Number(digit));
+    };
+    // The same scenes on a pad: visuals.scene-1 and on.
+    const pad = (e: Event) => {
+      const [, position] =
+        /^visuals\.scene-(\d+)$/.exec((e as CustomEvent<string>).detail) ?? [];
+      if (position) showScene(Number(position));
+    };
+    window.addEventListener("keydown", press);
+    window.addEventListener("visual-action", pad);
+    return () => {
+      window.removeEventListener("keydown", press);
+      window.removeEventListener("visual-action", pad);
+    };
+  });
+
+  /** Answers with the ID of what it changed or made. */
+  async function changeLayout(edit: LayoutEdit) {
     if (writingLayout.current)
-      throw Error("Saving a layout. Try again shortly.");
+      throw Error("Saving a scene. Try again shortly.");
+    // Undo may come long after the list it was offered on.
+    const list = latestLayouts.current;
+    const expectedRevision = list.revision;
     const request = { action: "layout", venue, expectedRevision, ...edit };
-    // Check the view the operator saw before submitting. The store checks
-    // again against its current revision while holding the write lock.
-    mutateLayouts(savedLayouts, request, data.layouts);
+    // The store checks again against its own revision while it is locked.
+    mutateLayouts(list, request, data.layouts);
     writingLayout.current = true;
     try {
       const next = await send<SavedLayouts>("visuals", request);
       if (next?.revision !== expectedRevision + 1 || !Array.isArray(next.items))
-        throw Error("Could not verify the saved layout.");
+        throw Error("Could not verify the saved scene.");
       readLayouts(next);
       setData((d) =>
         (d.savedLayouts?.revision ?? 0) > next.revision
           ? d
           : { ...d, savedLayouts: next, savedLayoutsError: undefined },
       );
-      if (edit.operation === "create") chooseLayout(next.items.at(-1)!.id);
-      if (edit.operation === "delete") chooseLayout("");
+      return "id" in edit ? edit.id : "layout-" + next.revision;
     } catch (error) {
       await refreshLayouts().catch(() => {});
       throw error;
@@ -795,12 +844,7 @@ export function useVisuals(listenerRoom?: string) {
   }
 
   function pickVenue(next: Venue) {
-    if (next === venue) {
-      // A named layout is selected. Return to its template in Preview.
-      if (activeLayout)
-        edit({ draft: builtIn[next], selected: sceneTargets(builtIn[next]) });
-      return;
-    }
+    if (next === venue) return;
     stopAuto();
     music.current = undefined;
     remember([]);
@@ -922,11 +966,10 @@ export function useVisuals(listenerRoom?: string) {
       laptop,
       layouts,
       named,
-      layoutRevision: savedLayouts.revision,
       layoutError: savedLayouts.error,
       chosenLayout,
       activeLayout,
-      saved: savedLayouts.items,
+      liveLayout,
       chooseLayout,
       recall,
       changeLayout,

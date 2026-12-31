@@ -55,6 +55,8 @@ try {
     await click(button("File"));
     await click(button("Settings…"));
     await wait(byId("settings-general"));
+    // Ready to type right away.
+    await wait("document.activeElement===" + byId("settings-search"));
   };
   const noOverflow = async (q) => {
     const widths = await e(
