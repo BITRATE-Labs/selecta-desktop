@@ -18,6 +18,9 @@ pub(super) struct Cache {
     pub verified: HashMap<PathBuf, (String, Entry)>,
     #[serde(skip)]
     pub rebind: bool,
+    /// What the last complete matching read, and when.
+    #[serde(skip)]
+    pub matched: Option<(u64, Instant)>,
 }
 impl Cache {
     fn open(desk: &Desk) -> Self {
@@ -64,7 +67,7 @@ pub(super) fn run(weak: Weak<Desk>) {
 }
 
 pub(super) struct Worker {
-    cache: Option<Cache>,
+    pub cache: Option<Cache>,
     last: Option<(u64, u64)>,
     next: Instant,
     retry: Duration,
@@ -118,16 +121,14 @@ impl Worker {
         let mut soon = self.settling && !refresh;
         let result = (|| -> Result<()> {
             let mut rematch = changed || cache.rebind;
-            if refresh {
+            if refresh && (!roots.is_empty() || !cache.files.is_empty()) {
                 let run = rt.progress.lock().run + 1;
                 *rt.progress.lock() = Progress {
                     run,
                     phase: "finding",
                     ..Default::default()
                 };
-                if !roots.is_empty() || !cache.files.is_empty() {
-                    rematch |= pass.walk(&roots, cache, &mut soon)?;
-                }
+                rematch |= pass.walk(&roots, cache, &mut soon)?;
             }
             if rematch {
                 pass.check()?;

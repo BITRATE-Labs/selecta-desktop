@@ -397,13 +397,20 @@ impl Desk {
     ) -> Result<Clip> {
         let transfer = transfer.to_owned();
         open.link.send(&Request::Open { transfer }, &[])?;
-        let (Reply::Open { frames, bins }, bytes) = self.reply(open, current)? else {
+        let (reply, bytes) = self.reply(open, current)?;
+        let Reply::Open {
+            frames,
+            bins,
+            loudness,
+        } = reply
+        else {
             bail!("Update Selecta on both computers")
         };
         let wave = bytes.split_at_checked(bins.saturating_mul(4));
         let (peaks, swings) = wave.context("Incomplete message")?;
         let mut clip = Clip::paged(id, frames, peaks.as_chunks().0.to_vec())?;
         clip.swings = swings.as_chunks().0.to_vec();
+        clip.find_loudness(loudness);
         Ok(clip)
     }
 }
@@ -458,6 +465,7 @@ impl Delivery<'_> {
             crate::logs::line("a copied track decodes differently here");
             self.follow(&mut open, transfer, None, held)?;
         }
+        own.find_loudness(self.track.clip.loudness());
         desk.lib.arrived(id, Some(own));
         Ok(())
     }

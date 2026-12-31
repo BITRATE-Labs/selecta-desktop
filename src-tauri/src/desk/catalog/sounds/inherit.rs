@@ -27,6 +27,7 @@ fn copy_analysis(from: &Entry, to: &mut Entry, own: &shared::Edits, later: bool)
             to.meta.insert("KeyAnalysis".into(), how.clone());
         }
     }
+    to.inherit_loudness(from);
     if let Some(day) = from.meta.get("DateAdded") {
         to.meta.insert("DateAdded".into(), day.clone());
     }

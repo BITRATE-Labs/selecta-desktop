@@ -218,6 +218,39 @@ fn an_update_acts_on_each_view_and_saves_undo_values_until_a_later_edit() {
 }
 
 #[test]
+fn raise_fader_turns_off_unless_somebody_chose_it() -> Result<()> {
+    // (file, first window of 0.8.0?, on after the update)
+    for (file, from, on) in [
+        (json!({}), None, false),
+        (json!({"solo_fader":true}), Some("0.8.0"), false),
+        (json!({"about":{"from":"0.8.0"}}), None, false),
+        (
+            json!({"about":{"from":"0.8.0"},"solo_fader":true}),
+            None,
+            true,
+        ),
+        (
+            json!({"about":{"from":"0.8.0"},"solo_fader":false}),
+            None,
+            false,
+        ),
+        (
+            json!({"about":{"from":"0.8.0","by":{"solo_fader":"app"}},"solo_fader":true}),
+            None,
+            false,
+        ),
+    ] {
+        let mut saved = Saved::parse(&serde_json::to_vec(&file)?)?;
+        if from.is_some() {
+            saved.first_reading(&json!({"first":{},"from":from}))?;
+        }
+        let profile = Profile::new(saved, Box::new(Memory));
+        assert_eq!(profile.get().solo_fader, on, "{file}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_new_sync_or_lock_rule_also_applies_to_remembered_decks() {
     for key in ["sync", "lock"] {
         let mut saved = migrated();
@@ -286,6 +319,7 @@ fn old_floats_compare_after_decoding_and_one_invalid_field_does_not_erase_the_ch
     let mut old = json!(Settings::default());
     old["confirm_close"] = json!(false);
     old["studio"] = json!("broken");
+    old["solo_fader"] = json!(true);
     old["output"]["threshold"] = json!(-22.);
     old["last"] = json!([{"sync":true,"lock":true},{},{},{}]);
     let mut saved = Saved::parse(&serde_json::to_vec(&old).unwrap()).unwrap();

@@ -15,7 +15,7 @@ export function localSession(s: Snapshot) {
 
 export function updateBlock(s: Snapshot, streaming: boolean | undefined) {
   if (streaming === undefined) return "Checking stream status…";
-  if (streaming) return "Stop the VRCDN stream before updating.";
+  if (streaming) return "Stop the stream before updating.";
   if (s.review) return "Return to the decks before updating.";
   if (s.room && (s.room.group || s.room.role !== "solo"))
     return "Leave the room before updating.";

@@ -1,4 +1,10 @@
-import { useState, useSyncExternalStore, type DragEvent } from "react";
+import {
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+  type ReactNode,
+} from "react";
+import type { Draft } from "./automation";
 import { Icon } from "../icons";
 import { TrackHandle } from "../track-handle";
 import { type Song } from "../api";
@@ -8,6 +14,7 @@ import type { LiveDJ } from "./live";
 import { Guidance } from "./input";
 import type { LiveRun } from "./live-run";
 import { musicType } from "../track-drag";
+import { Lanes, PlansLine, SavedPlans } from "./transition-panel";
 
 function time(value: number) {
   const s = Math.floor(value);
@@ -19,91 +26,146 @@ type LiveProps = {
   library: Index;
   load?: (song: Song) => void;
 };
+/** What runs now, or why it ended. */
+function StatusLine({
+  dj,
+  stop,
+  children,
+}: {
+  dj: LiveDJ;
+  stop: () => void;
+  children: ReactNode;
+}) {
+  const { run, active } = dj;
+  const stopping = dj.transitions.running
+    ? "Stop transition"
+    : dj.on
+      ? "Stop Live"
+      : "Stop mixer plan";
+  return (
+    <div className="askLiveLine">
+      {dj.thinking ? (
+        <i className="askSpin" />
+      ) : (
+        active && <i className="askLiveDot" />
+      )}
+      {dj.on && (
+        <time>
+          {time(dj.elapsed)}
+          {run ? " / " + time(run.crate.minutes * 60) : ""}
+        </time>
+      )}
+      <span
+        className="askNow"
+        data-notice={!active || undefined}
+        data-hint={dj.status}
+        dir="auto"
+      >
+        {dj.status}
+      </span>
+      {children}
+      {active ? (
+        <button
+          type="button"
+          data-id="assistant-live-stop"
+          className="bare"
+          aria-label={stopping}
+          data-hint="Cancel future moves and keep playback where it is"
+          onClick={stop}
+        >
+          <Icon name="stop" size={12} />
+          Stop
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="bare"
+          aria-label="Dismiss live status"
+          onClick={() => dj.stop()}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function LiveBar({
   dj,
   library,
   load,
   stop,
-}: LiveProps & { stop: () => void }) {
+  locked,
+}: LiveProps & { stop: () => void; locked: boolean }) {
   const [expanded, expand] = useState(false);
   useSyncExternalStore(dj.subscribe, dj.current);
-  if (!dj.active && !dj.message) return null;
-  const run = dj.run;
-  const detail = !!run || !!dj.clock.draft?.steps.length;
+  const line = dj.active || !!dj.message;
+  const plans = dj.idle && dj.transitions.waiting;
+  if (!line && !plans) return null;
+  const toggle = (
+    <button
+      type="button"
+      className="bare"
+      data-id="assistant-plan"
+      aria-expanded={expanded}
+      data-hint={expanded ? "Hide plan" : "Show plan"}
+      onClick={() => expand(!expanded)}
+    >
+      Plan
+    </button>
+  );
   return (
     <section className="askLive" aria-label="Live set">
-      <div className="askLiveLine">
-        {dj.thinking ? (
-          <i className="askSpin" />
-        ) : (
-          dj.active && <i className="askLiveDot" />
-        )}
-        {dj.on && (
-          <time>
-            {time(dj.elapsed)}
-            {run ? " / " + time(run.crate.minutes * 60) : ""}
-          </time>
-        )}
-        <span className="askNow" data-hint={dj.status} dir="auto">
-          {dj.status}
-        </span>
-        {detail && (
-          <button
-            type="button"
-            className="bare"
-            data-id="assistant-plan"
-            aria-expanded={expanded}
-            data-hint={expanded ? "Hide plan" : "Show plan"}
-            onClick={() => expand(!expanded)}
-          >
-            Plan
-          </button>
-        )}
-        {dj.active ? (
-          <button
-            type="button"
-            data-id="assistant-live-stop"
-            className="bare"
-            aria-label={dj.on ? "Stop Live" : "Stop mixer plan"}
-            data-hint="Cancel future moves and keep playback where it is"
-            onClick={stop}
-          >
-            <Icon name="stop" size={12} />
-            Stop
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="bare"
-            aria-label="Dismiss live status"
-            onClick={() => dj.stop()}
-          >
-            <Icon name="close" size={14} />
-          </button>
-        )}
-      </div>
-      {detail && expanded && <Plan dj={dj} library={library} load={load} />}
+      {line && (
+        <StatusLine dj={dj} stop={stop}>
+          {dj.planned && toggle}
+        </StatusLine>
+      )}
+      {plans && (
+        <PlansLine dj={dj} locked={locked}>
+          {toggle}
+        </PlansLine>
+      )}
+      {(dj.planned || plans) && expanded && (
+        <div className="askRun" data-id="assistant-plan-details">
+          <Plan dj={dj} library={library} load={load} />
+          {plans && <SavedPlans dj={dj} locked={locked} />}
+        </div>
+      )}
     </section>
   );
 }
 
 function Plan({ dj, library, load }: LiveProps) {
-  const run = dj.run,
-    draft = dj.clock.draft;
-  const next = run?.prepared;
-  const staged = next ? library.track(next.track.id) : undefined;
-
+  const { run, transitions } = dj;
+  const planned = transitions.running ?? (dj.idle && transitions.pending);
+  if (planned)
+    return (
+      <Lanes plan={planned.plan} bar={dj.bar} library={library} load={load} />
+    );
   return (
-    <div className="askRun" data-id="assistant-plan-details">
-      {run && (
-        <div className="askLiveMeta">
-          <b>{run.crate.theme || "Live set"}</b>
-          <span>
-            {dj.count} played · {run.completed} mixed · {run.crate.queue.length}{" "}
-            queued
-          </span>
-        </div>
+    <>
+      {run && <Staged run={run} dj={dj} load={load} library={library} />}
+      <Moves draft={dj.clock.draft} />
+      {run && run.phase !== "closing" && (
+        <Lineup run={run} dj={dj} load={load} library={library} />
       )}
+    </>
+  );
+}
+
+function Staged({ run, dj, library, load }: LiveProps & { run: LiveRun }) {
+  const next = run.prepared;
+  const staged = next ? library.track(next.track.id) : undefined;
+  return (
+    <>
+      <div className="askLiveMeta">
+        <b>{run.crate.theme || "Live set"}</b>
+        <span>
+          {dj.count} played · {run.completed} mixed · {run.crate.queue.length}{" "}
+          queued
+        </span>
+      </div>
       {staged && next && (
         <>
           <TrackHandle className="askLiveTrack" song={staged} load={load} />
@@ -113,43 +175,34 @@ function Plan({ dj, library, load }: LiveProps) {
           </div>
         </>
       )}
-      {run?.why && <p dir="auto">{run.why}</p>}
-      {draft && draft.steps.length > 0 && (
-        <div className="askTimeline">
-          <strong>Deck {draft.reference.side + 1} clock</strong>
-          {draft.steps.map((m, i) => (
-            <div key={i}>
-              <span>
-                {i + 1}. Deck {m.deck.side + 1} · {m.control}
-              </span>
-              <span>
-                {clock(m.start, true)}–{clock(m.end, true)}
-              </span>
-              <span>
-                {m.from.toFixed(2)} → {m.to.toFixed(2)}
-              </span>
-            </div>
-          ))}
+      {run.why && <p dir="auto">{run.why}</p>}
+    </>
+  );
+}
+
+function Moves({ draft }: { draft?: Draft }) {
+  if (!draft?.steps.length) return null;
+  return (
+    <div className="askTimeline">
+      <strong>Deck {draft.reference.side + 1} clock</strong>
+      {draft.steps.map((m) => (
+        <div key={m.position}>
+          <span>
+            {m.position}. Deck {m.deck.side + 1} · {m.control}
+          </span>
+          <span>
+            {clock(m.start, true)}–{clock(m.end, true)}
+          </span>
+          <span>
+            {m.from.toFixed(2)} → {m.to.toFixed(2)}
+          </span>
         </div>
-      )}
-      {run && run.phase !== "closing" && (
-        <Lineup run={run} dj={dj} load={load} library={library} />
-      )}
+      ))}
     </div>
   );
 }
 
-function Lineup({
-  run,
-  dj,
-  library,
-  load,
-}: {
-  run: LiveRun;
-  dj: LiveDJ;
-  library: Index;
-  load?: (song: Song) => void;
-}) {
+function Lineup({ run, dj, library, load }: LiveProps & { run: LiveRun }) {
   const [limit, show] = useState(6);
   const [notice, tell] = useState("");
   const [undo, removed] = useState<{ id: string; before?: string }>();

@@ -45,6 +45,7 @@ export type Lane = WaveId & {
     at: number;
     color: string;
     offMaster?: true;
+    favorite?: true;
     mix?: import("./mix-snapshot").MixSnapshot;
   }[];
   /** Locally detected vocal regions, in source frames. */
