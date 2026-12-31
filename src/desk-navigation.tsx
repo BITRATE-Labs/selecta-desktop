@@ -1,5 +1,4 @@
 import { Visuals } from "./visuals";
-import { publicListenerRoom } from "./stream-layout";
 import { type Snapshot } from "./api";
 import { Icon } from "./icons";
 import { browserMusic } from "./browser-music";
@@ -98,12 +97,7 @@ export function Navigation({
     : "MIDI Learn";
   return (
     <nav aria-label="Desk tools">
-      {on("stage") && (
-        <Visuals
-          monitorHost={monitorHost}
-          listenerRoom={publicListenerRoom(s)}
-        />
-      )}
+      {on("stage") && <Visuals monitorHost={monitorHost} s={s} />}
       <button
         className="bare"
         aria-label="Recordings"

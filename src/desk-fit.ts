@@ -17,18 +17,22 @@ function tier(scale: number) {
   if (width >= 2350 && height >= 1330) return 2;
   return width >= 1780 && height >= 980 ? 1 : 0;
 }
+// Deck height, waveform stack, mixer width, and the least one waveform gets.
 const sizes = [
-  [330, 144, 390],
-  [388, 186, 400],
-  [446, 232, 420],
-  [554, 324, 450],
+  [330, 144, 390, 36],
+  [388, 186, 400, 56],
+  [446, 232, 420, 80],
+  [554, 324, 450, 96],
 ] as const;
+/** The library takes over. The saved sizes stay as they are. */
+export const libraryFirst = { height: 266, waveHeight: 84 };
 
 export function useDeskFit(
   saved: Layout,
   preset: Preset,
   view: View,
   scale: number,
+  expanded = false,
 ) {
   const band = useSyncExternalStore(
     watch,
@@ -36,8 +40,9 @@ export function useDeskFit(
     () => 0,
   );
   return useMemo(() => {
+    if (expanded) return { ...saved, ...libraryFirst };
     if (!band || view === "browse" || preset === "review") return saved;
-    const [height, waveHeight, mixerWidth] = sizes[band];
+    const [height, waveHeight, mixerWidth, lane] = sizes[band];
     // Each pair beyond four needs another row. Keep the library usable and
     // respect the same upper limit as the manual deck-height control.
     const rows = saved.deckCount / 2;
@@ -53,8 +58,11 @@ export function useDeskFit(
     return {
       ...saved,
       height: fit("height", Math.round(fittedHeight)),
-      waveHeight: fit("waveHeight", waveHeight),
+      waveHeight: fit(
+        "waveHeight",
+        Math.max(waveHeight, lane * saved.deckCount),
+      ),
       mixerWidth: fit("mixerWidth", mixerWidth),
     };
-  }, [saved, band, preset, view]);
+  }, [saved, band, preset, view, expanded]);
 }

@@ -167,46 +167,6 @@ dialog .capture label {
   color: var(--accent);
   background: var(--line);
 }
-dialog:has(.recordingList) {
-  width: min(79rem, 94vw);
-}
-.recordingList {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 0.6rem;
-}
-.recordingList > .joined {
-  align-self: flex-start;
-  max-width: 100%;
-  flex-wrap: wrap;
-}
-.recordingList > .joined small {
-  margin-left: 0.45rem;
-  color: var(--muted);
-}
-.recordingList h3 {
-  font-size: 1.36rem;
-  margin: 0.9rem 0 0;
-}
-.recordingList .saved {
-  font-size: 1.28rem;
-}
-.recordingList .saved .recordingMark {
-  display: inline-flex;
-  align-items: center;
-  vertical-align: middle;
-  gap: 0.5rem;
-  margin-left: 0.65rem;
-}
-.recordingMark small {
-  color: var(--accent);
-}
-.recordingMark button {
-  min-height: 2.5rem;
-  padding: 0.25rem 0.6rem;
-  font-size: 1.17rem;
-}
 .keys kbd {
   text-align: center;
 }

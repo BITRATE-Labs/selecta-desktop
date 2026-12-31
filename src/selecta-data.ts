@@ -398,13 +398,22 @@ export type Stored = {
   id: string;
   file: string;
   here: boolean;
+  /** Somebody shared this one track. Older servers leave it out. */
+  share?: string;
 };
 export type Folder = { name: string; owner: string | null; entries: Stored[] };
+/** What this account stores and may store. Older servers leave it out. */
+export type Usage = { usedBytes: number; limitBytes: number };
 export function readVault(raw: unknown) {
   const v = record(raw);
   valid(Array.isArray(v.folders));
+  const usage = v.usage == null ? undefined : record(v.usage);
   return {
     complete: v.complete === true,
+    usage: usage && {
+      usedBytes: number(usage.usedBytes),
+      limitBytes: number(usage.limitBytes),
+    },
     folders: v.folders.map((value): Folder => {
       const f = record(value);
       valid(Array.isArray(f.entries));
@@ -422,6 +431,7 @@ export function readVault(raw: unknown) {
             id: sha,
             file: id(e.file),
             here: e.here === true,
+            ...(e.share != null && { share: id(e.share) }),
             ...(e.shareable === true && f.owner == null && { shareable: true }),
             ...(e.credit != null && { credit: creditFor(e.credit) }),
           };

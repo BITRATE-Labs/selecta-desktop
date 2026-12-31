@@ -3,7 +3,9 @@ import { desktopSetup } from "../first-run";
 import { touchSetting } from "../settings-store";
 import { RoomToast } from "../room-toast";
 import { rememberSimple, simpleWanted, Visit } from "../heard";
+import type { useLayout } from "../layout";
 import { ListenDesk } from "../listen-desk";
+import { ViewerDesk } from "../viewer-desk";
 import { deskInvite } from "../room-link";
 import { useState, useEffect } from "react";
 import { type Snapshot, type Library, listening } from "../api";
@@ -17,7 +19,7 @@ export function useListener() {
   const [visit] = useState(() => new Visit());
   // A six-character room link always joins as a listener.
   const [invited] = useState(() => deskInvite(location.hash)?.length === 6);
-  // The link opens on decks for this visit only. Radio has a separate inline track list.
+  // A link opens on the decks, whatever this device showed last time.
   const [simple, setSimple] = useState(() => !invited && simpleWanted());
   return { simple, setSimple, visit, invited };
 }
@@ -54,7 +56,9 @@ export function listenerMode(
     simple,
     canSimplify,
     chooseSimple,
-    simpleView: canSimplify && simple,
+    // Whoever came by a link watches. A DJ who listens from the app keeps the
+    // whole desk, to play a track of their own once they are let in.
+    simpleView: canSimplify && (simple || invited),
   };
 }
 
@@ -69,6 +73,8 @@ export function roomState(s: Snapshot) {
 export function Listener({
   s,
   songs,
+  view,
+  simple,
   chooseSimple,
   modal,
   close,
@@ -78,6 +84,8 @@ export function Listener({
 }: {
   s: Snapshot;
   songs: ReturnType<typeof deckSongs>;
+  view: ReturnType<typeof useLayout>;
+  simple: boolean;
   chooseSimple: (on: boolean) => void;
   modal: Panel;
   close: () => void;
@@ -90,7 +98,16 @@ export function Listener({
   const live = !!room && room.role !== "solo" && !review;
   return (
     <>
-      <ListenDesk s={s} songs={songs} showDecks={() => chooseSimple(false)} />
+      {simple || ended ? (
+        <ListenDesk s={s} songs={songs} showDecks={() => chooseSimple(false)} />
+      ) : (
+        <ViewerDesk
+          s={s}
+          songs={songs}
+          view={view}
+          showPlayer={() => chooseSimple(true)}
+        />
+      )}
       {modal === "room" && room && !ended && (
         <RoomSetup close={close} s={s} lib={lib} />
       )}
@@ -100,7 +117,7 @@ export function Listener({
           {notice}
         </div>
       )}
-      <DeskAnalytics snapshot={s} layout="listen" />
+      <DeskAnalytics snapshot={s} layout={simple ? "listen" : "watch"} />
     </>
   );
 }

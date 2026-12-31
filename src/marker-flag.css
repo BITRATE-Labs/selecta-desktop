@@ -1,0 +1,22 @@
+.markerFlag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+}
+.markerFlag > span {
+  min-width: 3em;
+  color: var(--muted);
+}
+.markerFlag button {
+  flex: 1;
+  min-width: 0;
+  min-height: 2em;
+  padding: 2px 6px;
+  font-size: inherit;
+}
+.markerFlag button[aria-pressed="true"] {
+  color: #88f4e6;
+  border-color: #338781;
+  background: #163738;
+}

@@ -5,6 +5,7 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import console from "node:console";
 import process from "node:process";
+import { logText } from "./take-log.mjs";
 
 export function controllerEvidence(root) {
   const raw = fs.existsSync(path.join(root, "Takes"));
@@ -20,6 +21,7 @@ export function controllerEvidence(root) {
   };
   const read = (name) => fs.readFileSync(file(name), "utf8").trim();
   const rows = (name) => read(name).split(/\r?\n/);
+  const log = (name) => logText(file(name)).trim().split(/\r?\n/);
   const opened = (name) => JSON.parse(read(name + ".json"));
   const csv = (name) => {
     const [header, ...data] = rows(name + ".csv"),
@@ -129,8 +131,8 @@ export function controllerEvidence(root) {
     "Mobius Saw",
     "Mobius Tri",
   ];
-  const events = rows("moves.jsonl").map(JSON.parse);
-  const blocks = rows("levels.jsonl").map(JSON.parse);
+  const events = log("moves.jsonl").map(JSON.parse);
+  const blocks = log("levels.jsonl").map(JSON.parse);
   const samples = fs.readFileSync(file("master.wav"));
   const start = samples.indexOf("data") + 8;
   assert.equal(samples.length - start, r.duration_frames * 8);

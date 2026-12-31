@@ -36,11 +36,6 @@ footer:not(.browsing) > .health {
   height: 7px;
   border-radius: 2px;
 }
-@media (max-width: 1400px) {
-  .loadMeter > span {
-    display: none;
-  }
-}
 :root:is([data-text="large"], [data-text="largest"]) .loadMeter {
   > span {
     display: none;
@@ -63,12 +58,6 @@ footer:not(.browsing) > .health {
     > canvas {
       width: 28px;
     }
-  }
-  /* Its sign and hint stay. Otherwise the deck pair would be cut off. */
-  :root:is([data-text="large"], [data-text="largest"])
-    footer
-    > .audioDetail:not(.bad) {
-    font-size: 0;
   }
 }
 .healthNote:empty {

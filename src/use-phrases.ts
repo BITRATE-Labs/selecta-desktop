@@ -7,7 +7,6 @@ import {
   complain,
   HZ,
   incoming,
-  roomTrack,
   send,
   type Room,
   type Analysis,
@@ -20,6 +19,7 @@ import {
   type PhraseMarker,
 } from "./api";
 import { sections } from "./anatomy";
+import { cardTrack } from "./enrichment";
 import { cues } from "./markers";
 import { withMemoryBeats } from "./memory-beats";
 import { rememberDrops } from "./drop-timing";
@@ -237,9 +237,8 @@ function useEstimate(
   }, [side, id, rev, length, bpm, drop, identity, hasOverrides, shared]);
   const estimate = result?.key === identity ? result.estimate : undefined;
   useEffect(() => {
-    if (song && estimate?.phrases && !shared)
-      rememberDrops(song, estimate.phrases);
-  }, [estimate, song, shared]);
+    if (song && estimate?.phrases) rememberDrops(song, estimate.phrases);
+  }, [estimate, song]);
   return estimate;
 }
 
@@ -257,7 +256,7 @@ function useCardValues(
   return useMemo(() => {
     const base =
       fallbackDeck && fallbackCard
-        ? roomTrack(fallbackCard, fallbackDeck)
+        ? cardTrack(fallbackCard, fallbackDeck)
         : song;
     const current = base && estimate ? { ...base, ...estimate } : base;
     return current && grid != null && bpm && length

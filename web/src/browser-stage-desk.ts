@@ -9,7 +9,9 @@ import { clockFor } from "../../src/stage-live";
 import { browserStage } from "../../src/stage-live-adapter";
 import { publicListenerRoom } from "../../src/stream-layout";
 import { publicCode } from "../../src/room-link";
+import { stageDjsNow } from "../../src/dj-board";
 import { analyse, music } from "../../src/stage-music";
+import { laneCount } from "../../src/stage-lanes";
 import { stageTracks, type Packet } from "../../src/stage-tracks";
 import {
   anchor,
@@ -219,6 +221,7 @@ export class StageDesk {
       cross: board.cross,
       ...(snapshot.review && { review: true }),
       count: decks.length,
+      lanes: browserStage?.lanes,
       decks,
     };
   }
@@ -233,6 +236,7 @@ export class StageDesk {
     const listed = current ? publicListenerRoom(current) : undefined;
     const listenerCode =
       listener && listed === listener ? publicCode(listener) : undefined;
+    stageDjsNow(current ? browserStage?.djs : undefined);
     this.tracks.rank(packet, t);
     const deck = this.tracks.deckViews(packet, t, this.frame);
     analyse(music, {
@@ -251,6 +255,7 @@ export class StageDesk {
       lighting: current ? browserStage?.lighting : undefined,
       deck,
       count: packet.count,
+      lanes: laneCount(packet.lanes, packet.decks),
       frame: this.frame,
       clock: clockFor(music, t - this.advanced < freshForMs),
     };

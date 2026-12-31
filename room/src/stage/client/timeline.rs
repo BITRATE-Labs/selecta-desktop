@@ -32,15 +32,19 @@ impl Client {
         self.settling.retain_mut(|s| {
             if !live {
                 s.3 = None
-            } else if (all || now - s.2 >= SETTLE_MS)
+            } else if (all || now - s.2 >= spacing(s.0))
                 && let Some(m) = s.3.take()
             {
                 due.push(m);
                 s.2 = now;
             }
-            s.3.is_some() || now - s.2 < SETTLE_MS
+            s.3.is_some() || now - s.2 < spacing(s.0)
         });
-        for m in due {
+        // A wheel that came back to where it was has not moved.
+        for m in due
+            .into_iter()
+            .filter(|m| m.op != Op::Wheel || m.value != 0.)
+        {
             if let Err(e) = self.action(link, Local::Change(Box::new(m), Delivery::Once)) {
                 self.notice(e)
             }

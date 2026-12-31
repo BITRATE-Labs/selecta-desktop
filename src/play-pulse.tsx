@@ -13,35 +13,26 @@ function speed({ props: { s, i }, d }: DeckState) {
   return d.jog?.frames ? rate * (1 + d.jog.velocity) : rate;
 }
 
-// Distance along the actual outline, including each quarter circle, is
-// linear in time. Rebuild only on resize. Short chords bound the corner
-// error without running a JS frame loop or repainting the button.
-function outline(w: number, h: number, radius: number) {
-  const r = Math.min(radius, w / 2, h / 2);
-  const length = 2 * (w + h - 4 * r) + 2 * Math.PI * r;
-  const steps = Math.max(1, Math.ceil(1.5 * Math.sqrt(r)));
-  let distance = 0;
-  const frames: Keyframe[] = [];
-  const add = (x: number, y: number, angle: number) =>
-    frames.push({
-      offset: Math.min(distance / length, 1),
-      transform: "translate(" + x + "px," + y + "px) rotate(" + angle + "deg)",
-    });
-  add(r, 0, 0);
-  for (let corner = 0; corner < 4; corner++) {
-    const cx = corner < 2 ? w - r : r;
-    const cy = corner === 0 || corner === 3 ? r : h - r;
-    const line = (corner % 2 ? h : w) - 2 * r;
-    distance += line;
-    for (let j = line > 0 ? 0 : 1; j <= steps; j++) {
-      const angle = 90 * (corner + j / steps);
-      const a = (angle * Math.PI) / 180;
-      if (j) distance += (Math.PI * r) / (2 * steps);
-      add(cx + r * Math.sin(a), cy - r * Math.cos(a), angle);
-    }
-  }
-  frames[frames.length - 1].offset = 1;
-  return frames;
+// The direction from the centre to a point that goes around the button at an
+// even speed. The other quarters mirror the first, from the middle of the top
+// to the middle of the right.
+export function lap(w: number, h: number, steps = 24) {
+  const angle = (share: number) => {
+    const d = (share * (w + h)) / 2;
+    return (
+      Math.atan2(Math.min(d, w / 2), h / 2 - Math.max(d - w / 2, 0)) *
+      (180 / Math.PI)
+    );
+  };
+  return Array.from({ length: 4 * steps + 1 }, (_, i) => {
+    const quarter = Math.floor(i / steps);
+    const share = (i % steps) / steps;
+    const turned =
+      quarter % 2
+        ? 90 * (quarter + 1) - angle(1 - share)
+        : 90 * quarter + angle(share);
+    return { transform: "rotate(" + turned.toFixed(3) + "deg)" };
+  });
 }
 
 function Sweep({ rate, position }: { rate: number; position: number }) {
@@ -63,11 +54,7 @@ function Sweep({ rate, position }: { rate: number; position: number }) {
         animation.current = undefined;
         return;
       }
-      const corner = getComputedStyle(track).borderTopLeftRadius;
-      const radius = corner.endsWith("%")
-        ? (Math.min(width, height) * parseFloat(corner)) / 100
-        : parseFloat(corner);
-      const path = outline(width, height, radius);
+      const path = lap(width, height);
       if (animation.current?.effect instanceof KeyframeEffect) {
         animation.current.effect.setKeyframes(path);
         return;

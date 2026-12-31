@@ -1,5 +1,16 @@
 import type { Moves } from "./selecta-vault";
 
+export type Reason =
+  | "private"
+  | "stored"
+  | "missing"
+  | "format"
+  | "large"
+  | "long"
+  | "full"
+  | "refused";
+/** A track the desktop left out, and its own words for a refusal. */
+export type Skip = { id: string; name: string; reason: Reason; note?: string };
 export type FileBatch =
   { op: "get"; entries: string[] } | { op: "keep"; ids: string[] };
 export type Batch = {
@@ -95,6 +106,8 @@ export async function syncTransfer(
 ) {
   await checkpoint(signal);
   let moves = await send({ ...job, sync: true });
+  // Only the first answer names what never joined the queue.
+  const { skipped } = moves;
   while (moves.running || moves.held) {
     await checkpoint(signal);
     if (moves.running) {
@@ -108,5 +121,5 @@ export async function syncTransfer(
     }
   }
   signal.throwIfAborted();
-  return moves;
+  return { ...moves, skipped };
 }

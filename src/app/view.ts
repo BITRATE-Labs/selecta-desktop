@@ -24,6 +24,7 @@ import { desktop } from "../computers";
 import { type BrowserApi } from "../library";
 import { waveLimit } from "../visible-audio";
 import { useWaveZoom } from "../wave-gesture";
+import { useStageLanes } from "../visual-room";
 
 import type { MouseEvent } from "react";
 import type { Panel, ShowPanel } from "./panels";
@@ -75,6 +76,7 @@ export function useDeskView(s: Snapshot | undefined, lib: Library) {
     [layout, mode, preset, setPrefs],
   );
   const shownCount = deckCount(s, layout);
+  useStageLanes(shownCount);
   const shown = useMemo(() => sides.slice(0, shownCount), [shownCount]);
   const pairOptions = useMemo(() => deckPairs(shown), [shown]);
   const maximumZoom = waveLimit(
