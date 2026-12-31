@@ -4,7 +4,7 @@ use super::*;
 use crate::broadcast::{Block, Broadcast, Status, Target, overall};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use profiles::Profile;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 const NO_ENCODER: &str =
@@ -32,22 +32,27 @@ struct Pipeline {
     sender: Option<Broadcast>,
     last: Instant,
     skipped: u64,
+    /// The page reported an encoder that failed.
+    broken: bool,
     fault: Option<String>,
 }
 impl Pipeline {
-    // Startup may have to load a cold driver. Once connected, allow the
-    // renderer to recover a lost page, but never publish sound indefinitely
-    // after the picture dies. This runs even if the UI has stopped polling.
+    // Startup may have to load a cold driver. Once connected, the sound goes
+    // on without the page: the sender repeats the last picture until another
+    // page draws. This runs even if the UI has stopped polling.
     fn expire(&mut self, now: Instant) {
-        let grace = if self.waiting.is_some() { 30 } else { 12 };
-        if (self.waiting.is_some() || self.sender.is_some())
-            && now.saturating_duration_since(self.last) > Duration::from_secs(grace)
+        let quiet = now.saturating_duration_since(self.last).as_secs();
+        if self.waiting.is_some() && quiet >= 30 {
+            let reason = if self.broken { NO_ENCODER } else { LOST };
+            selecta_room::logs::line(&format!("stream: not started. {reason}"));
+            self.stop(Some(reason.into()));
+        } else if let Some(sender) = &self.sender
+            && quiet >= 12
         {
-            let reason = self.sender.as_ref().and_then(|s| {
-                let status = overall(&s.status());
-                status.error.filter(|_| status.state == "failed")
-            });
-            self.stop(Some(reason.unwrap_or_else(|| LOST.into())));
+            let status = overall(&sender.status());
+            if status.state == "failed" {
+                self.stop(status.error);
+            }
         }
     }
     fn stop(&mut self, fault: Option<String>) {
@@ -58,15 +63,17 @@ impl Pipeline {
         self.fault = fault;
     }
     fn begin(&mut self, format: &Profile, description: &[u8]) {
-        if let Some(waiting) = self.waiting.take() {
+        let first = self.waiting.take();
+        let starting = first.is_some();
+        if let Some(waiting) = first {
             self.sender = waiting.publish(format).ok();
             self.last = Instant::now();
         }
-        if !self
+        let ready = self
             .sender
             .as_ref()
-            .is_some_and(|s| s.video_config(description))
-        {
+            .is_some_and(|s| s.video_config(description));
+        if starting && !ready {
             self.stop(Some(
                 "Can't start the video stream. Check your encoding settings.".into(),
             ));
@@ -130,6 +137,7 @@ impl Picture {
                 sender: None,
                 last: Instant::now(),
                 skipped: 0,
+                broken: false,
                 fault: None,
             }),
         };
@@ -188,7 +196,8 @@ impl Picture {
             return None;
         }
         if kind == "error" {
-            pipe.stop(Some(NO_ENCODER.into()));
+            // The page tries again by itself, and the sound does not wait.
+            pipe.broken = true;
             return None;
         }
         pipe.skipped = pipe.skipped.saturating_add(skipped.into());
@@ -234,6 +243,7 @@ impl Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn the_native_check_disarms_a_stalled_start_without_a_status_request() {
@@ -246,6 +256,38 @@ mod tests {
         picture.check();
         assert!(picture.pipeline.lock().waiting.is_none());
         assert_eq!(picture.pipeline.lock().fault.as_deref(), Some(LOST));
+    }
+
+    #[test]
+    fn a_running_stream_outlives_its_encoder_and_its_page() {
+        let (picture, _tap) = Picture::local("simple", 2500, 1);
+        let say = |body: &str| picture.receive(&format!("video {} {body}", picture.id));
+        let config = STANDARD.encode([
+            1, 100, 0, 31, 255, 225, 0, 4, 0x67, 100, 0, 31, 1, 0, 2, 0x68, 1,
+        ]);
+        let _ = say("error 0 0 -");
+        assert!(picture.pipeline.lock().waiting.is_some());
+        let _ = say(&format!("config 0 0 {config}"));
+        assert!(say("key 5000 0 AAAAAmUB").is_some());
+        let _ = say("error 0 0 -");
+        let _ = say("config 0 0 AQID");
+        picture.pipeline.lock().last -= Duration::from_secs(600);
+        picture.check();
+        assert_eq!(picture.report()["transport"]["error"], Value::Null);
+        // Another encoder goes on in the same stream.
+        let _ = say(&format!("config 0 0 {config}"));
+        assert!(say("key 9000 0 AAAAAmUB").is_some());
+        assert!(picture.last_progress().unwrap().elapsed() < Duration::from_secs(5));
+        picture.stop();
+    }
+
+    #[test]
+    fn a_start_without_any_encoder_says_so() {
+        let (picture, _tap) = Picture::local("simple", 2500, 1);
+        let _ = picture.receive(&format!("video {} error 0 0 -", picture.id));
+        picture.pipeline.lock().last -= Duration::from_secs(31);
+        picture.check();
+        assert_eq!(picture.pipeline.lock().fault.as_deref(), Some(NO_ENCODER));
     }
 
     #[test]

@@ -241,7 +241,7 @@ fn space_backlog_battery_and_memory() {
     assert_eq!(s.run(5, battery(20, true)), [Battery]);
     assert_eq!(s.run(60, battery(22, false)), [Battery]);
     assert!(s.run(5, |_| {}).is_empty());
-    assert!(s.run(29, |n| n.free_mb = Some(400)).is_empty());
+    assert!(s.run(2, |n| n.free_mb = Some(400)).is_empty());
     assert_eq!(s.run(1, |n| n.free_mb = Some(400)), [Memory]);
     // Between sets, with no room and nothing playing, none of it is urgent.
     let mut s = Set::default();
@@ -254,13 +254,53 @@ fn space_backlog_battery_and_memory() {
 }
 
 #[test]
+fn a_large_computer_is_warned_with_gigabytes_left() {
+    for (total, low) in [(8, 500), (16, 682), (32, 1365), (96, 4000)] {
+        let n = |free| {
+            move |n: &mut Numbers| {
+                (n.total_mb, n.free_mb) = (Some(total * 1024), Some(free));
+            }
+        };
+        let mut s = Set::new();
+        assert!(s.run(60, n(low)).is_empty(), "{total} GB");
+        assert_eq!(s.run(3, n(low - 1)), [Memory], "{total} GB");
+        // It stays while the memory comes and goes.
+        assert_eq!(s.run(60, n(low + 300)), [Memory]);
+        assert!(s.run(30, n(low + 301)).is_empty());
+    }
+    assert!(own_memory()[0] > 0 || cfg!(not(windows)));
+}
+
+#[test]
+fn sound_left_out_to_catch_up_is_a_drop_unless_the_connection_was_silent() {
+    let room = |n: &mut Numbers| (n.online, n.room) = (true, Some([20., 96.]));
+    let mut s = Set::new();
+    assert!(s.run(40, room).is_empty());
+    // The device took nothing twice within ten seconds.
+    let skips = |t: u64, n: &mut Numbers| {
+        room(n);
+        n.skipped = 14_400 * (1 + u64::from(t >= 5));
+    };
+    assert_eq!(s.each(6, skips), [SoundDrop]);
+    // The same after silences of the connection.
+    let mut s = Set::new();
+    assert!(s.run(40, room).is_empty());
+    let link = |t: u64, n: &mut Numbers| {
+        skips(t, n);
+        n.held = n.skipped;
+    };
+    s.each(6, link);
+    assert_eq!(s.raised(SoundDrop), 0);
+}
+
+#[test]
 fn a_regular_line_tells_what_normal_was() {
     let mut s = Set::new();
     s.run(400, |_| {});
     assert_eq!(
         s.log,
         [
-            "health: 5 min of play, load usually 30% worst 30%, late in 0 s, window late 0, behind 0 ms"
+            "health: 5 min of play, load usually 30% worst 30%, late in 0 s, window late 0, behind 0 ms, free 8000 MB, Selecta 0 of 0 MB in memory"
         ]
     );
 }

@@ -2,6 +2,7 @@ import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { Role, RoomAnnotation, RoomMessage, RoomPointer } from "./api";
 import { type Hex, swatchInk } from "./color-value";
+import { leave } from "./ink-leaving";
 import { annotationPlaces, messageAnchor, wholePixel } from "./pointers";
 import { PenStroke, smoothPath, type Point } from "./pen-stroke";
 import { sendAnnotation, sendPing } from "./public-rooms";
@@ -14,7 +15,7 @@ const holdMs = 350;
 // A circle follows the thing it surrounds, even if the other DJ moved
 // that deck. Only its center needs to resolve against the desk layout.
 function stroke(
-  points: Point[],
+  { points, times }: PenStroke,
   paper: HTMLElement,
   pinned: boolean,
 ): Stroke | undefined {
@@ -33,6 +34,7 @@ function stroke(
   return {
     kind: "drawing",
     places,
+    times,
     points: points.map(([px, py]) => [
       offset(px - from.x, innerWidth),
       offset(py - from.y, innerHeight),
@@ -46,11 +48,17 @@ export const Ink = memo(
     color,
     points,
     who,
+    leaves,
+    times,
   }: {
     color: Hex;
     points: Point[];
     who: string;
+    /** When it starts to leave, on the page's clock. */
+    leaves?: number;
+    times?: number[];
   }) {
+    const svg = useRef<SVGSVGElement>(null);
     const line = points.map(([x, y]): Point => [
       (x * innerWidth) / 10000,
       (y * innerHeight) / 10000,
@@ -63,8 +71,16 @@ export const Ink = memo(
       wholePixel(Math.max(1, ...line.map((p) => Math.abs(p[axis]))));
     const w = reach(0);
     const h = reach(1);
+    const going = useRef({ line, times });
+    going.current = { line, times };
+    useLayoutEffect(() => {
+      const { line, times } = going.current;
+      if (leaves !== undefined && times)
+        return leave(svg.current!, line, times, leaves - performance.now());
+    }, [leaves, path, color]);
     return (
       <svg
+        ref={svg}
         className="sharedInk"
         aria-label={"Drawing by " + who}
         role="img"
@@ -85,6 +101,7 @@ export const Ink = memo(
   (a, b) =>
     a.who === b.who &&
     a.color === b.color &&
+    a.leaves === b.leaves &&
     a.points.length === b.points.length &&
     a.points.every(([x, y], i) => x === b.points[i][0] && y === b.points[i][1]),
 );
@@ -208,13 +225,15 @@ export const RoomPen = memo(function RoomPen({
       if (pointer !== e.pointerId || (pinging && pen.length)) return;
       // One event a frame carries every position the mouse reported since.
       const every = e.getCoalescedEvents();
-      for (const { clientX, clientY } of every.length ? every : [e]) {
+      for (const { clientX, clientY, timeStamp } of every.length
+        ? every
+        : [e]) {
         const x = Math.max(0, Math.min(innerWidth - 1, clientX));
         const y = Math.max(0, Math.min(innerHeight - 1, clientY));
         // A small hand movement while clicking still opens the message field.
         const [first] = pen.length === 1 ? pen.points : [];
         if (first && Math.hypot(x - first[0], y - first[1]) < 5) continue;
-        pen.add(x, y);
+        pen.add(x, y, timeStamp);
       }
       if (pen.length > 1) release();
       if (!frame) frame = requestAnimationFrame(paint);
@@ -338,7 +357,7 @@ export const RoomPen = memo(function RoomPen({
         if (pinging || (!armed && !pinned && pen.length === 1)) {
           pointAt(pen.points[0], armed ? sendPing : pointing(e));
         } else {
-          const message = stroke(pen.points, paper, pinned);
+          const message = stroke(pen, paper, pinned);
           if (message) commit(message);
         }
       }

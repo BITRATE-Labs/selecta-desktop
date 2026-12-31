@@ -131,7 +131,8 @@ export async function setPass(
     // ahead of the rest of the track.
     check((await snap()).stems?.decks[0]?.preparing, "Studio by default");
     await wait(
-      async () => (await snap()).stems?.decks[0]?.active === page,
+      async () =>
+        (await snap()).stems?.decks[0]?.active.includes(page) === true,
       "current section first",
       60000,
     );

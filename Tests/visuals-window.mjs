@@ -398,6 +398,54 @@ try {
   same(begun.layout.zones[0].scene, "auto");
   await lit("8");
 
+  // A pad asks through the desk, also with Visuals closed: the Director gets
+  // the picture back once, and a picture it already has stays as it is.
+  await says("take", () =>
+    e(`document.querySelector(".vjBank .vjTile button").click()`),
+  );
+  await lit("Off");
+  await press("close");
+  const pad = (op) =>
+    e(
+      `void(snap.navigation=[{op:"visuals.${op}",side:0,value:0}],snap.token++)`,
+    );
+  const padded = await says("take", () => pad("follow"));
+  same(padded.layout.zones[0].scene, "auto");
+  const calm = asked.length;
+  await pad("follow");
+  await delay(600);
+  same(
+    asked.slice(calm).filter((v) => v.action === "take"),
+    [],
+  );
+  same(await e(`!!document.querySelector(".vjDesk[inert]")`), true);
+  // A scene pad works before Visuals was ever opened. One with a webcam waits
+  // in Preview for the DJ's own Take.
+  const kept = desk.savedLayouts,
+    shown = desk.shows.simple.layout;
+  desk.savedLayouts = {
+    revision: 2,
+    started: true,
+    items: ["two-halves", "with-webcam"].map((name, i) => ({
+      ...{ id: "layout-" + (i + 1), venue: "simple", name },
+      layout: desk.layouts[name],
+    })),
+  };
+  await suite.open(1440, 900);
+  same((await says("take", () => pad("scene-1"))).layout.name, "two-halves");
+  same(await e(`!!document.querySelector(".vjDesk:not([inert])")`), false);
+  const still = asked.length;
+  await pad("scene-2");
+  await pad("scene-7");
+  await delay(600);
+  same(
+    asked.slice(still).filter((v) => v.action === "take"),
+    [],
+  );
+  desk.savedLayouts = kept;
+  desk.shows.simple.layout = shown;
+  await open(1440, 900);
+
   // On Orbit the Director has every screen, or one screen keeps its own.
   const venue = `document.querySelector('select[data-agent="visuals.venue"]')`;
   const pickVenue = async (value) => {

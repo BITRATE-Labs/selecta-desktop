@@ -31,6 +31,8 @@ use std::{
 };
 
 pub type Block = [[f32; 2]; 480];
+/// Without a new picture for this long, the last one goes out again.
+const STILL: Duration = Duration::from_secs(1);
 pub const TAP_BLOCKS: usize = 20;
 
 pub fn valid_fps(fps: u32) -> bool {
@@ -122,19 +124,44 @@ impl Meter {
         self.samples.iter().map(|(_, n)| n).sum::<u64>() * 8 / 2000
     }
 }
+/// A keyframe with its decoder setup.
+type Still = (Arc<[u8]>, Arc<Vec<u8>>);
 #[derive(Default)]
 struct State {
+    name: &'static str,
     cancelled: bool,
     cancel_io: Option<Arc<AtomicBool>>,
     clock: media::Clock,
     queue: media::Queue,
     config: Option<Arc<[u8]>>,
+    /// The last keyframe, and when a picture came.
+    still: Option<Still>,
+    drawn: Option<Instant>,
+    held: bool,
     status: Status,
     started: Option<Instant>,
     retry: Option<Instant>,
     meter: Meter,
 }
 impl State {
+    /// Every change is one line in the log. Never an address or a key.
+    fn turn(&mut self, to: &'static str, why: &str) {
+        if self.status.state != to {
+            self.status.state = to;
+            selecta_room::logs::line(&format!("stream: {} {to}{why}", self.name));
+        }
+    }
+    fn hold(&mut self, held: bool) {
+        if self.held != held {
+            self.held = held;
+            let what = if held {
+                "stopped, sending the last one"
+            } else {
+                "back"
+            };
+            selecta_room::logs::line(&format!("stream: {} picture {what}", self.name));
+        }
+    }
     fn push(&mut self, packet: Packet) {
         self.queue.push(packet, &mut self.status);
     }
@@ -177,11 +204,15 @@ impl Shared {
                 return;
             }
             state.cancelled = true;
-            state.status.state = if error.is_some() { "failed" } else { "stopped" };
+            match &error {
+                Some(why) => state.turn("failed", &format!(". {why}")),
+                None => state.turn("stopped", ""),
+            }
             state.status.error = error;
             state.retry = None;
             state.queue = media::Queue::default();
             state.config = None;
+            state.still = None;
             if let Some(start) = state.started.take() {
                 state.status.live_ms = start.elapsed().as_millis() as u64;
             }
@@ -213,10 +244,14 @@ impl Shared {
             state.queue.need_key = true;
             return false;
         };
-        let (ts, reset) = state.clock.video(now, page_ms);
-        if reset {
-            state.queue.need_key = true;
+        if key {
+            state.still = state.config.clone().map(|config| (config, data.clone()));
         }
+        state.drawn = Some(now);
+        state.hold(false);
+        // A stall moves the clock but breaks no picture. A new page or encoder
+        // sends its setup first, and that is what asks for a keyframe.
+        let (ts, _) = state.clock.video(now, page_ms);
         if state.queue.open {
             let header = if key { state.config.clone() } else { None };
             state.push(Packet {
@@ -230,6 +265,34 @@ impl Shared {
             state.status.video_dropped += 1;
         }
         true
+    }
+    /// The page can crash, hang or lose its encoder. Players stay connected
+    /// on a still picture while the sound goes on.
+    fn keep_picture(&self, now: Instant) {
+        let mut state = self.inner.lock();
+        if state.cancelled
+            || !state.queue.open
+            || state
+                .drawn
+                .is_none_or(|at| now.saturating_duration_since(at) < STILL)
+        {
+            return;
+        }
+        let Some((config, key)) = state.still.clone() else {
+            return;
+        };
+        state.drawn = Some(now);
+        state.hold(true);
+        let ts = state.clock.still(now);
+        state.push(Packet {
+            ts,
+            kind: Kind::Video(Some(config)),
+            data: Arc::new(media::again(&key)),
+            at: now,
+        });
+        // The page's next frame may refer to one that never went out.
+        state.queue.need_key = true;
+        self.wake.notify_one();
     }
     fn connected(&self) {
         let mut state = self.inner.lock();
@@ -250,7 +313,7 @@ impl Shared {
         state.status.sent += n;
         if video {
             state.status.video_sent += 1;
-            state.status.state = "live";
+            state.turn("live", "");
             state.started.get_or_insert(now);
         }
     }
@@ -277,17 +340,21 @@ impl Shared {
             let sent_before = state.status.video_sent;
             drop(state);
             let result = rtmp::publish(self, target, size);
-            if result == Err(Fault::Refused) {
+            state = self.inner.lock();
+            // After a drop, a service can refuse until it has let go of the
+            // old connection. Only a key that never worked is final.
+            if result == Err(Fault::Refused) && state.status.video_sent == 0 {
+                drop(state);
                 self.finish(Some(format!(
                     "{name} refused the stream. Check the stream key."
                 )));
                 return;
             }
-            state = self.inner.lock();
             state.cancel_io = None;
             if state.cancelled {
                 break;
             }
+            state.turn("reconnecting", &format!(" after {result:?}"));
             let State { queue, status, .. } = &mut *state;
             queue.open = false;
             queue.reset(status);
@@ -295,7 +362,6 @@ impl Shared {
                 failures = 0;
             }
             status.retries += 1;
-            status.state = "reconnecting";
             // Some services hang up on a wrong key without a reply. Once
             // the key has worked, a drop is only a drop.
             status.error = Some(
@@ -360,8 +426,10 @@ impl Broadcast {
         let stream = Self {
             outputs: targets.iter().map(|_| Arc::default()).collect(),
         };
-        for shared in &stream.outputs {
-            shared.inner.lock().status.state = "starting";
+        for (shared, target) in stream.outputs.iter().zip(&targets) {
+            let mut state = shared.inner.lock();
+            state.name = target.service.name();
+            state.turn("starting", "");
         }
         let sound = stream.outputs.clone();
         thread::Builder::new().name("broadcast-audio".into()).spawn(move || {

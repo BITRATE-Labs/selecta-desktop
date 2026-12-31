@@ -50,7 +50,7 @@
 .setupKey.play {
   color: var(--setup-play);
   background: color-mix(in srgb, currentColor 13%, var(--setup-screen));
-  border-radius: 8px;
+  border-radius: 6px;
   border-width: 2px;
 }
 .setupKey.play svg {
@@ -58,9 +58,11 @@
   height: auto;
 }
 .setupKey.play.running {
-  background: var(--setup-play);
-  color: var(--setup-screen);
-  box-shadow: 0 0 10px #5ae6a127;
+  background: radial-gradient(closest-side, #04100b 40%, #07281d 68%, #1a7a54);
+  color: #f2fff8;
+  border-color: var(--setup-play);
+  border-radius: 99px;
+  box-shadow: 0 0 10px #5ae6a18c;
 }
 .setupTracks,
 .setupLane {

@@ -576,6 +576,7 @@ impl Controls<'_> {
                 ["pin"] => s.annotate(Annotation::Drawing {
                     places: vec![(0, 240, 360)],
                     points: vec![(-350, 100), (40, -100), (350, 100)],
+                    times: vec![0, 350, 350],
                     pinned: true,
                 }),
                 ["clear-pins"] => s.annotate(Annotation::ClearDrawings {

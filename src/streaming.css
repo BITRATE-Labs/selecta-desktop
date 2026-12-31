@@ -57,6 +57,20 @@
   border-radius: 50%;
   margin-right: 0.38em;
 }
+.streamNotice {
+  padding: 12px 16px;
+  font-size: 1.1rem;
+}
+.streamNotice strong {
+  white-space: nowrap;
+}
+.streamNotice:not([data-state="stopped"]) {
+  background: #2b2414;
+  border-color: var(--amber);
+}
+body:has([data-id="record-stopped"]) .streamNotice {
+  margin-top: 4em;
+}
 dialog:has(.castPanel) {
   width: min(43rem, 95vw);
 }
@@ -175,7 +189,7 @@ dialog[open]:has(.castPreview) {
 .castPanel [role="alert"] {
   color: var(--amber);
 }
-.castPanel .castPrimary {
+:is(.castPanel, .streamNotice) .castPrimary {
   background: var(--accent);
   color: #0a1420;
   font-weight: 650;
