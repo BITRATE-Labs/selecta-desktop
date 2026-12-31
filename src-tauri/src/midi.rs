@@ -56,6 +56,7 @@ pub(crate) fn deck_side(side: &str) -> Option<usize> {
 
 mod packet;
 mod pickup;
+pub(crate) use learn::actions;
 pub use packet::{Gesture, Key};
 pub(crate) use pickup::{board_axis, local_axis};
 #[derive(Default, Serialize)]

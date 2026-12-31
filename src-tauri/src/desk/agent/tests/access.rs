@@ -93,7 +93,7 @@ fn the_level_is_remembered_per_profile_and_starts_off() {
 #[test]
 fn every_route_is_gated_at_each_level() {
     use Level::*;
-    let routes: [(&str, &str, Level, Value); 29] = [
+    let routes: [(&str, &str, Level, Value); 30] = [
         ("GET", "state", Watch, Value::Null),
         ("GET", "controls", Watch, Value::Null),
         ("GET", "library", Watch, Value::Null),
@@ -113,6 +113,7 @@ fn every_route_is_gated_at_each_level() {
         ("POST", "click", Play, json!({})),
         ("POST", "act", Play, json!({})),
         ("POST", "scene", Play, json!({})),
+        ("POST", "visuals", Play, json!({})),
         ("GET", "sharing", Full, Value::Null),
         ("POST", "sharing", Full, json!({})),
         ("POST", "room/host", Full, json!({})),

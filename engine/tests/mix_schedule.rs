@@ -4,6 +4,9 @@ use selecta_engine::{
 };
 use std::{collections::HashMap, sync::Arc};
 
+#[path = "mix_schedule/led.rs"]
+mod led;
+
 fn setup() -> Live {
     let mut live = Live::default();
     for i in 0..2 {
@@ -49,6 +52,7 @@ fn plan(reference: ClockDeck, steps: Vec<LevelMove>) -> MixPlan {
         steps,
         launch: vec![],
         cues: vec![],
+        levels: vec![],
     }
 }
 fn pair() -> Vec<LevelMove> {
@@ -300,16 +304,25 @@ fn parked(side: usize) -> ClockDeck {
 }
 fn press(live: &mut Live, side: usize, op: Op, value: f64) {
     let change = Change::new(side, op, value).on(&live.mix.board.decks[side]);
-    let mut board = live.mix.board;
+    press_in(live, 0, change);
+}
+/// Behind the presses that already wait, or `wait` frames from now.
+fn press_in(live: &mut Live, wait: u64, change: Change) {
+    let (base, seq, mut board, mut clips) = live.mix.forecast();
+    let at = base.max(live.mix.frame + wait);
+    board.advance(at - base);
     board.apply(Actor::Solo, change).unwrap();
+    if change.op == Op::Select {
+        let sound = vec![[0.01; 2]; RATE as usize];
+        clips[change.side] = Some(Arc::new(Clip::new(change.id, sound)));
+    }
     let event = Event {
         who: Actor::Solo,
-        at: live.mix.frame,
-        seq: live.mix.seq + 1,
+        at,
+        seq: seq + 1,
         change,
         board,
     };
-    let clips = live.mix.clips.clone();
     live.mix.queue(Prepared { event, clips }).unwrap();
 }
 
@@ -339,6 +352,7 @@ fn a_planned_triple_starts_on_one_frame_and_runs_to_its_stop_and_replays() {
                     on(2, MixLevel::High, 10_500, 12_500, 1., 0.4),
                 ],
                 cues: vec![stop_at(parked(1), 20_500), stop_at(parked(0), 30_500)],
+                levels: vec![],
             },
         )
         .unwrap();
@@ -458,8 +472,6 @@ fn synced_decks_start_where_the_plan_says() {
     // Decks 1 and 2 start on their first sample. Deck 3 joins on beat 16,
     // so its beat 8 sounds with the others' beat 24.
     let sheet = MixPlan {
-        reference: parked(0),
-        steps: vec![],
         launch: vec![parked(0), parked(1)],
         cues: vec![start_at(
             2,
@@ -467,6 +479,7 @@ fn synced_decks_start_where_the_plan_says() {
             beat(8., 174.),
             beat(24., 174.),
         )],
+        ..plan(parked(0), vec![])
     };
     l.schedule_mix(0, sheet).unwrap();
     render(&mut l, 1);
@@ -476,6 +489,35 @@ fn synced_decks_start_where_the_plan_says() {
     for (i, (bpm, beats)) in [(174., 24.), (170., 24.), (174., 8.)].iter().enumerate() {
         let now = l.mix.board.decks[i].pos * bpm / BEAT;
         assert!((now - beats).abs() < 0.0005, "deck {} at beat {now}", i + 1);
+    }
+}
+
+#[test]
+fn a_deck_that_was_touched_after_it_was_set_does_not_enter() {
+    let set = |side| EntryLevels {
+        side,
+        fader: 0.5,
+        low: 0.,
+        mid: 1.,
+        high: 1.,
+    };
+    let touches: [fn(&mut Deck); 3] = [|_| {}, |d| d.fader = 1., |d| d.low = 1.];
+    for (i, touch) in touches.into_iter().enumerate() {
+        for side in [1, 2] {
+            let mut l = trio(&[0]);
+            for d in &mut l.mix.board.decks[1..3] {
+                (d.fader, d.low) = (0.5, 0.);
+            }
+            touch(&mut l.mix.board.decks[side]);
+            let sheet = MixPlan {
+                cues: vec![start_at(1, 5_000, 0, 5_000), start_at(2, 9_000, 0, 9_000)],
+                levels: vec![set(1), set(2)],
+                ..plan(target(0), vec![])
+            };
+            assert_eq!(l.schedule_mix(0, sheet).is_ok(), i == 0, "{i}");
+            render(&mut l, 10_000);
+            assert_eq!(l.mix.board.decks[side].playing, i == 0, "{i}");
+        }
     }
 }
 
@@ -568,19 +610,7 @@ fn a_press_waiting_for_its_beat_on_a_free_deck_lands_beside_the_plan() {
     let mut l = fading();
     let mut change = Change::new(2, Op::Play, 0.).on(&l.mix.board.decks[2]);
     change.next_beat = true;
-    let at = l.mix.frame + 6_000;
-    let mut board = l.mix.board;
-    board.advance(6_000);
-    board.apply(Actor::Solo, change).unwrap();
-    let event = Event {
-        who: Actor::Solo,
-        at,
-        seq: l.mix.seq + 1,
-        change,
-        board,
-    };
-    let clips = l.mix.clips.clone();
-    l.mix.queue(Prepared { event, clips }).unwrap();
+    press_in(&mut l, 6_000, change);
     render(&mut l, 5_999);
     assert!(!l.mix.board.decks[2].playing);
     let forecast = l.mix.forecast().2;
@@ -596,17 +626,7 @@ fn a_press_waiting_for_its_beat_on_a_free_deck_lands_beside_the_plan() {
     // On a deck of the plan, the waiting press ends it when it lands.
     let mut l = fading();
     let change = Change::new(0, Op::Low, 0.).on(&l.mix.board.decks[0]);
-    let mut board = l.mix.board;
-    board.apply(Actor::Solo, change).unwrap();
-    let event = Event {
-        at: l.mix.frame + 3_000,
-        seq: l.mix.seq + 1,
-        change,
-        board,
-        ..event
-    };
-    let clips = l.mix.clips.clone();
-    l.mix.queue(Prepared { event, clips }).unwrap();
+    press_in(&mut l, 3_000, change);
     render(&mut l, 2_900);
     assert_eq!(l.schedule.status().state, MixPlanState::Running);
     render(&mut l, 20_000);
@@ -616,25 +636,103 @@ fn a_press_waiting_for_its_beat_on_a_free_deck_lands_beside_the_plan() {
 }
 
 #[test]
-fn a_new_tempo_from_a_deck_outside_the_plan_ends_it() {
-    let mut l = trio(&[0, 1, 2]);
-    for d in l.mix.board.decks.iter_mut().take(3) {
-        d.marks.bpm = 174.;
-        d.has_grid = Some(true);
+fn any_number_of_moves_on_a_free_deck_can_wait_for_their_beat() {
+    let mut l = fading();
+    let deck = l.mix.board.decks[2];
+    press_in(&mut l, 15_000, Change::new(2, Op::Play, 0.).on(&deck));
+    for i in 1..=30 {
+        let value = f64::from(i) / 40.;
+        press_in(&mut l, 0, Change::new(2, Op::Fader, value).on(&deck));
+        render(&mut l, 480);
+        assert_eq!(l.schedule.status().state, MixPlanState::Running, "{i}");
+        let (_, seq, board, _) = l.mix.forecast();
+        assert_eq!(seq, l.mix.seq + 1 + i as u64);
+        assert_eq!(board.decks[2].fader, value as f32);
+        assert!(board.decks[0].fader <= l.mix.board.decks[0].fader);
     }
-    // Deck 1 follows deck 3, which the plan does not know.
-    l.mix.board.tempo_master = Some(2);
-    l.mix.board.decks[0].sync = true;
-    l.mix.board.decks[0].leader = 2;
-    let fade = level(1, MixLevel::Fader, 20_000, 40_000, 1., 0.);
-    l.schedule_mix(0, plan(target(0), vec![fade])).unwrap();
+    render(&mut l, 1_600);
+    let d = &l.mix.board.decks;
+    assert_eq!((d[2].playing, d[2].pos, d[2].fader), (true, 1_000., 0.75));
+    render(&mut l, 40_000);
+    assert_eq!(l.schedule.status().state, MixPlanState::Finished);
+    assert_eq!(l.mix.board.decks[0].fader, 0.);
+}
+
+#[test]
+fn a_press_that_lands_after_the_planned_start_changes_nothing() {
+    let sheet = || MixPlan {
+        cues: vec![start_at(2, 10_000, 5_000, 10_000)],
+        ..plan(
+            target(0),
+            vec![
+                level(0, MixLevel::Low, 8_000, 9_000, 1., 0.),
+                level(0, MixLevel::Fader, 6_000, 26_000, 1., 0.),
+            ],
+        )
+    };
+    let mut l = trio(&[0]);
+    l.schedule_mix(0, sheet()).unwrap();
     render(&mut l, 5_000);
-    assert_eq!(l.schedule.status().state, MixPlanState::Running);
-    press(&mut l, 2, Op::Pitch, 4.);
-    render(&mut l, 1_000);
-    assert!(l.mix.board.speed(0) > 1.03);
+    let deck = l.mix.board.decks[2];
+    press_in(&mut l, 8_000, Change::new(2, Op::Play, 0.).on(&deck));
+    render(&mut l, 7_999);
+    let planned = l.mix.board.decks[0].fader;
+    let forecast = l.mix.forecast().2;
+    assert_eq!(forecast.decks[2].pos, 8_000.);
+    assert_eq!(forecast.decks[0].low, 0.);
+    render(&mut l, 1);
+    assert_eq!(l.mix.pending().count(), 0);
+    let d = &l.mix.board.decks;
+    assert_eq!((d[2].playing, d[2].pos), (true, 8_000.));
+    assert!(d[0].low == 0. && d[0].fader <= planned);
+    render(&mut l, 20_000);
+    assert_eq!(l.schedule.status().state, MixPlanState::Finished);
+    assert_eq!(l.mix.board.decks[2].pos, 28_000.);
+
+    // A load behind another press comes too late in the same way.
+    let mut l = trio(&[0]);
+    l.schedule_mix(0, sheet()).unwrap();
+    render(&mut l, 5_000);
+    let [_, free, waiting, ..] = l.mix.board.decks;
+    press_in(&mut l, 8_000, Change::new(1, Op::Play, 0.).on(&free));
+    let load = Change::select(2, Id([9; 32]), waiting.marks, waiting.rev + 1);
+    press_in(&mut l, 0, load);
+    press_in(&mut l, 0, Change::new(1, Op::Fader, 0.4).on(&free));
+    render(&mut l, 9_000);
+    let d = &l.mix.board.decks;
+    assert_eq!((d[1].playing, d[1].fader), (true, 0.4));
+    assert_eq!((d[2].id, d[2].pos), (target(2).id, 9_000.));
+    assert_eq!(l.mix.clips[2].as_ref().unwrap().id, target(2).id);
+}
+
+#[test]
+fn a_corrected_grid_on_a_waiting_deck_ends_the_plan() {
+    let mut l = trio(&[0]);
+    let sheet = MixPlan {
+        cues: vec![start_at(2, 20_000, 5_000, 20_000)],
+        ..plan(
+            target(0),
+            vec![level(0, MixLevel::Fader, 1_000, 41_000, 1., 0.)],
+        )
+    };
+    l.schedule_mix(0, sheet).unwrap();
+    render(&mut l, 5_000);
+    let deck = l.mix.board.decks[2];
+    let mut m = Change::new(2, Op::Grid, 0.).on(&deck);
+    m.automatic_grid = true;
+    m.marks = Some(Marks {
+        bpm: 174.,
+        grid: 1_200.,
+        ..deck.marks
+    });
+    press_in(&mut l, 0, m);
+    render(&mut l, 1);
+    let held = l.mix.board.decks[0].fader;
+    render(&mut l, 40_000);
     assert_eq!(l.schedule.status().state, MixPlanState::Takeover);
-    assert_eq!(l.mix.board.decks[1].fader, 1.);
+    let d = &l.mix.board.decks;
+    assert_eq!((d[2].starts, d[2].playing), (0, false));
+    assert!(d[0].playing && d[0].fader == held && held > 0.8);
 }
 
 #[test]
@@ -720,9 +818,11 @@ fn a_plan_reads_the_fields_the_desk_sends() {
             {"deck":deck(1),"at":5,"action":"start","point":7,"meets":9},
             {"deck":deck(0),"at":8,"action":"stop"},
         ],
+        "levels":[{"side":1,"fader":0.0,"low":0.5,"mid":1,"high":1}],
     });
     let read: MixPlan = serde_json::from_value(sent).unwrap();
     assert_eq!(read.cues, [start_at(1, 5, 7, 9), stop_at(parked(0), 8)]);
+    assert_eq!((read.levels[0].side, read.levels[0].low), (1, 0.5));
     let old = serde_json::json!({"reference":deck(0),"steps":[]});
     let read: MixPlan = serde_json::from_value(old).unwrap();
     assert!(read.launch.is_empty() && read.cues.is_empty());

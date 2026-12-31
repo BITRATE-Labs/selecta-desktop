@@ -545,6 +545,14 @@ impl Desk {
 
     fn perform_midi(&self, port: &str, g: Gesture) -> Result<()> {
         let (side, name) = g.target.split_once('.').context("Unknown control")?;
+        if side == "visuals" {
+            if name == "hit-black" {
+                self.visuals.hold_black(g.down);
+            } else if g.down {
+                self.visual_action(name)?;
+            }
+            return Ok(());
+        }
         let i = if side == "mix" {
             0
         } else {

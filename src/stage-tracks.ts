@@ -59,6 +59,8 @@ export type Packet = {
   spectrum?: number[];
   sound?: Sound;
   limit_flashing?: boolean;
+  /** A blackout is held down. */
+  black?: boolean;
   logo?: { src: string | null; on: boolean; size: number; mark?: boolean };
   director?: Direction;
   /** For Selecta's own previews: what the page in OBS shows. */
