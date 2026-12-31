@@ -1,5 +1,5 @@
 use selecta_engine::{
-    take::{Audition, CuePreview, History, Live, Player, Recorder},
+    take::{Audition, CuePreview, History, Live, MasterSend, Player, Recorder, RoomClock},
     *,
 };
 use std::sync::Arc;
@@ -368,4 +368,44 @@ fn auto_cue_preview_stays_private_and_expires_with_its_deck() {
     live.render(&mut out);
     assert!(live.audition.as_ref().unwrap().position().is_none());
     assert!(out.iter().all(|f| f.master == [0.; 2]));
+}
+
+/// Everybody in a room keeps hearing the mix alone. A deck that starts, also
+/// from another DJ, ends a preview on the main output.
+#[test]
+fn a_silent_room_leaves_the_main_output_to_a_preview() {
+    let (clip, cut) = source();
+    let mut live = Live::default();
+    let mut clock = RoomClock::waiting();
+    clock.start(u64::MAX / 2, 0);
+    live.clock = Some(clock);
+    let (tx, sent) = crossbeam_channel::bounded(64);
+    live.master_send = Some(MasterSend::new(tx, Default::default()));
+    let cue = CuePreview {
+        side: 0,
+        id: clip.id,
+        rev: 0,
+        at: 30,
+        from_cursor: true,
+        bpm: 120.,
+        token: 1,
+        separate: false,
+    };
+    let mut out = [Output::default(); 512];
+    for sample in [false, true] {
+        live.mix.board.decks[1].playing = false;
+        if sample {
+            live.audition = Some(Audition::new(clip.clone(), cut, false).unwrap());
+        } else {
+            live.listen_to_library_cue(cue, clip.clone()).unwrap();
+        }
+        live.render(&mut out);
+        assert!(out[300].master[1] < 0., "{sample}");
+        live.mix.board.decks[1].playing = true;
+        assert!(live.listen_to_library_cue(cue, clip.clone()).is_err());
+        live.render(&mut out);
+        assert!(out.iter().all(|f| f.master == [0.; 2]), "{sample}");
+        assert!(live.audition.as_ref().unwrap().position().is_none());
+    }
+    assert!(sent.try_iter().flatten().all(|f| f == [0.; 2]));
 }

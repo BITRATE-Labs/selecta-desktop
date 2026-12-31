@@ -181,7 +181,7 @@ export async function tempoTest(
   };
   const close = async () => {
     find<HTMLButtonElement>(
-      'dialog[open] .popHead button[aria-label="Close"]',
+      'dialog[open] :is([data-id="editor-back"], .popHead button[aria-label="Close"])',
     ).click();
     await wait(() => !document.querySelector("dialog[open]"), "closed editor");
   };
@@ -528,6 +528,7 @@ export async function tempoTest(
   // Selecta suggests its own grid once the saved one differs.
   const moveGrid = async (way: string) => {
     await click("edit0");
+    await click("editor-grid");
     for (let i = 0; i < 5; i++) await click("grid-" + way);
     await mark("grid");
     await click("saveEdit");
@@ -535,6 +536,7 @@ export async function tempoTest(
   };
   await moveGrid("later");
   await click("edit0");
+  await click("editor-grid");
   await wait(
     () => document.querySelector('[data-id="grid-preview"]'),
     "grid suggestions",
@@ -566,7 +568,7 @@ export async function tempoTest(
     );
   }
   let drop = await checkCue(120);
-  let bass = await checkCue(128, true);
+  const bass = await checkCue(128, true);
   check(
     drop.dataset.drop === "true" && bass.textContent?.includes("8 beats later"),
     "late bass and phrase",
@@ -574,8 +576,11 @@ export async function tempoTest(
   const pos = (await snap()).view.board.decks[0].pos;
   const listen = (el: HTMLElement) =>
     el.querySelector<HTMLButtonElement>(".cueListen")!;
-  const keep = (el: HTMLElement) =>
-    el.querySelector<HTMLButtonElement>(".cueKeep")!;
+  const keep = async (el: HTMLElement) => {
+    el.querySelector<HTMLButtonElement>(".editorShow")!.click();
+    await click("store-cue");
+    await wait(() => !document.querySelector(".markerForm"), "saved cue");
+  };
   drop.querySelector<HTMLButtonElement>(".editorShow")!.click();
   await wait(() => drop.dataset.active === "true", "cursor on drop");
   listen(drop).click();
@@ -605,30 +610,15 @@ export async function tempoTest(
       next.view.board.decks[0].starts === 0,
     "listening started a deck",
   );
-  await wait(
-    () => listen(bass).ariaPressed === "true" && bass.dataset.active === "true",
-    "bass selected",
-  );
+  await wait(() => listen(bass).ariaPressed === "true", "bass heard");
   await mark("automatic-cues");
-  keep(bass).click();
-  await wait(
-    () => !keep(bass).isConnected || keep(bass).textContent?.includes("Saved"),
-    "save bass",
-  );
-  bass = await checkCue(128, true);
+  await keep(bass);
+  drop = await checkCue(120);
+  await keep(drop);
   drop = await checkCue(120);
   await wait(
-    () => keep(bass).textContent?.includes("Saved") && !keep(drop).disabled,
-    "bass saved independently",
-  );
-  keep(drop).click();
-  await wait(
-    () => !keep(drop).isConnected || keep(drop).textContent?.includes("Saved"),
-    "save drop",
-  );
-  drop = await checkCue(120);
-  await wait(
-    () => keep(drop).textContent?.includes("Saved"),
+    () =>
+      drop.querySelector("[data-cue]") && drop.querySelector("[data-phase]"),
     "phrase saved too",
   );
   await close();

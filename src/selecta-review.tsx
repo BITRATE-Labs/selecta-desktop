@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { Icon } from "./icons";
 import { Sharing } from "./selecta-share";
 import { size, type Moves } from "./selecta-vault";
@@ -181,7 +182,7 @@ export function PlaylistReview(props: Review) {
           available={new Set(files.map((file) => file.fileSha))}
         />
       ) : (
-        <p>Empty</p>
+        <Empty icon="playlist" name="No tracks" />
       )}
       <GetFiles {...props} stored={stored} pending={pending} />
     </>

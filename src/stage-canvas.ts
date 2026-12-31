@@ -41,7 +41,7 @@ export function platterNumber(
 }
 
 /** Truncate with an ellipsis; no marquees. */
-export function fit(ctx: Ctx, text: string, max: number) {
+export function fit(ctx: Pick<Ctx, "measureText">, text: string, max: number) {
   if (ctx.measureText(text).width <= max) return text;
   let lo = 0,
     hi = text.length;

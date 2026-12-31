@@ -1,0 +1,457 @@
+/* Someone who watches. Every size follows the window, so a phone and a 4K
+   screen show the same desk. */
+.viewer {
+  --u: clamp(13px, min(1.05vw, 1.85vh), 40px);
+  --gap: calc(var(--u) * 0.5);
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding: var(--gap) calc(var(--gap) + env(safe-area-inset-right))
+    calc(var(--gap) + env(safe-area-inset-bottom))
+    calc(var(--gap) + env(safe-area-inset-left));
+  overflow: hidden;
+  background: #080c12;
+  color: #f2f6ff;
+  font-size: var(--u);
+  line-height: 1.25;
+}
+.viewer button {
+  min-height: max(36px, 2.3em);
+  padding: 0 0.8em;
+  border: 1px solid #334058;
+  border-radius: 4px;
+  background: #151d2a;
+  color: inherit;
+  font-size: inherit;
+}
+.viewer button:is(:hover, :focus-visible) {
+  background: #202c3c;
+}
+.viewer :is(button, .viewerLamp) svg {
+  width: 1.25em;
+  height: 1.25em;
+}
+.viewerTop > canvas {
+  flex: none;
+  width: 1.9em;
+  height: 1.4em;
+}
+.viewer [data-point] {
+  min-width: 0;
+  min-height: 0;
+}
+
+.viewerTop,
+.viewerActions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+}
+.viewerTop {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.viewerTop h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 1.25em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viewerTop button,
+.viewerActions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  white-space: nowrap;
+}
+.viewerLive {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  color: #a5b1c5;
+  font-weight: 700;
+}
+.viewerLive[data-on] {
+  color: #83f2db;
+}
+.viewerLive i {
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  background: currentColor;
+}
+.viewerActions {
+  justify-content: flex-end;
+}
+.viewerActions .listenReactions {
+  max-width: none;
+}
+.viewerActions :is(.listenerActions, .playAsk) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0;
+}
+.viewerVolume {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+}
+.viewerVolume input {
+  width: clamp(70px, 9em, 220px);
+  accent-color: #83f2db;
+}
+.viewerVolume .percent {
+  display: none;
+}
+
+/* The two bars share a line where the window is wide. */
+@media (min-aspect-ratio: 115/100) {
+  .viewer {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto;
+  }
+  .viewer-body {
+    grid-area: 2 / 1 / 3 / 3;
+  }
+  .viewerTop {
+    grid-area: 1 / 1;
+  }
+  .viewerActions {
+    grid-area: 1 / 2;
+  }
+  .viewerActions .listenReactions {
+    width: 8em;
+  }
+}
+@media (max-width: 1000px) {
+  .viewer :is(.viewerTop, .listenerReact) {
+    font-size: 13px;
+  }
+  .viewerTop button span {
+    display: none;
+  }
+}
+
+.viewer-body,
+.viewer-decks {
+  display: flex;
+  gap: var(--gap);
+  min-width: 0;
+  min-height: 0;
+}
+.viewer-body {
+  flex: 1;
+}
+.viewer :is([data-axis="y"]) {
+  flex-direction: column;
+}
+.viewer-decks {
+  flex: 1 1 0;
+  overflow: hidden auto;
+}
+.viewer-body[data-axis="x"] > .viewerMixer {
+  flex: 0 0 clamp(200px, 27%, 40em);
+}
+.viewer-body[data-axis="y"] > .viewerMixer {
+  flex: none;
+  height: clamp(118px, 19%, 300px);
+}
+
+.viewerDeck {
+  --tone: var(--color);
+  container: viewdeck / size;
+  position: relative;
+  /* A track that waits gives its room to those that play. */
+  flex: 5 1 0;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
+  overflow: hidden;
+  border-radius: 4px;
+  border-left: 0.35em solid var(--tone);
+  background: #121924;
+}
+.viewer .viewerDeck {
+  min-height: 74px;
+}
+.viewerDeck:not([data-playing]) {
+  flex-grow: 3;
+}
+.viewerDeck > header {
+  display: flex;
+  height: auto;
+  align-items: center;
+  gap: 0.8em;
+  padding: 0.35em 0.7em;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.viewerNumber {
+  color: var(--tone);
+  font-size: 1.7em;
+}
+.viewerSong {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.viewerSong > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viewerSong strong {
+  font-size: 1.35em;
+  font-weight: 650;
+}
+.viewerSong bdi,
+.viewerDj {
+  color: #b4c2d6;
+}
+.viewerSong[data-secret] strong {
+  color: #8796ab;
+}
+.viewerDj {
+  max-width: 9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viewerBpm,
+.viewerDeck time,
+.viewerTempo {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.viewerKey {
+  color: var(--tone);
+  font-weight: 650;
+}
+.viewerDeck time {
+  min-width: 3.6em;
+  text-align: right;
+  font-size: 1.15em;
+}
+.viewerDeck .deckReact {
+  padding: 0 0.5em;
+}
+.viewerDeck .wave.overview {
+  height: calc(1.9em + var(--vocal-strip-height, 0px));
+  border-top: 1px solid #222d3c;
+}
+.viewerDeck .waveLock {
+  display: none;
+}
+.viewerControls {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.45em 0.7em;
+}
+.viewerLamp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em;
+  min-width: 4.4em;
+  height: 1.9em;
+  border-radius: 3px;
+  background: #1c2635;
+  color: #8fa0b7;
+  font-weight: 600;
+}
+.viewerLamp[data-on] {
+  background: var(--tone);
+  color: #081018;
+}
+.viewerTempo {
+  margin-left: auto;
+  color: #b4c2d6;
+}
+@container viewdeck (height < 16.5em) {
+  .viewerDeck .wave.overview {
+    display: none;
+  }
+}
+@container viewdeck (height < 10em) {
+  .viewerControls,
+  .viewerDeck .deckReact,
+  .viewerSong bdi {
+    display: none;
+  }
+}
+@container viewdeck (width < 35em) {
+  .viewerDj,
+  .viewerDeck .deckReact {
+    display: none;
+  }
+  .viewerLamp {
+    min-width: 0;
+    flex: 1;
+  }
+}
+
+.viewerMixer {
+  container: viewmixer / size;
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  padding: 0.6em;
+  border-radius: 4px;
+  background: #121924;
+}
+.viewerChannels {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  gap: 0.6em;
+  min-height: 0;
+}
+.viewerChannel {
+  --tone: var(--color);
+  flex: 1 1 0;
+  max-width: 11em;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3em;
+}
+.viewerChannel > b {
+  color: var(--tone);
+}
+.viewerMaster {
+  --tone: #b4c2d6;
+}
+.viewerKnobs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3em 0.6em;
+}
+.viewerKnob {
+  display: grid;
+  justify-items: center;
+  color: #9fb0c6;
+}
+.viewerKnob svg {
+  width: 2.3em;
+  height: 2.3em;
+  fill: #1c2635;
+  stroke: var(--tone);
+  stroke-width: 3;
+}
+.viewerKnob circle {
+  stroke: #3a4a60;
+}
+.viewerKnob small {
+  font-size: 0.72em;
+}
+.viewerGain,
+.viewerMaster {
+  min-height: 0;
+}
+.viewerGain {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  gap: 0.6em;
+  width: 100%;
+}
+.viewerFader {
+  position: relative;
+  width: 1.9em;
+}
+.viewerFader::before,
+.viewerCross::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(50% - 2px);
+  border-radius: 2px;
+  background: #34435a;
+}
+.viewerFader i {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(var(--at) * (100% - 0.9em));
+  height: 0.9em;
+  border-radius: 2px;
+  background: var(--tone);
+}
+.viewer .vu.vertical {
+  flex: 1;
+  width: 0.8em;
+  min-height: 0;
+  max-width: 0.8em;
+}
+.viewerGain .vu.vertical {
+  flex: none;
+  height: 100%;
+}
+.viewerCross {
+  position: relative;
+  flex: none;
+  align-self: center;
+  width: min(60%, 18em);
+  height: 1.5em;
+}
+.viewerCross::before {
+  inset: calc(50% - 2px) 0;
+}
+.viewerCross i {
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--at) * (100% - 0.9em));
+  width: 0.9em;
+  border-radius: 2px;
+  background: #dbe6f5;
+}
+@container viewmixer (height < 32em) {
+  .viewerKnob:is(:first-child, :last-child) {
+    display: none;
+  }
+}
+@container viewmixer (height < 16.5em) {
+  .viewerChannel {
+    flex-direction: row;
+    max-width: none;
+    align-items: stretch;
+    justify-content: center;
+  }
+  .viewerKnobs {
+    display: none;
+  }
+  .viewerGain {
+    flex: none;
+    width: auto;
+  }
+  .viewerMaster .vu.vertical {
+    flex: none;
+    height: 100%;
+  }
+}
+
+.viewerEmpty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  color: #a5b1c5;
+}
+.viewerEmpty .djTiles {
+  background: none;
+}

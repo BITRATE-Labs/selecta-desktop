@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Empty } from "./empty";
 import { send, songMap, type Song, type Library } from "./api";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
@@ -294,18 +295,10 @@ function TagEditor({
         </div>
         <div className="tagRows">
           {!filtered.length && (
-            <div className="tagEmpty">
-              <Icon name="tag" size={24} />
-              <strong>
-                {query ? "No matching tags" : "Organize tracks your way"}
-              </strong>
-              {!query && (
-                <span>
-                  Tag genres, moods or moments in a set. A track can have
-                  several tags.
-                </span>
-              )}
-            </div>
+            <Empty
+              icon={query ? "search" : "tag"}
+              name={query ? "No matches" : "No tags yet"}
+            />
           )}
           {filtered.map(({ tag, depth, path }) => {
             const count = counts.get(tag.id) ?? 0;

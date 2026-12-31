@@ -1,5 +1,5 @@
 // The grid controls at the waveform and Selecta's suggested grid in the
-// Edit track window, in headless Edge.
+// track editor, in headless Edge.
 // Run `npx vite build` first. Usage: node Tests/editor-grid-view.mjs
 import console from "node:console";
 import process from "node:process";
@@ -93,7 +93,12 @@ try {
     await until(`!!document.querySelector('[data-id="edit0"]:enabled')`);
     await click('[data-id="edit0"]');
     await until(`!!${$(".editorDetail canvas")}`);
+    await click('[data-id="editor-grid"]');
   };
+  const choose = (q, value) =>
+    e(
+      `{const n=${$(q)};Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(n,${JSON.stringify(value)});n.dispatchEvent(new Event("change",{bubbles:true}))}`,
+    );
   const { port } = server.address();
   const open = async (query) => {
     await call("Page.navigate", {
@@ -146,7 +151,7 @@ try {
   // Everything the DJ can change here, as shown.
   const state = () =>
     e(
-      `JSON.stringify([...document.querySelectorAll(".editorRail input,.editorMeta input,.editorPrecision input,.gridShift,.gridMarkerChoice [aria-pressed=true]")].map(n=>n.value||n.textContent))`,
+      `JSON.stringify([...document.querySelectorAll(".editorWorkspace .tempoScale input,.editorPrecision input,.gridShift,.gridMarkerChoice [aria-pressed=true]")].map(n=>n.value||n.textContent))`,
     );
   const grid = async () => +(await e(`${$('input[name="grid"]')}.value`));
   const edited = () => e(`!${$(".editorActions .grow + button")}.disabled`);
@@ -177,30 +182,17 @@ try {
     [true, 1200.375, 172],
   );
 
-  // Typed note names and wheel settings refer to the same key, also
-  // when editing the downbeat and saving both changes together.
+  // A key chosen in Track info and a new downbeat are saved together.
   await open("from=manual&same");
-  await type('.editorMeta input[name="key"]', "Am");
+  await click('[data-id="editor-info"]');
+  await choose('select[name="key"]', "8A");
+  await click('[data-id="editor-grid"]');
   await type('input[name="grid"]', "0.02");
   await click('[data-id="saveEdit"]');
   await until("!!window.saved");
   assert.equal(await e("saved.marks.grid"), 960);
   await edit();
-  assert.equal(
-    await e(`${$('.editorMeta input[name="key"]')}.value`),
-    "8A",
-    "the A minor edit survived saving the grid",
-  );
-  await type('.editorMeta input[name="key"]', "13A");
-  assert.ok(await e(`${$('[data-id="saveEdit"]')}.disabled`));
-  assert.equal(
-    await e(
-      `${$('.editorMeta input[name="key"]')}.getAttribute("aria-invalid")`,
-    ),
-    "true",
-  );
-  await type('.editorMeta input[name="key"]', "1m");
-  assert.ok(!(await e(`${$('[data-id="saveEdit"]')}.disabled`)));
+  assert.equal(await e(`${$(".editorKey")}.textContent`), "8A");
   await click('[data-id="editor-info"]');
   assert.equal(await e(`${$('select[name="key"]')}.value`), "8A");
   await e('localStorage.removeItem("selecta-track-tags-v1")');
@@ -365,12 +357,12 @@ try {
   ]) {
     await open(query);
     assert.equal(
-      await e(`["title","artist","key","grid","cue"].every(name=>{
+      await e(`["bpm","grid","cue"].every(name=>{
       const el=document.querySelector('input[name="'+name+'"]');
       return el?.offsetWidth && el.form?.id==="editor-form" && el.getBoundingClientRect().right<=innerWidth;
     })`),
       true,
-      "Track details and exact times are visible when the editor opens",
+      "The tempo and the exact times are visible in Grid",
     );
     if (query === "from=rekordbox") await shot("direct-fields");
     const both = no + ",Preview grid & markers";
@@ -399,22 +391,21 @@ try {
     await click('[data-id="grid-preview"]');
     assert.equal(await state(), clean, query + " undo preview");
     assert.equal(await edited(), false, query + " counts as edited");
-    assert.ok(
-      await e(
-        `!!${$(".editorControls")} && !!${$(".markerBar")} && !${$(".cueTabs")}`,
-      ),
-    );
+    await click('[data-id="editor-markers"]');
     await click('[data-id="phrase-markers"]');
-    assert.equal(await choices(), both, query + " while filtering markers");
-    await click('[data-id="points0"]');
+    await click('[data-id="editor-grid"]');
+    assert.equal(await choices(), both, query + " after another tab");
 
     await click('[data-id="grid-later"]');
     await click('[data-id="grid-later"]');
     const mine = await state();
+    await click('[data-id="editor-markers"]');
     await click('[data-id="phrase-markers"]');
     assert.match(await e(`${$(".markerBar")}.innerText`), /Save or reset/);
+    assert.ok(await e(`${$('[data-id="saveEdit"]')}.offsetWidth`));
     await click('[data-id="points0"]');
-    assert.equal(await state(), mine, "filtering never submits a grid draft");
+    await click('[data-id="editor-grid"]');
+    assert.equal(await state(), mine, "another tab keeps the grid draft");
     assert.equal(await e("!!window.saved"), false);
     assert.match(mine, /10 ms/);
     // A preview starts with the markers where they are, and leaves the DJ's
@@ -452,7 +443,7 @@ try {
   await open("from=rekordbox");
   const wave = await box('[data-id="editor-wave"]');
   const button = await box('[data-id="pin-grid"]');
-  assert.ok(button.y - wave.y - wave.h < 20, "far from the waveform");
+  assert.ok(button.y - wave.y - wave.h < 40, "far from the waveform");
   while (+(await e(`${$(".editorRail .zoomCount")}.textContent`)) > 4)
     await click('.editorRail [aria-label="Zoom in"]');
   const y = wave.y + wave.h * 0.55;
@@ -479,7 +470,7 @@ try {
   // The same by keyboard, then 1 ms finer and back.
   await e(`${$('[data-id="editor-wave"]')}.focus()`);
   await key("ArrowRight", 39);
-  for (let n = 0; n < 9; n++) {
+  for (let n = 0; n < 12; n++) {
     await key("Tab", 9);
     if (await e(`document.activeElement.dataset.id==="pin-grid"`)) break;
   }
@@ -501,30 +492,24 @@ try {
   ]) {
     await viewport(call, width, height);
     await open("from=rekordbox&flx&text=" + text);
+    await click('[data-id="editor-markers"]');
+    await click('[data-id="new-marker"]');
     const insets = await e(buttonInsets('[data-id="store-cue"]'));
     assert.ok(
       Math.min(...insets) >= 7,
       "the marker action keeps its padding at " + width + " / " + text,
     );
-    const header = await e(`(()=>{
-      const info=${$('[data-id="editor-info"]')};
-      const close=info.closest("dialog").querySelector(".modalDismiss");
-      const corner=close.getBoundingClientRect();
-      const wave=${$(".editorDetail canvas")}.getBoundingClientRect();
-      return {
-        gap:corner.left-info.getBoundingClientRect().right,
-        visible:document.elementFromPoint(wave.x+5,wave.y+5)?.closest(".editorDetail")!=null,
-      };
-    })()`);
-    assert.ok(header.gap >= 8, "Track info stays clear of Close");
-    assert.ok(header.visible, "The header leaves room for the waveform");
-    assert.equal(
+    const fits = `(()=>{const d=${$("dialog")};return d.scrollWidth<=d.clientWidth&&[...d.querySelectorAll(".editorHeading button,.editorRail *,.markerBand :is(button,input,time)")].filter(n=>n.offsetWidth).every(n=>{const c=n.getBoundingClientRect();return c.left>=0&&c.right<=innerWidth+1&&(innerHeight<=560||c.bottom<=innerHeight)})})()`;
+    assert.equal(await e(fits), true, `new marker, ${width} at ${text}%`);
+    assert.ok(
       await e(
-        `(()=>{const d=${$("dialog")},r=${$(".editorRail")},b=r.getBoundingClientRect();return d.scrollWidth<=d.clientWidth&&[...r.querySelectorAll("button,input,span,time,small")].every(n=>{const c=n.getBoundingClientRect();return c.left>=b.left&&c.right<=b.right&&c.bottom<=b.bottom&&n.scrollWidth<=n.clientWidth+2})})()`,
+        `(()=>{const wave=${$(".editorDetail canvas")}.getBoundingClientRect();return document.elementFromPoint(wave.x+5,wave.y+5)?.closest(".editorDetail")!=null})()`,
       ),
-      true,
-      `${width} at ${text}%`,
+      "The waveform stays free",
     );
+    await click('[data-id="close-marker"]');
+    await click('[data-id="editor-grid"]');
+    assert.equal(await e(fits), true, `grid, ${width} at ${text}%`);
     await click('[data-id="editor-info"]');
     assert.ok(
       await e(`${$("dialog")}.scrollWidth <= ${$("dialog")}.clientWidth`),

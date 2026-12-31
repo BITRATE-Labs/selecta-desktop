@@ -44,7 +44,7 @@
 }
 .chatPosition {
   display: flex;
-  gap: 2px;
+  gap: 4px;
   align-items: center;
   color: var(--ink);
 }
@@ -54,8 +54,8 @@
   font-size: clamp(12px, 1.3rem, 16px);
 }
 .chatPosition button.bare {
-  width: 26px;
-  min-width: 0;
+  flex: 0 1 26px;
+  min-width: 22px;
   min-height: 25px;
   height: 25px;
   display: grid;
@@ -66,6 +66,31 @@
 .chatPosition button.bare:is(:hover, :focus-visible, [aria-pressed="true"]) {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
+}
+.chatSettings {
+  inset: auto;
+  margin: 4px 0;
+  position-area: bottom span-left;
+  position-try-fallbacks: flip-block, flip-inline;
+  padding: 10px;
+  border: 1px solid #424b59;
+  border-radius: 4px;
+  background: #1e232d;
+  color: var(--ink);
+  box-shadow: 0 5px 18px #0008;
+}
+.chatSettings:popover-open {
+  display: grid;
+  gap: 10px;
+}
+.chatSettings [role="group"] {
+  display: flex;
+  gap: 5px;
+}
+.chatSettings [role="group"] button.bare {
+  flex: none;
+  width: 32px;
+  height: 28px;
 }
 /* Keep one body and one library mounted while chat moves. The tracks and
    waveforms occupy the same cells as before when chat only shares a row. */
@@ -136,6 +161,12 @@ main.full:not(.mapping) .workspaceBody[data-chat] > .performance {
   color: var(--muted);
   margin: 6px;
 }
+.djLog p.djActivity {
+  margin: 0;
+  padding: 1px 6px;
+  color: var(--muted);
+  font-size: 0.87em;
+}
 .chatDock .djLog > div {
   padding-block: 4px;
 }
@@ -150,6 +181,57 @@ main.full:not(.mapping) .workspaceBody[data-chat] > .performance {
 }
 .djLog > div {
   padding: 2px 6px;
+}
+/* Names and buttons in the log. */
+.djLog bdi[data-person] {
+  cursor: pointer;
+  border-radius: 3px;
+}
+.djLog bdi[data-person]:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.djLog > div {
+  position: relative;
+}
+.djLog > [data-deleted],
+.djLog > [data-deleted] bdi:first-child {
+  color: var(--muted);
+}
+.djLog button.bare[data-id="delete-message"] {
+  position: absolute;
+  inset: 1px 4px auto auto;
+  width: 24px;
+  min-width: 0;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  background: var(--panel);
+  color: var(--muted);
+}
+.djLog > div:hover button[data-id="delete-message"],
+.djLog > div:focus-within button[data-id="delete-message"] {
+  opacity: 1;
+}
+.djLog button[data-id="delete-message"]:is(:hover, :focus-visible) {
+  color: var(--danger, #ff8c92);
+}
+.libraryMenu .chatOptions {
+  gap: 4px;
+  min-width: 180px;
+  max-width: 320px;
+}
+.chatOptions > strong {
+  padding: 0 8px 4px;
+  font-size: 1.3rem;
+  overflow-wrap: anywhere;
+}
+.chatOptions .confirmDJ {
+  margin: 0;
+  padding: 4px;
+  background: none;
 }
 .chatNotice {
   position: fixed;
@@ -175,7 +257,7 @@ main.full:not(.mapping) .workspaceBody[data-chat] > .performance {
   }
 }
 .chatNotice bdi:first-child,
-.djLog bdi:first-child {
+.djLog > div bdi:first-child {
   font-weight: 700;
   padding-right: 4px;
   color: color-mix(in srgb, var(--speaker) 42%, var(--ink));
@@ -187,7 +269,6 @@ main.full:not(.mapping) .workspaceBody[data-chat] > .performance {
 .djMessages kbd {
   white-space: nowrap;
 }
-.roomHeadingTools .clearRoomInk.bare,
 .djMessages button.clearRoomInk {
   display: flex;
   align-items: center;

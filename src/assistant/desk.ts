@@ -30,6 +30,7 @@ export type Desk = {
   account: Account;
   signal: AbortSignal;
   record: (action: string) => void;
+  progress?: (what: string) => void;
 };
 const cache = new WeakMap<Library, Index>();
 export function collection(lib: Library) {

@@ -104,6 +104,13 @@ impl Cipher {
             received: 0,
         }
     }
+    #[cfg(test)]
+    pub(crate) fn host(key: [u8; 32], challenge: [u8; 32]) -> Self {
+        Self {
+            host: true,
+            ..Self::guest(key, challenge)
+        }
+    }
     /// Go on with another key.
     pub(crate) fn rekey(&mut self, key: [u8; 32]) {
         self.cipher = XChaCha20Poly1305::new(&key.into());

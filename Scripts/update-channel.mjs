@@ -17,13 +17,8 @@ export function releaseChannel() {
   );
 }
 
-// A signed ZIP must be able to run from Versions and find the next release.
-// Check the actual desktop binary, before opening any signing key.
-export function checkUpdateChannel(
-  exe,
-  build,
-  { feed, key } = releaseChannel(),
-) {
+/** What this program was built with. It opens no window and no profile. */
+export function readBuild(exe) {
   const probe = mkdtempDisposableSync(
     join(tmpdir(), "selecta-desktop-channel-"),
   );
@@ -34,21 +29,31 @@ export function checkUpdateChannel(
       timeout: 15000,
     });
     assert(existsSync(file), "This app cannot verify its update channel");
-    const report = JSON.parse(readFileSync(file, "utf8"));
-    assert.deepEqual(
-      report.build,
-      build,
-      "Desktop and SelectaTool builds differ",
-    );
-    assert.equal(
-      report.kind,
-      "release",
-      "This is a testing build. Build releases with stable.ps1 -Action Build",
-    );
-    assert(report.channel, "This app was built for manual updates only");
-    assert.equal(report.channel.feed, new URL(feed).href, "Wrong update feed");
-    assert.equal(report.channel.key, key, "Wrong public update key");
+    return JSON.parse(readFileSync(file, "utf8"));
   } finally {
     probe.remove();
   }
+}
+
+// A signed ZIP must be able to run from Versions and find the next release.
+// Check the actual desktop binary, before opening any signing key.
+export function checkUpdateChannel(
+  exe,
+  build,
+  { feed, key } = releaseChannel(),
+) {
+  const report = readBuild(exe);
+  assert.deepEqual(
+    report.build,
+    build,
+    "Desktop and SelectaTool builds differ",
+  );
+  assert.equal(
+    report.kind,
+    "release",
+    "This is a testing build. Build releases with stable.ps1 -Action Build",
+  );
+  assert(report.channel, "This app was built for manual updates only");
+  assert.equal(report.channel.feed, new URL(feed).href, "Wrong update feed");
+  assert.equal(report.channel.key, key, "Wrong public update key");
 }

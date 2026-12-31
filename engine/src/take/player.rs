@@ -314,6 +314,7 @@ impl Player {
                     .apply(Actor::Solo, Change::select(i, d.id, d.marks, 1))?;
                 let c = Change::new(i, Op::Ready, d.length as f64).on(&live.mix.board.decks[i]);
                 live.mix.board.apply(Actor::System, c)?;
+                live.mix.board.decks[i].match_gain = d.match_gain;
                 live.mix.clips[i] = Some(clip.clone());
             }
         }

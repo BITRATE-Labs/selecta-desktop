@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import sys
+from take_log import log_rows
 
 
 def difference(root: Path, scenario: str):
@@ -10,9 +11,7 @@ def difference(root: Path, scenario: str):
         case = root / role / (scenario + role + ".json")
         report = json.loads(case.read_text(encoding="utf8"))
         moves = case.parent / "Takes" / report["take"] / "moves.jsonl"
-        rows = [
-            json.loads(line) for line in moves.read_text(encoding="utf8").splitlines()
-        ]
+        rows = log_rows(moves)
         events = {r["seq"]: r for r in rows[1:]}
         assert len(events) == len(rows) - 1, "duplicate command"
         start = next(r["at"] for r in events.values() if r["change"]["op"] == "play")

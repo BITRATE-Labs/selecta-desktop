@@ -70,26 +70,35 @@ async function sample(clip) {
     const img=await createImageBitmap(new Blob([Uint8Array.from(atob("${data}"),c=>c.charCodeAt(0))]));
     const ctx=new OffscreenCanvas(img.width,img.height).getContext("2d");
     ctx.drawImage(img,0,0);
-    const row=ctx.getImageData(0,Math.floor(img.height*.64),img.width,1).data;
+    // A stop without a marker has a line. On a marker it only has its arrow.
+    const row=ctx.getImageData(0,Math.floor(img.height*(ask.has("packed")?.64:.25)),img.width,1).data;
     const bar=img.width/4;
     const white=[],purple=[];
-    let back,next;
+    const backs=[],nexts=[];
+    // Lines are two or three pixels wide. Compare their middles.
+    const middle=(hits)=>hits.length?(hits[0]+hits.at(-1)+1)/2:undefined;
     for(let x=0;x<img.width;x++){
       const [r,g,b]=row.subarray(x*4,x*4+3);
-      if(g>140 && g-r>55 && g-b>10)next=x;
-      if(r>145 && r-g>32 && g-b>30)back=x;
+      if(g>140 && g-r>55 && g-b>10)nexts.push(x);
+      if(r>145 && r-g>32 && g-b>30)backs.push(x);
       if(r>75 && g>75 && b>75 && Math.abs(r-b)<30)white.push(x+.5);
+    }
+    // The arrow and the deck's number lie over the phrase further down.
+    const above=ctx.getImageData(0,Math.floor(img.height*.25),img.width,1).data;
+    for(let x=0;x<img.width;x++){
+      const [r,g,b]=above.subarray(x*4,x*4+3);
       // Ignore the partially covered outer pixel at fractional display scales.
       if(b-r>10 && r-g>12 && b-g>25 && r>145)purple.push(x);
     }
+    const back=middle(backs),next=middle(nexts);
     if(ask.has("packed")){
       const scale=img.width/1280;
       const needle=scale*(wave().querySelector(".needle").getBoundingClientRect().x-wave().querySelector("canvas").getBoundingClientRect().x+1);
-      const phrase=purple[0]+1;
-      if(!purple.length || Math.abs(needle-phrase)<16)return null;
+      if(!purple.length || Math.abs(needle-purple[0])<16)return null;
+      const phrase=middle(purple);
       // Above the CALL line, both memory flags must still be visible.
       const top=ctx.getImageData(0,Math.floor(img.height*.15),img.width,1).data;
-      const red=x=>top[x*4]-top[x*4+1]>52 && top[x*4+2]-top[x*4+1]>8;
+      const red=(at,x=Math.floor(at))=>top[x*4]-top[x*4+1]>52 && top[x*4+2]-top[x*4+1]>8;
       const flag=x=>red(x-1)||red(x);
       return {back,next,phrase,flags:flag(phrase-4*scale)&&flag(phrase+4*scale)};
     }
@@ -170,7 +179,9 @@ try {
         JSON.stringify(rows),
       );
       assert.ok(
-        offsets.every((dx) => dx === gap * scale),
+        // The arrow stands beside its marker and never moves against it.
+        new Set(offsets).size === 1 &&
+          Math.abs(offsets[0] - gap * scale) <= 9 * scale,
         JSON.stringify({ scale, guide, offsets }),
       );
       console.log(guide, {

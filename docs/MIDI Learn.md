@@ -32,4 +32,17 @@ Select **Custom** to see your changes, or choose **All controls** to find an act
 
 For beat jumps, bind the eight pads in their physical order. On the deck choose **Jump**. The default pairs move back and forward by 1, 4, 16 and 64 beats. Changing modes changes what those pads do. Use the deck's pad settings to change the distances.
 
+## Change the visuals with a pad
+
+1. Choose **MIDI** and search **Bindings** for **visuals** or the name of a visual.
+2. Pick **Next visual** or a visual such as **Breakneck**, press the pad and choose **Assign**.
+
+The pad works from any page and changes only the picture. If it is a pad on your DJ controller, Learn names what it does now. **Move binding** takes it for the visual in that pad mode and page only.
+
+**Scene 1** to **Scene 8** put that scene of your list on air. **Hold for blackout** keeps the picture black while the pad is down. Drummed quickly, it goes black at most three times a second.
+
+A visual changes over two beats. The [Director](Stage.md) goes on from there. Set it to **Off** to stay on what you picked.
+
+## Input types
+
 Generic devices can send notes, 7-bit control changes or 14-bit pitch bend. The [DDJ-FLX10 guide](DDJ-FLX10.md) covers its paired messages, feedback and device tests. **File → Controller settings** handles ports and calibration. The app keeps bindings in **Data/midi.json** in the [current profile](Installation.md).

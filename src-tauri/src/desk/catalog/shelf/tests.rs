@@ -103,12 +103,9 @@ fn playlist_commands_copy_linked_notes_by_occurrence_without_editing_the_source(
     );
     send(json!({"action":"place","key":own.key,"id":id,"from":0}))?;
     let delta = desk
-        .playlist_delta(desk.generation.load(Ordering::Acquire) - 1)
+        .small_answer(desk.generation.load(Ordering::Acquire) - 1)
         .unwrap();
-    assert_eq!(
-        delta["placement"]["rows"],
-        json!([own.rows[1], own.rows[0]])
-    );
+    assert_eq!(delta["lists"][0]["rows"], json!([own.rows[1], own.rows[0]]));
     assert!(!delta.to_string().contains("Ending"));
     Ok(())
 }

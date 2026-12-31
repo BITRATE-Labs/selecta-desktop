@@ -1,9 +1,12 @@
-//! Sends the master mix and the Stage picture to one RTMP service.
-//! The worker holds the stream key only for the lifetime of this session.
+//! Sends the master mix and the Stage picture to one or more RTMP services.
+//! Picture and sound are encoded once. Each destination has its own queue,
+//! connection and status, so one that drops out never holds up another.
+//! A worker holds its stream key only for the lifetime of this session.
 //! Keep the tap bounded and use try_send on the audio callback.
 mod aac;
 mod media;
 mod rtmp;
+mod service;
 mod wire;
 
 #[cfg(test)]
@@ -13,8 +16,9 @@ use anyhow::{Result, ensure};
 use crossbeam_channel::Receiver;
 use media::{Kind, Packet};
 use parking_lot::{Condvar, Mutex};
-use rtmp::{Destination, Fault};
+use rtmp::Fault;
 use serde::Serialize;
+pub use service::{Service, Target};
 use std::{
     borrow::Cow,
     collections::VecDeque,
@@ -25,10 +29,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use zeroize::Zeroizing;
 
-pub const SERVER: &str = "rtmp://ingest.vrcdn.live/live";
 pub type Block = [[f32; 2]; 480];
+/// Without a new picture for this long, the last one goes out again.
+const STILL: Duration = Duration::from_secs(1);
 pub const TAP_BLOCKS: usize = 20;
 
 pub fn valid_fps(fps: u32) -> bool {
@@ -52,7 +56,7 @@ pub fn valid_key(key: &str) -> bool {
 #[derive(Clone, Default, Serialize)]
 pub struct Status {
     pub state: &'static str,
-    pub error: Option<&'static str>,
+    pub error: Option<String>,
     /// RTMP bytes written since publishing, including sequence headers.
     pub sent: u64,
     /// Actual socket throughput over the last two seconds.
@@ -70,6 +74,17 @@ pub struct Status {
     pub retry_ms: u64,
     pub queue_ms: u64,
     pub live_ms: u64,
+}
+
+/// The state of the whole session is that of its best destination.
+pub fn overall(all: &[Status]) -> Status {
+    let rank = |s: &&Status| {
+        ["live", "reconnecting", "starting"]
+            .iter()
+            .position(|&state| state == s.state)
+            .unwrap_or(3)
+    };
+    all.iter().min_by_key(rank).cloned().unwrap_or_default()
 }
 
 #[derive(Clone, Copy)]
@@ -109,19 +124,44 @@ impl Meter {
         self.samples.iter().map(|(_, n)| n).sum::<u64>() * 8 / 2000
     }
 }
+/// A keyframe with its decoder setup.
+type Still = (Arc<[u8]>, Arc<Vec<u8>>);
 #[derive(Default)]
 struct State {
+    name: &'static str,
     cancelled: bool,
     cancel_io: Option<Arc<AtomicBool>>,
     clock: media::Clock,
     queue: media::Queue,
     config: Option<Arc<[u8]>>,
+    /// The last keyframe, and when a picture came.
+    still: Option<Still>,
+    drawn: Option<Instant>,
+    held: bool,
     status: Status,
     started: Option<Instant>,
     retry: Option<Instant>,
     meter: Meter,
 }
 impl State {
+    /// Every change is one line in the log. Never an address or a key.
+    fn turn(&mut self, to: &'static str, why: &str) {
+        if self.status.state != to {
+            self.status.state = to;
+            selecta_room::logs::line(&format!("stream: {} {to}{why}", self.name));
+        }
+    }
+    fn hold(&mut self, held: bool) {
+        if self.held != held {
+            self.held = held;
+            let what = if held {
+                "stopped, sending the last one"
+            } else {
+                "back"
+            };
+            selecta_room::logs::line(&format!("stream: {} picture {what}", self.name));
+        }
+    }
     fn push(&mut self, packet: Packet) {
         self.queue.push(packet, &mut self.status);
     }
@@ -157,18 +197,22 @@ impl Shared {
         state.cancel_io = Some(cancel.clone());
         Ok(cancel)
     }
-    fn finish(&self, error: Option<&'static str>) {
+    fn finish(&self, error: Option<String>) {
         let cancel = {
             let mut state = self.inner.lock();
             if state.cancelled {
                 return;
             }
             state.cancelled = true;
-            state.status.state = if error.is_some() { "failed" } else { "stopped" };
+            match &error {
+                Some(why) => state.turn("failed", &format!(". {why}")),
+                None => state.turn("stopped", ""),
+            }
             state.status.error = error;
             state.retry = None;
             state.queue = media::Queue::default();
             state.config = None;
+            state.still = None;
             if let Some(start) = state.started.take() {
                 state.status.live_ms = start.elapsed().as_millis() as u64;
             }
@@ -178,6 +222,77 @@ impl Shared {
             cancel.store(true, Ordering::Release);
         }
         self.wake.notify_all();
+    }
+    fn video_config(&self, config: &Arc<[u8]>) -> bool {
+        let mut state = self.inner.lock();
+        if state.cancelled {
+            return false;
+        }
+        state.config = Some(config.clone());
+        state.queue.need_key = true;
+        self.wake.notify_one();
+        true
+    }
+    fn video(&self, now: Instant, page_ms: f64, key: bool, data: Option<&Arc<Vec<u8>>>) -> bool {
+        let mut state = self.inner.lock();
+        if state.cancelled {
+            return false;
+        }
+        state.status.video_in += 1;
+        let Some(data) = data.filter(|_| state.config.is_some()) else {
+            state.status.video_dropped += 1;
+            state.queue.need_key = true;
+            return false;
+        };
+        if key {
+            state.still = state.config.clone().map(|config| (config, data.clone()));
+        }
+        state.drawn = Some(now);
+        state.hold(false);
+        // A stall moves the clock but breaks no picture. A new page or encoder
+        // sends its setup first, and that is what asks for a keyframe.
+        let (ts, _) = state.clock.video(now, page_ms);
+        if state.queue.open {
+            let header = if key { state.config.clone() } else { None };
+            state.push(Packet {
+                ts,
+                kind: Kind::Video(header),
+                data: data.clone(),
+                at: now,
+            });
+            self.wake.notify_one();
+        } else if state.status.retries > 0 {
+            state.status.video_dropped += 1;
+        }
+        true
+    }
+    /// The page can crash, hang or lose its encoder. Players stay connected
+    /// on a still picture while the sound goes on.
+    fn keep_picture(&self, now: Instant) {
+        let mut state = self.inner.lock();
+        if state.cancelled
+            || !state.queue.open
+            || state
+                .drawn
+                .is_none_or(|at| now.saturating_duration_since(at) < STILL)
+        {
+            return;
+        }
+        let Some((config, key)) = state.still.clone() else {
+            return;
+        };
+        state.drawn = Some(now);
+        state.hold(true);
+        let ts = state.clock.still(now);
+        state.push(Packet {
+            ts,
+            kind: Kind::Video(Some(config)),
+            data: Arc::new(media::again(&key)),
+            at: now,
+        });
+        // The page's next frame may refer to one that never went out.
+        state.queue.need_key = true;
+        self.wake.notify_one();
     }
     fn connected(&self) {
         let mut state = self.inner.lock();
@@ -198,7 +313,7 @@ impl Shared {
         state.status.sent += n;
         if video {
             state.status.video_sent += 1;
-            state.status.state = "live";
+            state.turn("live", "");
             state.started.get_or_insert(now);
         }
     }
@@ -214,7 +329,8 @@ impl Shared {
         self.wake.wait_for(&mut state, Duration::from_millis(25));
         None
     }
-    fn network(&self, destination: Destination, key: Zeroizing<String>, size: Size) {
+    fn network(&self, target: &Target, size: Size) {
+        let name = target.service.name();
         let mut state = self.inner.lock();
         while !state.cancelled && (state.status.audio_kbps == 0 || state.config.is_none()) {
             self.wake.wait(&mut state);
@@ -223,16 +339,22 @@ impl Shared {
         while !state.cancelled {
             let sent_before = state.status.video_sent;
             drop(state);
-            let result = rtmp::publish(self, destination, &key, size);
-            if result == Err(Fault::Refused) {
-                self.finish(Some("VRCDN refused the stream. Check the stream key."));
+            let result = rtmp::publish(self, target, size);
+            state = self.inner.lock();
+            // After a drop, a service can refuse until it has let go of the
+            // old connection. Only a key that never worked is final.
+            if result == Err(Fault::Refused) && state.status.video_sent == 0 {
+                drop(state);
+                self.finish(Some(format!(
+                    "{name} refused the stream. Check the stream key."
+                )));
                 return;
             }
-            state = self.inner.lock();
             state.cancel_io = None;
             if state.cancelled {
                 break;
             }
+            state.turn("reconnecting", &format!(" after {result:?}"));
             let State { queue, status, .. } = &mut *state;
             queue.open = false;
             queue.reset(status);
@@ -240,8 +362,15 @@ impl Shared {
                 failures = 0;
             }
             status.retries += 1;
-            status.state = "reconnecting";
-            status.error = Some("Could not send to VRCDN. Trying again.");
+            // Some services hang up on a wrong key without a reply. Once
+            // the key has worked, a drop is only a drop.
+            status.error = Some(
+                if result == Err(Fault::Unanswered) && status.video_sent == 0 {
+                    format!("{name} closed the connection. Check the stream key.")
+                } else {
+                    format!("Could not send to {name}. Trying again.")
+                },
+            );
             let deadline = Instant::now() + backoff(failures);
             failures += 1;
             state.retry = Some(deadline);
@@ -260,7 +389,7 @@ fn backoff(failures: usize) -> Duration {
 /// One session. Stop and Drop only signal the workers, never wait for DNS,
 /// a remote peer or the audio encoder on the calling thread.
 pub struct Broadcast {
-    shared: Arc<Shared>,
+    outputs: Vec<Arc<Shared>>,
 }
 impl Drop for Broadcast {
     fn drop(&mut self) {
@@ -269,137 +398,91 @@ impl Drop for Broadcast {
 }
 impl Broadcast {
     pub fn start(
-        server: &str,
-        key: String,
+        targets: Vec<Target>,
         audio: Receiver<Block>,
         width: u32,
         height: u32,
         fps: u32,
         kbps: u32,
     ) -> Result<Self> {
-        let key = Zeroizing::new(key);
-        ensure!(server == SERVER, "Choose the VRCDN ingest server.");
-        Self::run(
-            Destination::Vrcdn,
-            key,
-            audio,
-            Size {
-                width,
-                height,
-                fps,
-                kbps,
-            },
-        )
-    }
-    /// Project tests use a local receiver and synthetic input only.
-    #[cfg(test)]
-    pub fn local(
-        port: u16,
-        key: String,
-        audio: Receiver<Block>,
-        width: u32,
-        height: u32,
-        fps: u32,
-        kbps: u32,
-    ) -> Result<Self> {
-        Self::run(
-            Destination::Local(([127, 0, 0, 1], port).into()),
-            Zeroizing::new(key),
-            audio,
-            Size {
-                width,
-                height,
-                fps,
-                kbps,
-            },
-        )
-    }
-    fn run(
-        destination: Destination,
-        key: Zeroizing<String>,
-        audio: Receiver<Block>,
-        size: Size,
-    ) -> Result<Self> {
-        ensure!(valid_key(&key), "Enter a VRCDN stream key.");
+        ensure!(
+            !targets.is_empty() && targets.iter().all(|t| valid_key(&t.key)),
+            "Enter a stream key."
+        );
         ensure!(
             audio.capacity().is_some_and(|n| n > 0 && n <= 200),
             "Use a bounded master tap."
         );
         ensure!(
-            video_size(size.kbps) == Some((size.width, size.height)) && valid_fps(size.fps),
+            video_size(kbps) == Some((width, height)) && valid_fps(fps),
             "Choose a supported stream format."
         );
-        let stream = Self {
-            shared: Arc::default(),
+        let size = Size {
+            width,
+            height,
+            fps,
+            kbps,
         };
-        stream.shared.inner.lock().status.state = "starting";
-        let sound = stream.shared.clone();
+        let stream = Self {
+            outputs: targets.iter().map(|_| Arc::default()).collect(),
+        };
+        for (shared, target) in stream.outputs.iter().zip(&targets) {
+            let mut state = shared.inner.lock();
+            state.name = target.service.name();
+            state.turn("starting", "");
+        }
+        let sound = stream.outputs.clone();
         thread::Builder::new().name("broadcast-audio".into()).spawn(move || {
             if media::encode(&sound, audio).is_err() {
-                sound.finish(Some("Could not encode audio. Check the Windows Media Feature Pack or send with OBS."));
+                for shared in sound {
+                    shared.finish(Some("Could not encode audio. Check the Windows Media Feature Pack or send with OBS.".into()));
+                }
             }
         })?;
-        let net = stream.shared.clone();
-        thread::Builder::new()
-            .name("broadcast-send".into())
-            .spawn(move || {
-                net.network(destination, key, size);
-            })?;
+        for (net, target) in stream.outputs.iter().cloned().zip(targets) {
+            thread::Builder::new()
+                .name("broadcast-send".into())
+                .spawn(move || net.network(&target, size))?;
+        }
         Ok(stream)
     }
     /// The AVCDecoderConfigurationRecord (WebCodecs decoderConfig.description).
     pub fn video_config(&self, data: &[u8]) -> bool {
-        let mut state = self.shared.inner.lock();
-        if state.cancelled || !media::valid_config(data) {
+        if !media::valid_config(data) {
             return false;
         }
-        state.config = Some(Arc::from(data));
-        state.queue.need_key = true;
-        self.shared.wake.notify_one();
-        true
+        let config: Arc<[u8]> = Arc::from(data);
+        self.each(|shared| shared.video_config(&config))
     }
     /// Capture time on the page's clock, in milliseconds. A valid frame may
     /// still be discarded while offline or waiting for the next keyframe.
     pub fn video<'a>(&self, page_ms: f64, key: bool, data: impl Into<Cow<'a, [u8]>>) -> bool {
-        let data = data.into();
+        let data = Arc::new(data.into().into_owned());
         let valid = (0. ..=1e12).contains(&page_ms) && media::valid_frame(&data, key);
-        let mut state = self.shared.inner.lock();
-        if state.cancelled {
-            return false;
-        }
-        state.status.video_in += 1;
-        if !valid || state.config.is_none() {
-            state.status.video_dropped += 1;
-            state.queue.need_key = true;
-            return false;
-        }
         let now = Instant::now();
-        let (ts, reset) = state.clock.video(now, page_ms);
-        if reset {
-            state.queue.need_key = true;
-        }
-        if state.queue.open {
-            let header = if key { state.config.clone() } else { None };
-            state.push(Packet {
-                ts,
-                kind: Kind::Video(header),
-                data: data.into_owned(),
-                at: now,
-            });
-            self.shared.wake.notify_one();
-        } else if state.status.retries > 0 {
-            state.status.video_dropped += 1;
-        }
-        true
+        self.each(|shared| shared.video(now, page_ms, key, valid.then_some(&data)))
+    }
+    /// Reach every destination. True if any of them still takes part.
+    fn each(&self, mut act: impl FnMut(&Shared) -> bool) -> bool {
+        self.outputs.iter().fold(false, |any, s| act(s) | any)
     }
     pub fn need_keyframe(&self) -> bool {
-        let state = self.shared.inner.lock();
-        state.queue.open && state.queue.need_key
+        self.outputs.iter().any(|shared| {
+            let state = shared.inner.lock();
+            state.queue.open && state.queue.need_key
+        })
     }
-    pub fn status(&self) -> Status {
-        self.shared.inner.lock().snapshot(Instant::now())
+    /// One status for each destination, in the order they were given.
+    pub fn status(&self) -> Vec<Status> {
+        let now = Instant::now();
+        self.outputs
+            .iter()
+            .map(|shared| shared.inner.lock().snapshot(now))
+            .collect()
     }
     pub fn stop(&self) {
-        self.shared.finish(None);
+        for shared in &self.outputs {
+            shared.finish(None);
+        }
     }
 }
