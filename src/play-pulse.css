@@ -15,7 +15,8 @@
   inset: 15%;
   border-radius: 50%;
 }
-.playRing.play.lit:enabled:is(:hover, :focus-visible) > svg {
+.playRing.play.lit:enabled:not([data-waiting]):is(:hover, :focus-visible)
+  > svg {
   opacity: 0;
 }
 .playRing.play.lit:enabled:is(:hover, :focus-visible) .pauseHint {

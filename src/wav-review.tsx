@@ -18,7 +18,7 @@ type ListProps = {
 
 export function AudioTracklist({ take, lib, jump }: ListProps) {
   const { range, select, saveRange: change } = useReviewRange(take);
-  const set = range.mode === "Performance";
+  const set = range.set === true;
   function mark() {
     try {
       labelSet(localStorage, take, set ? "Practice" : "Performance");

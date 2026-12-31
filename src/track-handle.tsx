@@ -11,12 +11,15 @@ import { startRowDrag } from "./row-drag";
 import { grabTrack } from "./track-drag";
 import { TrackName } from "./track-name";
 
-export type TrackSelection = {
-  deck?: Side;
-  song: Song;
-  at: { x: number; y: number };
-};
+type At = { x: number; y: number };
+/** A track, or whatever is on a deck. */
+export type TrackSelection =
+  { deck: Side; at: At } | { deck?: undefined; song: Song; at: At };
 export const OpenTrack = createContext<
+  ((selection: TrackSelection) => void) | null
+>(null);
+/** Also for someone who only listens or reviews. */
+export const OpenDeck = createContext<
   ((selection: TrackSelection) => void) | null
 >(null);
 
@@ -67,7 +70,7 @@ export function TrackHandle({
       e.clientX || e.clientY
         ? { x: e.clientX, y: e.clientY }
         : { x: left, y: bottom };
-    open?.({ deck, song, at });
+    open?.(deck === undefined ? { song, at } : { deck, at });
   }
   return (
     <button

@@ -40,6 +40,7 @@ function accepts(song: Song, own: boolean, shared: boolean) {
   return !song.unavailable;
 }
 
+/** What the button adds. `done` when the list has every playing track already. */
 export function masterAdditions(
   playing: Playing[],
   items: ReadonlyMap<string, Song>,
@@ -50,10 +51,14 @@ export function masterAdditions(
 ) {
   const list = destination(playlist, remote);
   if (!list) return;
-  if (!playing.length || !list.ids) return [];
+  if (!playing.length || !list.ids) return { tracks: [], done: false };
   const { ids, own } = list;
   const seen = new Set(ids.map((id) => bindings?.[id]?.id ?? id));
   const tracks: Song[] = [];
+  const done = playing.every((entry) => {
+    const id = typeof entry === "string" ? entry : entry.id;
+    return seen.has(id);
+  });
   for (const entry of playing) {
     const song = typeof entry === "string" ? items.get(entry) : entry;
     if (!song || seen.has(song.id) || hidden.has(song)) continue;
@@ -61,5 +66,5 @@ export function masterAdditions(
     seen.add(song.id);
     tracks.push(song);
   }
-  return tracks;
+  return { tracks, done };
 }

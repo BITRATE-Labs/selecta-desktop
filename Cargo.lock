@@ -3519,7 +3519,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "selecta-desk"
-version = "0.8.7"
+version = "0.8.8"
 dependencies = [
  "anyhow",
  "parking_lot",
@@ -3534,7 +3534,7 @@ dependencies = [
 
 [[package]]
 name = "selecta-desktop"
-version = "0.8.7"
+version = "0.8.8"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3557,6 +3557,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "rand 0.8.8",
  "rfd",
+ "rustls",
  "selecta-desk",
  "selecta-engine",
  "selecta-room",
@@ -3569,6 +3570,7 @@ dependencies = [
  "tempfile",
  "tungstenite",
  "url",
+ "webpki-roots 1.0.12",
  "webview2-com",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -3579,7 +3581,7 @@ dependencies = [
 
 [[package]]
 name = "selecta-engine"
-version = "0.8.7"
+version = "0.8.8"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3598,7 +3600,7 @@ dependencies = [
 
 [[package]]
 name = "selecta-room"
-version = "0.8.7"
+version = "0.8.8"
 dependencies = [
  "anyhow",
  "chacha20poly1305",
@@ -3622,7 +3624,7 @@ dependencies = [
 
 [[package]]
 name = "selecta-web"
-version = "0.8.7"
+version = "0.8.8"
 dependencies = [
  "anyhow",
  "crossbeam-channel",

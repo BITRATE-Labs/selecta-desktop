@@ -116,15 +116,6 @@ footer:has(> .askToggle) {
 .askHeader .askAction:focus-visible {
   outline-offset: -3px;
 }
-.askModes {
-  display: flex;
-  gap: 1px;
-  background: var(--dark);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 2px;
-  margin-right: auto;
-}
 .askHeader button {
   display: inline-flex;
   align-items: center;
@@ -133,19 +124,6 @@ footer:has(> .askToggle) {
   white-space: nowrap;
   color: var(--muted);
   gap: 4px;
-}
-.askHeader .askModes button {
-  min-height: 23px;
-  padding-inline: 6px;
-}
-.askHeader .askModes [aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--dark);
-  border-color: var(--accent);
-}
-.askHeader button.askAudio[aria-pressed="true"] {
-  color: var(--accent);
-  border-color: var(--accent);
 }
 .askLog {
   min-height: 0;
@@ -446,6 +424,25 @@ footer:has(> .askToggle) {
   }
 }
 
+/* One question needs no more room than its words. */
+.askPanel.askOffer {
+  container-type: normal;
+  height: auto;
+  overflow: auto;
+  outline: 0;
+}
+.askOffer .askHeader .askAction {
+  margin-left: auto;
+  border-radius: 0 0 0 4px;
+}
+.askOffer .allowMore,
+.askOffer > p {
+  padding: 14px;
+}
+.askOffer > p {
+  padding-top: 0;
+  color: var(--amber);
+}
 footer .askToggle[data-live]:not([data-review])::after {
   content: "";
   position: absolute;
@@ -459,21 +456,17 @@ footer .askToggle[data-live]:not([data-review])::after {
 .askHeader {
   container-type: inline-size;
 }
+.askHeader .askLiveToggle {
+  margin-right: auto;
+}
+.askHeader .askSettings {
+  width: auto;
+  min-width: var(--action-size);
+}
 .askHeader .askLiveToggle[aria-pressed="true"] {
   color: var(--accent);
   background: var(--dark);
   border-color: var(--accent);
-}
-@container (max-width: 440px) {
-  .askAudio span {
-    display: none;
-  }
-  .askHeader button.askAudio {
-    padding-inline: 3px;
-  }
-  .askHeader .askModes button {
-    padding-inline: 4px;
-  }
 }
 @container (max-width: 354px) {
   .askHeader .askLiveToggle svg {
@@ -481,9 +474,6 @@ footer .askToggle[data-live]:not([data-review])::after {
   }
   .askHeader button.askLiveToggle {
     padding-inline: 2px;
-  }
-  .askHeader .askModes button {
-    padding-inline: 3px;
   }
   .askHeader .askAction {
     width: 32px;
@@ -701,4 +691,136 @@ footer .askToggle[data-live]:not([data-review])::after {
   .askLiveItem:not(:hover):not(:focus-within) [data-id] {
     opacity: 0;
   }
+}
+
+/* A planned transition. Shapes and lines share one bar axis. */
+.askRun:has(.askLanes, .askSaved) {
+  max-height: min(45dvh, 30rem);
+}
+.askLanes {
+  container-type: inline-size;
+}
+.askLane,
+.askBars {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 8px;
+  align-items: center;
+}
+.askLane + .askLane {
+  margin-top: 4px;
+}
+.askLane > div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.askLane b {
+  color: var(--accent);
+}
+.askLane svg {
+  width: 100%;
+  height: 2.8rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.askLane polygon {
+  fill: color-mix(in srgb, var(--accent) 38%, var(--panel));
+}
+.askLane :is(polyline, line) {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.askLane .askZero {
+  stroke: var(--muted);
+  stroke-width: 1px;
+}
+.askLane .askHead {
+  stroke: var(--red);
+  stroke-width: 2px;
+}
+.askBars {
+  margin-top: 3px;
+}
+.askBars > span:last-child {
+  position: relative;
+  height: 1lh;
+}
+.askBars i {
+  position: absolute;
+  translate: -50%;
+  font-style: normal;
+  white-space: nowrap;
+}
+.askBars i:first-child:not(:only-child) {
+  translate: 0;
+}
+.askBars i:last-child:not(:only-child) {
+  translate: -100%;
+}
+@container (max-width: 26em) {
+  .askLane,
+  .askBars {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+  }
+  .askBars > span:first-child {
+    grid-row: 2;
+  }
+}
+.askRun ol.askEvents,
+.askSaved ul {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+}
+.askEvents li {
+  display: grid;
+  grid-template-columns: 3.4em minmax(0, 1fr);
+  color: var(--ink);
+}
+.askEvents time {
+  color: var(--accent);
+}
+.askEvents [data-past],
+.askEvents [data-past] time {
+  color: var(--muted);
+}
+.askLanes p + p {
+  margin-top: 4px;
+}
+.askLanes + .askSaved {
+  margin-top: 8px;
+}
+.askSaved li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.askSaved li > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.askPanel .askSaved :is(small, button) {
+  font-size: inherit;
+}
+.askSaved li button {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+/* A reason that is not in the chat has to be readable here. */
+.askNow[data-notice] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
 }

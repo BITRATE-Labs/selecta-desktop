@@ -20,6 +20,10 @@ const source =
  const page=(...values)=>({page:values,isDone:true});
  const list=window.cloudReads=[];
  const unexpected=window.unexpected=[];
+ const dismissed=window.dismissed=[];
+ window.received=()=>[...document.querySelectorAll(".song")].map(r=>r.innerText.match(/Received \\d/)?.[0]).filter(Boolean);
+ window.trackMenu=name=>[...document.querySelectorAll(".song")].find(r=>r.innerText.includes(name))
+  .dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,button:2,clientX:300,clientY:600}));
  const group=(groupId,name)=>({groupId,name,closed:false});
  catalog.selecta_links={"mine-1":{source:"here",revision:1,rows:[]}};
  window.el=id=>document.querySelector('[data-id="'+id+'"]');
@@ -37,7 +41,14 @@ const source =
     if(["session","account"].includes(r.op))return me;
     if(r.op==="groups")return page(group("g1","Club nights"),group("g2","New releases"));
     if(r.op==="group")return r.groupId==="g1" ? page(shared,here) : page(summary("new","New picks"));
+    if(r.op==="list"&&window.manyLists){
+      const n=Number(r.cursor??0);
+      if(n===window.heldPage)await new Promise(done=>window.releasePage=done);
+      if(n===window.brokenPage)throw Error("Offline");
+      return {page:[summary("p"+n,"Night "+n)],isDone:n===6,continueCursor:String(n+1)};
+    }
     if(r.op==="list")return r.kind==="shared" ? page(shared) : page(here,summary("practice","Practice list",16));
+    if(r.op==="friend_track_dismiss"){dismissed.push(r.args.shareId);return {removed:true};}
     if(r.op==="friends")return {me:{memberId:"self",displayName:"Test DJ"},friends:[],incoming:[],outgoing:[]};
     if(r.op==="get"&&r.crateId==="shared"){
       const ref={kind:"file",fileId:"f1"};
@@ -47,8 +58,9 @@ const source =
   }
   if(r.cmd==="selecta_vault"){
     if(r.op==="plan"&&!r.edit)return plan;
-    if(r.op==="list")return {complete:true,folders:[]};
-    if(r.op==="status")return {transfers:[],running:false};
+    if(r.op==="list")return {complete:true,folders:[{name:"Shared tracks",owner:"Friend",entries:[1,2,3].map(n=>(
+      {entry:"v"+n,name:"Received "+n+".wav",size:128,id:String(n).repeat(64),file:"vf"+n,here:false,...(n<3&&{share:"grant"+n})}))}]};
+    if(r.op==="status")return {transfers:window.transfers??[],running:false};
   }
   unexpected.push(r.cmd+" "+r.op);
   throw Error("Unexpected cloud request");
@@ -122,6 +134,60 @@ try {
   await until('el("selecta-open-0")?.innerText.includes("Shared picks")');
   await click("selecta-groups");
   await until('!!el("cloud-show-1")');
+  // A search reads the pages that are not loaded yet by itself.
+  await e("window.manyLists=true");
+  await click("selecta-shared");
+  await until('!!el("selecta-more") && !el("selecta-more").disabled');
+  await e('input(el("selecta-search"),"night 6")');
+  await until('el("selecta-open-0")?.innerText.includes("Night 6")');
+  await until('!q(".selLists [role=status]") && !el("selecta-more")');
+  await e('input(el("selecta-search"),"nothing")');
+  await until('q(".selPages").innerText.includes("No matches")');
+  // A page that can't be read leaves the rest to Load more.
+  await e("window.brokenPage=2");
+  await click("selecta-shared");
+  await until('!!el("selecta-more") && !el("selecta-more").disabled');
+  await e('input(el("selecta-search"),"night 6")');
+  await until('!!el("selecta-error") && !!el("selecta-more")');
+  assert.equal(
+    await e('q(".selPages").innerText.includes("No matches")'),
+    false,
+  );
+  await shot("search-stopped");
+  await e("window.brokenPage=undefined");
+  await click("selecta-more");
+  await until('el("selecta-open-0")?.innerText.includes("Night 6")');
+  // A match opens while the search still reads, and other tabs stay open.
+  await e("window.heldPage=2");
+  await click("selecta-owned");
+  await until('!!el("selecta-more") && !el("selecta-more").disabled');
+  await e('input(el("selecta-search"),"night")');
+  await until("!!window.releasePage");
+  assert.equal(await e('el("selecta-open-1").disabled'), false);
+  await click("selecta-shared");
+  await until(
+    'el("selecta-shared").ariaPressed==="true" && !!el("selecta-more")',
+  );
+  await e("window.heldPage=undefined;releasePage()");
+  await delay(100);
+  assert.equal(await e('!!el("selecta-open-1")'), false);
+  // Closed progress comes back for a queue that ended out of sight.
+  const ended = (number) =>
+    e(
+      `window.transfers=[{number:${number},name:"Tone.wav",size:1,done:0,step:"failed",note:"Refused",up:true}]`,
+    );
+  await ended(1);
+  await click("sync-hide");
+  await until('!el("vault-transfers")');
+  await delay(900);
+  assert.equal(await e('!!el("vault-transfers")'), false);
+  await ended(2);
+  await until('!!el("vault-retry")');
+  await e("window.transfers=[]");
+  await until('!el("vault-transfers")');
+  await e("window.manyLists=false");
+  await click("selecta-groups");
+  await until('!!el("cloud-show-1")');
   for (const [w, h] of [
     [1024, 768],
     [760, 640],
@@ -140,6 +206,28 @@ try {
   await click("vault-activity");
   await click("vault-browse-tracks");
   await until('!q(".cloudLibrary") && !!q(".vaultBar")');
+  assert.deepEqual(await e("dialogsWhileSwitching"), []);
+  // A received track leaves the list after a second press, or one with Shift.
+  await until("received().length===3");
+  await e('trackMenu("Received 1")');
+  await click("dismiss-share");
+  await until('el("dismiss-share")?.innerText.includes("again")');
+  await shot("dismiss-share");
+  assert.deepEqual(await e("dismissed"), []);
+  await click("dismiss-share");
+  await until("received().length===2");
+  await e('trackMenu("Received 2")');
+  await until('!!el("dismiss-share")');
+  await e(
+    'el("dismiss-share").dispatchEvent(new MouseEvent("click",{bubbles:true,shiftKey:true}))',
+  );
+  await until("received().length===1");
+  assert.deepEqual(await e("dismissed"), ["grant1", "grant2"]);
+  await e('trackMenu("Received 3")');
+  await until('!!el("vault-download-selected")');
+  assert.equal(await e('!!el("dismiss-share")'), false);
+  await key("Escape", "Escape");
+  await e("void dialogsWhileSwitching.splice(0)");
   await click("toggleLibrary");
   await until('!q(".crate")');
   assert.deepEqual(await tabs(), ["false", "false"]);

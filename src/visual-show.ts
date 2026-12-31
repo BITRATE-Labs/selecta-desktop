@@ -10,6 +10,7 @@ export type VisualScene = {
   cornerMark?: false;
   shaderLogo?: boolean;
   streamPreset?: boolean;
+  djs?: true;
   sceneMix?: SceneMix;
   size: [number, number];
   zones: Array<{
@@ -110,6 +111,7 @@ export const sceneTargets = (s: VisualScene) =>
           "room-code",
           "last-track",
           "starting-soon",
+          "djs",
           "webcam",
           "spout",
         ].includes(z.content) &&
