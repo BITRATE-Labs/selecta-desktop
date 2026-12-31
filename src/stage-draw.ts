@@ -298,7 +298,7 @@ function content(
     case "djs":
       return drawDjs(ctx, zone, w, h, scale);
     case "starting-soon":
-      return startingSoon(ctx, w, h);
+      return startingSoon(ctx, w, h, zone.text);
     case "last-track":
       return lastTrackTicker(ctx, w, h, s.t, s.lastTrack, zone);
     case "room-code":

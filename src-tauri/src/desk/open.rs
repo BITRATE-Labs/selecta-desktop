@@ -145,11 +145,7 @@ impl Desk {
                 &app_dir,
                 tray || !qa.is_empty() || crate::candidate::active(),
             ),
-            services: crate::services::Services::new(
-                &root,
-                &qa,
-                selecta_room::version::installed(&app_dir) && !root.join(".isolated").exists(),
-            ),
+            services: crate::services::Services::new(&root, &qa),
             stems: stems::Jobs::new(&app_dir),
             recordings: takes::Recordings::open(&root),
             preload: Default::default(),

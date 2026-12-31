@@ -1519,28 +1519,6 @@ impl Mixer {
             strip.clear()
         }
     }
-    pub fn due(&mut self) -> Option<Event> {
-        if self.pending.front()?.event.at > self.frame {
-            return None;
-        }
-        let mut p = self.pending.pop_front()?;
-        let e = p.event;
-        // Apply ordered moves to the running local transport, even after a
-        // network stall. Advancing a stale board snapshot would seek the other
-        // deck and skip the attack of a late Play. Only recovery uses a snapshot.
-        if !self.lockstep && e.change.op != Op::Resume && e.seq == self.seq + 1 {
-            let mut local = self.board;
-            if local.apply(e.who, e.change).is_ok() {
-                if e.at < self.frame {
-                    self.late += 1;
-                    p.event.at = self.frame;
-                }
-                p.event.board = local;
-            }
-        }
-        self.install(p);
-        Some(e)
-    }
     // A block never straddles a control change, a loop wrap or a deck's end.
     pub fn slice_len(&self, limit: usize) -> usize {
         let mut n = limit.min(BLOCK);

@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import type { Song } from "../api";
 import { Icon } from "../icons";
 import { SelectaMark } from "../selecta-mark";
+import { developmentBuild } from "../flags";
 import { TrackHandle } from "../track-handle";
 import { displayKey } from "../music";
 import { collection, observe, type State } from "./desk";
@@ -35,6 +36,7 @@ import { Guidance } from "./input";
 import { playable } from "./library";
 import { LiveDJ } from "./live";
 import { LiveBar } from "./live-panel";
+import AskButton from "./ask-button";
 import "./panel.css";
 
 type Pending = {
@@ -90,6 +92,7 @@ export default function Panel({
 const Gate = memo(function Gate(props: Context) {
   const { owner } = props;
   const [allowed, allow] = useState(false);
+  const [asked, answered] = useState(false);
   const [open, show] = useState(!!props.reveal);
   const request = useRef<AbortController | null>(null);
   const verify = useCallback(
@@ -101,6 +104,7 @@ const Gate = memo(function Gate(props: Context) {
         .catch(() => false);
       if (abort.signal.aborted) return;
       allow(ok);
+      answered(true);
       if (reveal || !ok) show(ok);
     },
     [owner],
@@ -116,7 +120,14 @@ const Gate = memo(function Gate(props: Context) {
       window.removeEventListener("online", retry);
     };
   }, [verify]);
-  if (!allowed) return null;
+  if (!allowed)
+    return asked && developmentBuild() ? (
+      <AskButton
+        off
+        hint="Ask unavailable · Retry"
+        onClick={() => void verify(true)}
+      />
+    ) : null;
   return (
     <Chat
       {...props}

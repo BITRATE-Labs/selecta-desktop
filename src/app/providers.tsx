@@ -1,4 +1,5 @@
 import { Suspense, lazy } from "react";
+import { Empty } from "../empty";
 import { type Song, type Side, type Snapshot, type Library } from "../api";
 import { type EntryPoint } from "../beatport";
 import { Selecta } from "../selecta";
@@ -70,7 +71,9 @@ export function ProviderDialogs({
         libraryHost &&
         (BrowserCloud ? (
           <SelectaSurface host={libraryHost} close={close} signIn={false}>
-            <Suspense fallback={<p role="status">Opening Cloud…</p>}>
+            <Suspense
+              fallback={<Empty state="busy" name="Opening Selecta Cloud…" />}
+            >
               <BrowserCloud close={close} />
             </Suspense>
           </SelectaSurface>

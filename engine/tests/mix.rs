@@ -369,12 +369,16 @@ fn ejecting_a_long_track_does_not_hold_the_sound_up_to_free_it() {
         let mut data = Some(sound());
         here = here.min(time(&mut || drop(data.take())));
         let mut mix = Mixer::default();
-        mix.clips[0] = Some(Arc::new(Clip::new(Id([7; 32]), sound())));
+        let clip = Clip::new(Id([7; 32]), sound());
+        mix.board.decks[0].id = clip.id;
+        mix.board.decks[0].length = clip.frames();
+        mix.board.decks[0].owner = Some(Actor::Solo);
+        mix.clips[0] = Some(Arc::new(clip));
         let event = Event {
             at: 0,
             seq: 1,
             who: Actor::Solo,
-            change: Change::new(0, Op::Unload, 0.),
+            change: Change::new(0, Op::Unload, 0.).on(&mix.board.decks[0]),
             board: Board::default(),
         };
         mix.queue(Prepared {

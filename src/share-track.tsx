@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Empty, Failed } from "./empty";
 import { send, type Song } from "./api";
 import type { Room } from "./desk-snapshot";
 import { creditOf } from "./display-credits";
@@ -133,24 +134,21 @@ function SignIn({
       <div className="shareTrack selecta" data-agent-secret="">
         <Credit song={song} />
         {session.problem ? (
-          <div role="alert">
-            {session.problem}{" "}
-            <button onClick={session.reload}>Try again</button>
-          </div>
+          <Failed problem={session.problem} retry={session.reload} />
         ) : state && sharingSession(state).signInToShare ? (
           <SelectaSignIn
+            plain
             state={state}
             warn={warn}
-            intro="Sign in to choose a friend. You’ll confirm before sharing."
+            problem={problem}
             update={(next) => {
               approved.current = next.configured;
               session.put(next);
             }}
           />
         ) : (
-          <div role="status">Checking account…</div>
+          <Empty state="busy" name="Checking account…" />
         )}
-        {problem && <div role="alert">{problem}</div>}
       </div>
     </Pop>
   );
@@ -638,11 +636,11 @@ function Recipients({ state, room }: { state: Sharing; room?: Room }) {
         </section>
       )}
       {!link && !guests.length && !friends.length && !problem && copy && (
-        <small>
-          {filter
-            ? "No matches"
-            : "Paste a Selecta friend link to choose someone."}
-        </small>
+        <Empty
+          small
+          icon="people"
+          name={filter ? "No matches" : "No friends yet"}
+        />
       )}
     </>
   );

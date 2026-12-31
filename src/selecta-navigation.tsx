@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { SignOut } from "./sign-out";
 import { useMemo } from "react";
 import type { Library } from "./api";
@@ -132,6 +133,7 @@ export function PlaylistNav(props: Navigation) {
     showPanel,
     back,
   } = props;
+  if (kind === "groups" && groups && !groups.rows.length) return null;
   if (kind === "groups" && groups && !selected)
     return (
       <>
@@ -151,7 +153,6 @@ export function PlaylistNav(props: Navigation) {
                 {g.closed && <small>Closed</small>}
               </button>
             ))}
-            {!groups.rows.length && <p>No groups yet</p>}
             {groups.cursor && (
               <button disabled={busy} onClick={() => browse("groups", true)}>
                 Load more
@@ -226,14 +227,16 @@ function PlaylistRows({
   );
   return (
     <>
-      <input
-        type="search"
-        aria-label="Search playlists"
-        data-id="selecta-search"
-        value={filter}
-        onChange={(e) => search(e.target.value)}
-        placeholder="Search playlists"
-      />
+      {(listed.length > 0 || page.cursor) && (
+        <input
+          type="search"
+          aria-label="Search playlists"
+          data-id="selecta-search"
+          value={filter}
+          onChange={(e) => search(e.target.value)}
+          placeholder="Search playlists"
+        />
+      )}
       <div className="selPages">
         {visible.map((item, i) => {
           const key = linked.get(item.id);
@@ -273,9 +276,19 @@ function PlaylistRows({
           <p role="status">Searching…</p>
         ) : (
           !visible.length &&
-          !(filter.trim() && page.cursor) && (
-            <p>{listed.length ? "No matches" : "No playlists"}</p>
-          )
+          !(filter.trim() && page.cursor) &&
+          (listed.length ? (
+            <Empty icon="search" name="No matches">
+              <button onClick={() => search("")}>Clear search</button>
+            </Empty>
+          ) : (
+            <Empty
+              icon="playlist"
+              name={
+                kind === "shared" ? "No shared playlists" : "No playlists yet"
+              }
+            />
+          ))
         )}
         {!searching &&
           page.cursor &&

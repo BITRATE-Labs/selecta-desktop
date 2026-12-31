@@ -5,11 +5,7 @@ import { URL } from "node:url";
 import { parseLayout } from "../src/stage-layout.ts";
 import { lastTrack } from "../src/stage-last-track.ts";
 import { streamLayout } from "../src/stream-layout.ts";
-import {
-  scenePreset,
-  sceneControls,
-  sceneLayers,
-} from "../src/visual-scenes.ts";
+import { sceneControls, sceneLayers } from "../src/visual-scenes.ts";
 import { addRoomCode, isolate } from "../src/visual-geometry.ts";
 import { indexLayers, layerSelection } from "../src/visual-layout-selection.ts";
 import { exportLayout, readLayout } from "../src/visual-exchange.ts";
@@ -55,7 +51,7 @@ function setup(draft, logo, available = true) {
     },
   };
 }
-test("Live restores the existing layout, including faders and individual hidden waves", () => {
+test("all waveforms come back as they were, including faders and individual hidden waves", () => {
   const wave = streamLayout.zones.find((z) => z.content === "waveform");
   const draft = {
     ...streamLayout,
@@ -70,20 +66,21 @@ test("Live restores the existing layout, including faders and individual hidden 
   desk.scene.toggle("ticker", true);
   desk.scene.toggle("logo", true);
   desk.scene.toggle("room", true);
-  desk.scene.apply("starting-soon");
+  desk.scene.toggle("waveforms", false);
+  desk.scene.toggle("startingSoon", true);
   assert.deepEqual(desk.scene.visible, {
     room: true,
     waveforms: false,
-    djs: false,
+    djs: true,
     logo: true,
-    ticker: false,
+    ticker: true,
     startingSoon: true,
   });
-  assert.equal(desk.scene.preset, "starting-soon");
   const saved = snapshot(desk.draft, "simple");
   assert.equal(JSON.stringify(saved).includes("example.svg"), false);
   assert.equal(JSON.stringify(saved).includes("preview"), false);
-  desk.scene.apply("live");
+  desk.scene.toggle("waveforms", true);
+  desk.scene.toggle("startingSoon", false);
   assert.deepEqual(desk.scene.visible, {
     room: true,
     waveforms: true,
@@ -93,7 +90,6 @@ test("Live restores the existing layout, including faders and individual hidden 
     startingSoon: false,
   });
   assert.deepEqual(desk.draft.zones.slice(0, draft.zones.length), draft.zones);
-  assert.deepEqual(scenePreset(saved, "live"), desk.draft);
   assert.deepEqual(sceneTargets(desk.draft), ["Visual"]);
   assert.equal(JSON.stringify(draft), old);
   const imported = readLayout(exportLayout(saved), saved.size).layout;
@@ -102,11 +98,6 @@ test("Live restores the existing layout, including faders and individual hidden 
     undefined,
     "a shared layout cannot enable a local logo",
   );
-  assert.ok(setup(scenePreset(imported, "live")).scene.visible.ticker);
-  desk.scene.toggle("ticker", false);
-  desk.scene.apply("starting-soon");
-  desk.scene.apply("live");
-  assert.equal(desk.scene.visible.ticker, false, "respect a deliberate Off");
 });
 
 test("DJs show on every stream until the DJ hides them", () => {
@@ -137,14 +128,9 @@ test("DJs show on every stream until the DJ hides them", () => {
     plain.scene.toggle("djs", true);
     assert.ok(shown(plain.draft), venue);
   }
-  const intro = setup(older);
-  intro.scene.apply("starting-soon");
-  assert.ok(!shown(intro.draft));
-  intro.scene.apply("live");
-  assert.ok(shown(intro.draft));
 });
 
-test("scene presets never grant a room invitation and every switch is independent", () => {
+test("no switch grants a room invitation and every one is independent", () => {
   const desk = setup(fixture("simple"));
   const keys = Object.keys(desk.scene.visible);
   for (let n = 0; n < 2; n++)
@@ -164,10 +150,7 @@ test("scene presets never grant a room invitation and every switch is independen
   const locked = setup(streamLayout, undefined, false);
   locked.scene.toggle("room", true);
   assert.equal(locked.draft, streamLayout);
-  for (const name of ["starting-soon", "live"]) {
-    locked.scene.apply(name);
-    assert.equal(locked.scene.visible.room, false);
-  }
+  assert.equal(locked.scene.visible.room, false);
 });
 
 test("scene redraws reuse the layers but read current logo and stream consent", () => {
@@ -175,16 +158,14 @@ test("scene redraws reuse the layers but read current logo and stream consent", 
   const desk = setup(streamLayout, logo);
   const layers = sceneLayers(desk.draft);
   assert.equal(desk.scene.visible.logo, false);
-  desk.scene.apply("live");
   desk.scene.toggle("room", true);
   logo.on = true;
   assert.equal(desk.scene.visible.logo, true);
   assert.equal(desk.scene.visible.room, true);
   assert.equal(sceneLayers(desk.draft), layers);
   assert.deepEqual(desk.actions, ["stop", "enable"]);
-  desk.scene.apply("starting-soon");
+  desk.scene.toggle("waveforms", false);
   assert.notEqual(sceneLayers(desk.draft), layers);
-  assert.equal(sceneLayers(desk.draft).soloCredit, false);
   assert.equal(layers.soloCredit, true);
   assert.equal(setup(streamLayout).scene.visible.room, false);
 });
@@ -193,7 +174,7 @@ test("hidden layers keep their names and inspection order after a save", () => {
   const desk = setup(addRoomCode(streamLayout));
   desk.scene.toggle("room", false);
   desk.scene.toggle("ticker", true);
-  desk.scene.apply("starting-soon");
+  desk.scene.toggle("ticker", false);
   const saved = snapshot(desk.draft, "simple");
   const index = indexLayers(saved);
   const selected = layerSelection(index, ["LastTrack", "gone", "RoomCode"]);
@@ -208,6 +189,14 @@ test("hidden layers keep their names and inspection order after a save", () => {
   assert.equal(reopened.scene.visible.room, true);
   assert.equal(reopened.scene.visible.ticker, false);
   assert.equal(saved.zones.find((z) => z.id === "RoomCode").bypassed, true);
+});
+
+test("a message is a layer with its own words", () => {
+  const desk = setup(fixture("simple"));
+  desk.scene.toggle("startingSoon", true);
+  const [layer] = desk.draft.zones.slice(-1);
+  assert.equal(layerName(layer), "Starting soon");
+  assert.equal(layerName({ ...layer, text: "Back at ten" }), "Back at ten");
 });
 
 test("packed overlays stay on the front display and leave lighting in its own strip", () => {
@@ -242,7 +231,7 @@ test("a full layout reports the limit without hiding other layers", () => {
   }));
   const full = { ...streamLayout, zones };
   const desk = setup(full);
-  desk.scene.apply("starting-soon");
+  desk.scene.toggle("startingSoon", true);
   assert.match(desk.error, /Remove a layer/);
   assert.equal(desk.draft, full);
 });
