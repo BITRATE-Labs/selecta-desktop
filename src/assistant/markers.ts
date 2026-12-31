@@ -1,10 +1,26 @@
-import { offerUndo, send, type Deck, type Song } from "../api";
-import { shiftMarkers, trackOverrides } from "../anatomy-edits";
-import { phraseDraft, revisePhrase, saveMarkers } from "../marker-actions";
+import {
+  offerUndo,
+  send,
+  type Deck,
+  type PhraseMarker,
+  type Song,
+} from "../api";
+import { sectionAt, sections } from "../anatomy";
+import { trackOverrides } from "../anatomy-edits";
+import { phraseDraft, saveMarkers } from "../marker-actions";
 import { exactId } from "../rekordbox";
 import { landmarks } from "../smart-snap";
-import { markerChange, placeDrop, windows, type AnalysisFile } from "./audio";
 import {
+  applyEdit,
+  markerChange,
+  placeDrop,
+  windows,
+  type AnalysisFile,
+  type MarkerEdit,
+} from "./audio";
+import { leftover } from "./marker-move";
+import {
+  Guidance,
   hz,
   only,
   requireThat,
@@ -121,7 +137,7 @@ async function listen(
     lines: [
       nameOf(song),
       ...ranges,
-      "Always allow also covers future excerpts on this account. Turn Audio off to ask again.",
+      "Always allow also covers later requests to listen. Change it in Settings, Privacy.",
     ],
   });
   requireThat(
@@ -168,13 +184,6 @@ function verifyMarkers(file: AnalysisFile, a: Args, heard: WindowSpec[]) {
   return { result: { reviewed: reviews.map((r) => r.at) }, reviews };
 }
 
-type Placement = ReturnType<typeof placeDrop>;
-type Edit = Placement | ReturnType<typeof markerChange>;
-
-function dropPlacement(edit: Edit) {
-  return "keep" in edit ? edit : undefined;
-}
-
 function startDraft({ song, deck }: AnalysisFile) {
   requireThat(
     !song.phraseReadOnly &&
@@ -188,139 +197,200 @@ function startDraft({ song, deck }: AnalysisFile) {
 }
 
 type Draft = ReturnType<typeof phraseDraft>;
-function reviseDraft({ song, deck }: AnalysisFile, draft: Draft, edit: Edit) {
-  const placement = dropPlacement(edit);
-  const { row, next, primary } = edit;
-  let base = draft;
-  if (placement?.from != null) {
-    const { prior, keep, from } = placement;
-    const original = prior ?? {
-      at: from,
-      kind: "drop" as const,
-      origin: "manual" as const,
-    };
-    base = revisePhrase(draft, prior, keep ? original : undefined);
-  }
-  let change = revisePhrase(base, row, next, primary);
-  if (row && next && row.at !== next.at) {
-    const rows = song.phrases ?? [];
-    const shifted = shiftMarkers(
-      draft,
-      rows,
-      rows.indexOf(row),
-      next.at,
-      deck.length,
-      "one",
-    );
-    requireThat(shifted, "Keep this marker between the adjacent sections.");
-    change = revisePhrase(shifted, { ...row, at: next.at }, next, primary);
-  }
-  return change;
-}
-
 function editPrompt(
   song: Song,
-  edit: Edit,
+  edit: MarkerEdit,
   draft: Draft,
   change: Draft,
+  bulk: boolean,
 ): Consent {
   const { row, next, title, evidence } = edit;
-  const placement = dropPlacement(edit);
   const lines = [nameOf(song), evidence].filter(Boolean);
+  if (edit.action === "move")
+    for (const p of edit.cleared)
+      lines.push(`Clears the ${p.kind} at ${seconds(p.at)}s.`);
   if (row?.bass_at != null && row.bass_at !== next?.bass_at)
     lines.push(
       next?.bass_at != null
         ? `Bass moves to ${seconds(next.bass_at)}s`
         : "This removes the bass marker too.",
     );
-  if (!placement && change.primary !== draft.primary)
+  if (change.primary !== draft.primary)
     lines.push(
       change.primary == null
         ? "Clear the primary drop."
         : "Set this as the primary drop.",
     );
-  const removing = !next || (placement?.from != null && !placement.keep);
-  return { kind: removing ? "delete" : "change", title, lines };
+  return { kind: bulk ? "delete" : "change", title, lines };
 }
 
-function verifyEdit(edited: AnalysisFile, edit: Edit) {
+const has = (file: AnalysisFile, p?: PhraseMarker) =>
+  !!p && !!file.song.phrases?.some((q) => q.at === p.at && q.kind === p.kind);
+
+/** What the track says now, in the sections the DJ sees. */
+function sectionsNow({ song, deck }: AnalysisFile, around: number[]) {
+  const parts = sections(
+    song.phrases ?? [],
+    deck.length,
+    (60 * hz) / deck.marks.bpm,
+  );
+  const seen = new Set(
+    around.flatMap((at) => [sectionAt(parts, at), sectionAt(parts, at - 1)]),
+  );
+  return [...new Map([...seen].map((p) => [p?.start, p])).values()]
+    .filter((p) => p !== undefined)
+    .sort((a, b) => a.start - b.start)
+    .map(({ name, start, end, of }) => ({
+      section: name,
+      from: seconds(start),
+      to: seconds(end),
+      phrases: of,
+    }));
+}
+
+/** Read the markers again and judge the edit by what is there. */
+function outcome(edited: AnalysisFile, edit: MarkerEdit) {
   const { row, next, primary } = edit;
-  const placement = dropPlacement(edit);
-  const changed = edited.song.phrases?.find(
-    (p) => next && p.at === next.at && p.kind === next.kind,
-  );
-  const hasOriginal =
-    placement?.from != null &&
-    edited.song.phrases?.some(
-      (p) => p.at === placement.from && p.kind === "drop",
-    );
-  requireThat(
-    (next
-      ? changed
-      : !edited.song.phrases?.some(
-          (p) => p.at === row?.at && p.kind === row?.kind,
-        )) &&
-      (!primary || edited.song.primary_drop === next?.at) &&
-      (placement?.from == null || !!hasOriginal === placement.keep),
-    "The saved markers differ from the requested edit. Check the track or use Undo.",
-  );
-  return { changed, hasOriginal };
-}
-
-function savedMarker(song: Song, edited: AnalysisFile, edit: Edit) {
-  const { title, reviewed, evidence } = edit;
-  const placement = dropPlacement(edit);
-  const { changed, hasOriginal } = verifyEdit(edited, edit);
-  const savedEdit = receipt(title + " · " + nameOf(song));
+  const gone =
+    edit.action === "move"
+      ? [row, ...edit.cleared]
+      : edit.action === "remove"
+        ? [row]
+        : [];
+  const problems = [
+    next && !has(edited, next) && `no ${next.kind} at ${seconds(next.at)}s`,
+    ...gone.map(
+      (p) =>
+        has(edited, p) &&
+        p!.at !== next?.at &&
+        `still a ${p!.kind} at ${seconds(p!.at)}s`,
+    ),
+    primary &&
+      edited.song.primary_drop !== next?.at &&
+      "a different primary drop",
+  ].filter((x) => typeof x === "string");
+  const points = [row?.at, next?.at].filter((at) => at !== undefined);
   return {
-    ...savedEdit,
-    result: {
-      ...savedEdit.result,
-      saved: true,
-      ...(placement && {
-        previousPrimaryDrop:
-          placement.from == null ? undefined : seconds(placement.from),
-        savedPrimaryDrop: seconds(placement.next.at),
-        originalKept: !!hasOriginal,
-        reusedMarker: placement.row?.kind,
-      }),
+    problems,
+    now: {
+      primaryDrop:
+        edited.song.primary_drop == null
+          ? undefined
+          : seconds(edited.song.primary_drop),
+      sections: sectionsNow(edited, points),
     },
-    reviews:
-      changed && reviewed ? [finding(edited, changed, evidence)] : undefined,
   };
 }
 
-function undoMarker(
-  desk: Desk,
-  edited: AnalysisFile,
-  title: string,
-  draft: Draft,
-  change: Draft,
-) {
-  const id = edited.song.id;
-  const saved = revision(edited);
-  offerUndo({
-    text: title,
-    undo: async () => {
-      const fresh = await send<
-        { deck: Deck } & Pick<Song, "phrases" | "primary_drop">
-      >("analysis", { id, library: true });
-      const now = { deck: fresh.deck, song: { ...edited.song, ...fresh } };
-      requireThat(revision(now) === saved, stale);
-      await saveMarkers(edited.song, now.deck, 0, true, change, draft, true);
-      await desk.read().reload();
+function savedMarker(song: Song, edited: AnalysisFile, edit: MarkerEdit) {
+  const { problems, now } = outcome(edited, edit);
+  if (problems.length)
+    throw new Guidance(
+      "Saved, but the track now has " +
+        problems.join(" and ") +
+        ". It has a primary drop at " +
+        (now.primaryDrop ?? "no point") +
+        "s. Tell the DJ what is there now.",
+    );
+  const saved = receipt(edit.title + " · " + nameOf(song));
+  const { next, reviewed, evidence } = edit;
+  return {
+    ...saved,
+    result: {
+      ...saved.result,
+      saved: true,
+      ...(edit.action === "move" && {
+        moved: {
+          kind: edit.next.kind,
+          from: seconds(edit.from),
+          to: seconds(edit.next.at),
+          beats: edit.beats,
+        },
+        oldPoint: leftover(edit, edit.row)
+          ? "now a plain phrase line in the section before or after"
+          : "gone",
+      }),
+      now,
     },
-  });
+    reviews: next && reviewed ? [finding(edited, next, evidence)] : undefined,
+  };
 }
+
+// Edits Ask made, one entry per request. Undo puts back everything that
+// request changed, also after the toast is gone.
+type Touched = { song: Song; before: Draft; rows: string; saved: string };
+type Step = Map<string, Touched>;
+const steps: Step[] = [];
+const rowsOf = (song: Pick<Song, "phrases" | "primary_drop">) =>
+  JSON.stringify([song.phrases, song.primary_drop ?? null]);
+
+async function readAgain(song: Song): Promise<AnalysisFile> {
+  const fresh = await send<
+    { deck: Deck } & Pick<Song, "phrases" | "primary_drop">
+  >("analysis", { id: song.id, library: true });
+  return { deck: fresh.deck, song: { ...song, ...fresh } };
+}
+async function restore(desk: Desk, step: Step) {
+  const now = new Map<string, AnalysisFile>();
+  for (const [id, { song, saved }] of step) {
+    const file = await readAgain(song);
+    requireThat(revision(file) === saved, stale);
+    now.set(id, file);
+  }
+  for (const [id, { song, before, rows }] of step) {
+    const file = now.get(id)!;
+    await saveMarkers(song, file.deck, 0, true, before, before, true);
+    requireThat(
+      rowsOf((await readAgain(song)).song) === rows,
+      "Undo saved, but the markers differ from before. Check the track.",
+    );
+  }
+  const at = steps.indexOf(step);
+  if (at >= 0) steps.splice(at, 1);
+  await desk.read().reload();
+}
+export const lastStep = () => steps.at(-1);
+
+async function undoLast(desk: Desk, a: Args, approve: Approval) {
+  // One request can cover several tracks, and Undo takes all of it.
+  only(a, "action track");
+  const step = lastStep();
+  requireThat(step, "There is no marker edit of mine to undo.");
+  const names = [...step.values()].map(({ song }) => nameOf(song));
+  await approve({ kind: "change", title: "Undo marker edits", lines: names });
+  requireThat(step === lastStep(), stale);
+  await restore(desk, step);
+  await refresh(desk);
+  return receipt("Undid marker edits · " + names.join(", "));
+}
+
+// Clearing a track marker by marker is a bulk edit, however it is asked.
+const freeRemovals = 2;
 
 export function markerTools(desk: Desk) {
   const inspected = new Map<string, string>();
+  const step: Step = new Map();
+  let removals = 0;
+  function keep(file: AnalysisFile, before: Draft, edited: AnalysisFile) {
+    const { id } = file.song;
+    const first = step.get(id);
+    step.set(id, {
+      song: edited.song,
+      before: first?.before ?? before,
+      rows: first?.rows ?? rowsOf(file.song),
+      saved: revision(edited),
+    });
+    if (!steps.includes(step)) steps.push(step);
+    if (steps.length > 20) steps.shift();
+  }
   return async (
     tool: string,
     a: Args,
     approve: Approval,
     heard: WindowSpec[],
   ) => {
+    if (tool === "marker" && a.action === "undo")
+      return undoLast(desk, a, approve);
     const file = await analysis(desk, a.track);
     const { song, deck } = file;
     const { id } = song;
@@ -339,24 +409,17 @@ export function markerTools(desk: Desk) {
     if (tool === "verify_markers") return verifyMarkers(file, a, heard);
     const edit =
       tool === "set_drop" ? placeDrop(file, a) : markerChange(file, a, heard);
-    const { action, row, evidence, title } = edit;
-    if (action === "verify")
+    if (edit.action === "unchanged")
+      return { result: { unchanged: true, primaryDrop: seconds(edit.at) } };
+    if (edit.action === "verify")
       return {
-        result: { reviewed: seconds(row!.at) },
-        reviews: [finding(file, row!, evidence)],
+        result: { reviewed: seconds(edit.row!.at) },
+        reviews: [finding(file, edit.row!, edit.evidence)],
       };
     const draft = startDraft(file);
-    if (
-      "prior" in edit &&
-      edit.from == null &&
-      edit.prior &&
-      song.primary_drop === edit.next.at
-    )
-      return {
-        result: { unchanged: true, primaryDrop: seconds(edit.prior.at) },
-      };
-    const change = reviseDraft(file, draft, edit);
-    await approve(editPrompt(song, edit, draft, change));
+    const change = applyEdit(draft, edit);
+    const bulk = edit.action === "remove" && ++removals > freeRemovals;
+    await approve(editPrompt(song, edit, draft, change, bulk));
     requireThat(
       revision(await analysis(desk, a.track)) === revision(file),
       stale,
@@ -364,8 +427,13 @@ export function markerTools(desk: Desk) {
     await saveMarkers(song, deck, 0, true, draft, change);
     await refresh(desk);
     const edited = await analysis(desk, a.track);
-    inspected.delete(id);
-    undoMarker(desk, edited, title, draft, change);
+    // Later edits in this request work from what was just saved.
+    inspected.set(id, revision(edited));
+    keep(file, draft, edited);
+    offerUndo({
+      text: step.size > 1 || removals > 1 ? "Changed markers" : edit.title,
+      undo: () => restore(desk, step),
+    });
     return savedMarker(song, edited, edit);
   };
 }

@@ -33,33 +33,35 @@ impl Progress {
     }
 }
 
+/// What must be free before the next section starts.
+fn start_mib(open: bool) -> u64 {
+    PREPARE_MIB - if open { HELD_MIB } else { 0 }
+}
+
 impl Track {
     fn refresh(
         &mut self,
         c: &Clip,
         at: usize,
         disk: Option<Vec<usize>>,
-        ready: Vec<Span>,
         strained: bool,
         busy: bool,
+        open: bool,
     ) -> Option<Span> {
         if let Some(pages) = disk {
             self.disk = pages;
             self.checked = true;
         }
         self.disk.retain(|&i| !c.detail_ready(i));
+        self.show_ready(c);
         let p = &mut self.progress;
-        if p.ready != ready {
-            p.vocals = c.vocal_ranges();
-        }
-        p.ready = ready;
         if p.active.is_none()
             && matches!(p.ready.as_slice(), [span] if span.from == 0 && span.until as usize == c.detail_len())
         {
             p.preparing = false;
         }
         p.paused = p.preparing && strained;
-        p.waiting = p.preparing && !busy && !preload::headroom(PREPARE_MIB);
+        p.waiting = p.preparing && !busy && !preload::headroom(start_mib(open));
         p.waiting_audio = p.still_waiting(c, at);
         if p.enabled {
             p.ready.iter().copied().find(|s| s.has(at))
@@ -154,14 +156,14 @@ impl Scan<'_> {
         };
         // No file operation or large copy holds a UI, session or audio lock.
         let disk = read.then(|| files(&self.desk.root, c));
-        let ready = c.detail_ranges();
         let at = focus(d);
         let (auto, enabled) = self.desk.stem_defaults(c, self.solo);
         let mut st = self.desk.stems.state.lock();
         let busy = st.busy || st.paused;
+        let open = st.open;
         let job = &mut st.tracks[i];
         job.update(d, c, auto, enabled);
-        let area = job.refresh(c, at, disk, ready, self.strained, busy);
+        let area = job.refresh(c, at, disk, self.strained, busy, open);
         if !self.solo {
             self.notify_room(i, d, c, job.progress.enabled);
         } else if let Some(change) = job.detail_change(i, d, area) {
@@ -313,10 +315,10 @@ mod tests {
         job.progress.preparing = true;
         job.progress.waiting_audio = true;
         clip.publish(0, vec![[0.; 2]; PAGE].into())?;
-        job.refresh(&clip, 0, None, vec![], false, true);
+        job.refresh(&clip, 0, None, false, true, false);
         assert!(job.progress.waiting_audio);
         clip.publish(1, vec![[0.; 2]; 1].into())?;
-        job.refresh(&clip, 0, None, vec![], false, true);
+        job.refresh(&clip, 0, None, false, true, false);
         assert!(!job.progress.waiting_audio);
         assert!(job.progress.preparing && job.progress.active.is_none());
         assert!(!job.wants_worker(true));

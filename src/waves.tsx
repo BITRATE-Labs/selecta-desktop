@@ -1,5 +1,6 @@
 import { creditOf } from "./display-credits";
-import { TrackHandle } from "./track-handle";
+import { here } from "./crate";
+import { OpenDeck, TrackHandle } from "./track-handle";
 import { SnapLine, type OverviewPointer } from "./snap-line";
 import type { DetailCalls } from "./call-positions";
 import { defaultValue } from "./settings-values";
@@ -203,7 +204,7 @@ function useWaveHint<T>(
       return;
     }
     const [name, ...lines] = nearest.hint.split("\n");
-    const heading = name + " · " + clock(nearest.at, true);
+    const heading = name + " · " + clock(nearest.at);
     const body = lines.join("\n");
     show({
       notes,
@@ -293,6 +294,7 @@ export function Wave({
   const node = useRef<HTMLDivElement>(null);
   const snapPointer = useRef<OverviewPointer>(null);
   const openCueMenu = useContext(OpenCueMenu);
+  const openDeck = useContext(OpenDeck);
   const startPos = useRef(0);
   const screen = useRef<Screen | null>(null);
   const [calls, setCalls] = useState<DetailCalls>();
@@ -740,6 +742,8 @@ export function Wave({
       }}
       onWheel={() => show(undefined)}
       onContextMenu={(e) => {
+        if (openDeck && (e.target as Element).closest(".waveIdentity"))
+          return openDeck({ deck: i, at: here(e) });
         if (
           !openCueMenu ||
           readonly ||

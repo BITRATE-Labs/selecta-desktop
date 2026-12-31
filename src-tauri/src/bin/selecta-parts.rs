@@ -48,10 +48,10 @@ fn session(model: &Path, automatic: bool) -> Result<Session> {
     let session = Session::builder()?
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Disable)
         .map_err(|e| anyhow::anyhow!("{e}"))?
-        // A long-lived arena or memory-pattern plan keeps the model's
-        // largest intermediate tensors committed between windows. Let
-        // the OS reuse that space for the decks and graphics instead.
-        .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+        // Asking Windows for fresh pages for every tensor costs as much time
+        // as the model. An arena reuses them, for about 150 MiB more. A
+        // memory-pattern plan would double that memory and gain nothing.
+        .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(true).build()])
         .map_err(|e| anyhow::anyhow!("{e}"))?
         .with_memory_pattern(false)
         .map_err(|e| anyhow::anyhow!("{e}"))?

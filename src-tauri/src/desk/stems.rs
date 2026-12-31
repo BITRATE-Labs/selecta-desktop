@@ -21,6 +21,8 @@ mod schedule;
 // room for live audio and the OS, even if a different application starts.
 const PREPARE_MIB: u64 = 2048;
 const ABORT_MIB: u64 = 768;
+// A helper keeps its memory between sections, so free memory excludes it.
+const HELD_MIB: u64 = 1024;
 // Bound resident memory for stem preparation. This is separate from the
 // standard 90-minute limit for playback.
 const LONGEST: usize = RATE as usize * 60 * 20;
@@ -243,6 +245,13 @@ struct Track {
     manual: bool,
 }
 impl Track {
+    fn show_ready(&mut self, clip: &Clip) {
+        let ready = clip.detail_ranges();
+        if self.progress.ready != ready {
+            self.progress.vocals = clip.vocal_ranges();
+            self.progress.ready = ready;
+        }
+    }
     fn matches(&self, d: Deck, c: &Arc<Clip>) -> bool {
         self.progress.id == d.id
             && self.progress.rev == d.rev
@@ -273,6 +282,8 @@ struct State {
     /// Hold new estimates for this session. Cached audio stays available.
     paused: bool,
     busy: bool,
+    /// A helper process holds its memory.
+    open: bool,
     running: Option<Running>,
     activity: activity::Meter,
 }
@@ -398,7 +409,9 @@ impl Task {
         if !self.matches(job) {
             return;
         }
+        // Together, so the section never looks empty in between.
         job.progress.active = None;
+        job.show_ready(&self.clip);
         if cancelled || !job.progress.preparing || matches!(result, Ok(Section::Deferred)) {
             return;
         }
@@ -648,7 +661,9 @@ impl Desk {
                         Ok(t) => t,
                         Err(RecvTimeoutError::Timeout) => {
                             worker = None;
-
+                            if let Some(desk) = target.upgrade() {
+                                desk.stems.state.lock().open = false;
+                            }
                             continue;
                         }
                         Err(RecvTimeoutError::Disconnected) => break,
@@ -662,10 +677,15 @@ impl Desk {
                         worker = None
                     }
                     let Some(desk) = target.upgrade() else { break };
-                    if matches!(result, Ok(Section::Saved)) && !t.clip.remote() {
+                    let saved = matches!(result, Ok(Section::Saved));
+                    {
+                        let mut state = desk.stems.state.lock();
+                        state.open = worker.is_some();
+                        t.finish(&mut state, result, cancelled);
+                    }
+                    if saved && !t.clip.remote() {
                         desk.trim_stems(false);
                     }
-                    t.finish(&mut desk.stems.state.lock(), result, cancelled);
                 }
             })?;
         thread::Builder::new()

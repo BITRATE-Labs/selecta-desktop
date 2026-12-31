@@ -4,13 +4,14 @@ import type { Board, Loading, Snapshot } from "./api";
 // still needs every cue, button, beat and control change, plus occasional
 // position refreshes for countdowns and accessibility values.
 const hz = 48000;
-function panel(board?: Board) {
+function panel(board?: Board, sounding = board) {
   if (!board) return;
   return {
     ...board,
     beat_fx: board.beat_fx && { ...board.beat_fx, elapsed: 0 },
-    decks: board.decks.map((d) =>
-      d.playing || d.holding
+    // A deck about to stop still moves in the plan.
+    decks: board.decks.map((d, i) =>
+      d.playing || d.holding || sounding?.decks[i].playing
         ? {
             ...d,
             pos: [
@@ -115,7 +116,7 @@ export class DeskRefresh {
           wait: null,
           drop: null,
           view: { phones: view.phones, board: panel(view.board) },
-          plan: panel(x.plan),
+          plan: panel(x.plan, view.board),
           record: record && [
             Math.floor(record[0] / hz),
             record[1],

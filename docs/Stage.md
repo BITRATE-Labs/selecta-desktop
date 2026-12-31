@@ -1,25 +1,39 @@
 # Stage
 
-Open **Visuals** to choose what the audience sees. You can stream the picture and master mix straight to VRCDN, send the picture to OBS, or do both.
+Open **Visuals** to choose what the audience sees. You can stream the picture and master mix straight to VRCDN, Twitch, YouTube, Kick or your own server, send the picture to OBS, or do both.
 
-## Stream to VRCDN
+## Go live
 
-1. Open **Visuals → VRCDN**. Give the profile a name and paste your stream key. Choose **Full frame** or **Orbit** under **Picture**, then **Save profile**. Choose **New** to save another destination.
+1. Open **Visuals → Stream**. Once you have a profile, the button carries the name of its service. Give the profile a name, choose the **Service** and paste your stream key. **Add service** sends the same show to another one at the same time. Choose **Full frame** or **Orbit** under **Picture**, then **Save profile**. Choose **New** for another profile.
 2. Check the live picture, including any webcam or window capture. Check the master mix. The stream includes master effects. Speaker volume, headphone cue and local EQ stay on your computer.
 3. Pick the profile, choose **Go live…** and check the name before you confirm **Go live**. The panel shows the audio rate, time live and total send rate. Open **Stream health** to check for missing audio, dropped frames or reconnects.
-4. Choose **Stop VRCDN** to end the stream. Stop before switching profiles or closing Selecta. The app never starts a stream just because you opened it.
+4. Choose **Stop** to end the stream on every service in the profile. Stop before switching profiles or closing Selecta. The app never starts a stream just because you opened it.
 
-Windows protects saved profiles for your sign-in. VRCDN receives the stream key, picture and audio over unencrypted RTMP. Use a network you trust.
+| Service | Where the key is | Connection |
+| --- | --- | --- |
+| **VRCDN** | Your VRCDN account | RTMP, unencrypted |
+| **Twitch** | [Creator Dashboard → Settings → Stream](https://dashboard.twitch.tv/settings/stream) | RTMPS to the nearest ingest |
+| **YouTube** | [Live Control Room → Stream](https://www.youtube.com/live_dashboard) | RTMPS |
+| **Kick** | [Creator Dashboard → Channel → Stream URL and Key](https://help.kick.com/en/articles/7066931-how-to-stream-on-kick-com) | RTMPS. Compare the **Address** with the URL shown there |
+| **Custom server** | Whoever runs it | `rtmp://` or `rtmps://`, with the application, such as `rtmps://server/live`. Keep the key out of the address |
 
-New profiles use 720p at 30 fps and target 3,000 kbps for H.264 video. **Quality** also offers 2,500 or 3,500 kbps at 720p. Orbit adds 1080p at 5,000 kbps. Selecta requests a keyframe about once a second. The master uses 48 kHz stereo AAC at 320 kbps. If the Windows encoder declines that rate, Selecta tries 256 and then 192 kbps. The live panel shows the rate it accepted.
+Windows protects saved profiles for your sign-in. A saved key belongs to its service and address. Change either and Selecta asks for the key again. Over unencrypted RTMP, the key, picture and audio travel in the open. Use a network you trust. RTMPS checks the server's certificate before it sends the key.
 
-[VRCDN counts audio and video together](https://wiki.vrcdn.live/en/stream/troubleshooting). The default settings add up to 3,320 kbps before network overhead. The actual rate varies with the picture. If the connection struggles, lower the video rate before the next set.
+Selecta encodes once, however many services a profile has. Your upload carries a full stream for each: two services at 3,500 kbps need about 7,700 kbps. Each has its own connection. If one drops, Selecta keeps trying it while the others play on, and the title bar names it. A refused key stops only that service. To use a corrected key, stop the stream and edit the profile.
+
+**Links for VRChat.** On a PC use VRCDN's RTSPT link, `rtspt://stream.vrcdn.live/live/<name>`. Quest needs the MPEG-TS link, `https://stream.vrcdn.live/live/<name>.live.ts`. `<name>` is your stream's name at VRCDN, never the stream key. Keep the stream at 30 fps, also from OBS. [VRCDN recommends it](https://wiki.vrcdn.live/en/Known-Issues) because players drift when the stream runs far faster than the game.
+
+**Try Twitch without going live.** Add `?bandwidthtest=true` to the end of the key and go live. Your channel stays offline, and [Twitch Inspector](https://inspector.twitch.tv) shows [what arrives](https://dev.twitch.tv/docs/video-broadcast/). Paste the plain key before the show.
+
+New profiles use 720p at 30 fps. H.264 video targets 3,500 kbps, [as VRCDN recommends](https://wiki.vrcdn.live/en/stream/Getting-Started). **Quality** also offers 2,500 or 3,000 kbps at 720p. Orbit adds 1080p at 5,000 kbps. Selecta requests a keyframe every second with VRCDN, which requires it, and every two seconds otherwise. These values are in [stream-services.json](../src/stream-services.json). The master uses 48 kHz stereo AAC at 320 kbps. If the Windows encoder declines that rate, Selecta tries 256 and then 192 kbps. The live panel shows the rate it accepted.
+
+[VRCDN counts audio and video together](https://wiki.vrcdn.live/en/stream/troubleshooting). The defaults add up to 3,820 kbps before network overhead. The actual rate varies with the picture. If the connection struggles, lower the video rate before the next set.
 
 ## Send the same show to OBS
 
-In **Visuals → VRCDN**, turn on **Also send via Spout** for the selected layout. It also works with VRCDN off. Spout sends the picture only. Use **Selecta Sound** for the master in OBS and check that desktop audio does not duplicate it.
+In **Visuals → Stream**, turn on **Also send via Spout** for the selected layout. It also works with the stream off. Spout sends the picture only. Use **Selecta Sound** for the master in OBS and check that desktop audio does not duplicate it.
 
-Stopping VRCDN leaves Spout running. An OBS scene using the Spout source can keep it active even when **Also send via Spout** is off. Changing the Spout frame rate leaves the direct stream at 30 fps. To stream only through OBS, leave VRCDN off and start the stream in OBS.
+Stopping the stream leaves Spout running. An OBS scene using the Spout source can keep it active even when **Also send via Spout** is off. Changing the Spout frame rate leaves the direct stream at 30 fps. To stream only through OBS, leave this one off and start the stream in OBS.
 
 ## Spout or web page
 
@@ -158,6 +172,16 @@ Camera pictures are at most 1280 pixels wide, 30 a second. A webcam usually lags
 
 **Without Selecta's layer:** you can instead put a camera source in OBS under a transparent Stage. That gives full camera quality and OBS's own filters. It stays out of Preview and Take, does not move with the music, and keeps the camera from Selecta.
 
+## Who is on stage
+
+**Stream** shows a tile for every DJ in the room, or for you when you play alone. A DJ with a public logo on [VRDex](Connections.md#find-the-lineup-or-show-a-room-picture) gets the logo with the name below it, or the profile picture if there is no logo. Everyone else gets their name, large and in their own colour. Listeners never appear, and neither does a nickname you gave someone.
+
+The board has room for eight. With more DJs, those with a playing deck come first. The tiles stay where they are and only fade when the DJs change. A DJ whose connection drops keeps the tile for four seconds.
+
+**DJs** beside **Room link** in the scene switches hides the tiles or adds them to any other picture, Orbit's front screen included. In **Layout** they are the layer **DJs**, which you can move and resize.
+
+A logo can be wide, tall or square, with a clear or a flat background. Dark logos get a light tile. Selecta reads each one once and shows the name if that fails.
+
 ## Manual source setup
 
 For the web page, without Selecta's connection to OBS:
@@ -209,7 +233,7 @@ Each zone:
 | `rotate`                                 | Degrees about the zone's centre. At 90 or 270 the content is drawn at height × width, so a `waveform` with `rotate: 270` scrolls downward.                                                                           |
 | `flip`                                   | `"h"`, `"v"` or `"hv"`, for surfaces whose UVs are mirrored.                                                                                                                                                         |
 | `inset`                                  | Dark gutter inside the zone in pixels (default 6).                                                                                                                                                                   |
-| `content`                                | `deck`, `waveform`, `ring`, `clip`, `text`, `image`, `blank`. `shader` draws a live shader. `webcam` shows the DJ's camera. `show`, `spectrum`, `wash` and `mirror` draw music-driven graphics. `video` is reserved. |
+| `content`                                | `djs`, `deck`, `waveform`, `ring`, `clip`, `text`, `image`, `blank`. `shader` draws a live shader. `webcam` shows the DJ's camera. `show`, `spectrum`, `wash` and `mirror` draw music-driven graphics. `video` is reserved. |
 | `deck`                                   | `1`–`16`, `"loudest"` or `"loudest2"` (ranked by post-fader level, with a margin so zones do not flicker). A deck number beyond the decks in use draws a dim card.                                                   |
 | `beats`                                  | Waveform length in beats (`waveform` default 16, the strip in `deck` default 8).                                                                                                                                     |
 | `scroll`                                 | `waveform` only: `"left"` (default) or `"down"` (upright zone, music moving downward).                                                                                                                               |

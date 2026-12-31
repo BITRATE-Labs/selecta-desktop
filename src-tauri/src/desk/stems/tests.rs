@@ -124,6 +124,11 @@ fn pausing_allows_the_current_section_to_finish_and_keeps_cached_audio_playing()
         assert!(!run.cancelled);
         task.finish(&mut state, Ok(Section::Saved), run.cancelled);
     }
+    // In the same step as the section leaves the works, it is ready.
+    assert_eq!(
+        desk.stems.view(&board)["decks"][0]["ready"],
+        json!([{"from":0,"until":2}])
+    );
     assert!(desk.stem_scan().is_none());
     let status = desk.stems.view(&board);
     assert!(status["activity"].is_null());

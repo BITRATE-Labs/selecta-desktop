@@ -9,7 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { HZ, issue, mayUse, type Side, type Snapshot, type Song } from "./api";
-import { snapStart } from "./control-choices";
+import { snapStarts } from "./control-choices";
 import { callAt, type CallStops, type DetailCalls } from "./call-positions";
 import { guideOpacity, previewCount, type Landing } from "./snap-overview";
 import { MixContext } from "./mix-context";
@@ -160,8 +160,8 @@ export function SnapLines({
       const { s, autoMix } = latest.current;
       const d = s.view.board.decks[side];
       const at = Math.min(d.length - 1, Math.round(pick.destination));
-      const { live, muted } = snapStart(s, side, autoMix);
-      if (!d.playing && !live) return at;
+      if (!d.playing && (s.review || autoMix || !snapStarts(s, side)))
+        return at;
       const motion = guide.motion(side, pick);
       // A deck can mount before the first transport packet. Hold the guide
       // at its snapshot position until the audio clock becomes available.
@@ -183,14 +183,12 @@ export function SnapLines({
           })),
         };
       const done = issue("control", {
-        catch: muted,
         change: {
           side,
           id: d.id,
           rev: d.rev,
           op: "align_point",
           overview_snap: d.playing ? "playing" : "paused",
-          mute_on_load: muted,
           value: motion.value,
           align: motion.align,
         },

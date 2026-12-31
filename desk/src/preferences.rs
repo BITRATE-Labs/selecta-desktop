@@ -52,6 +52,7 @@ pub struct Settings {
     pub smart_load: bool,
     pub jog_breaks_sync: bool,
     pub solo_fader: bool,
+    pub match_loudness: bool,
     pub snap_cue: bool,
     pub phrase_call: bool,
     #[serde(flatten)]
@@ -82,6 +83,7 @@ impl Default for Settings {
             smart_load: true,
             jog_breaks_sync: false,
             solo_fader: true,
+            match_loudness: true,
             snap_cue: false,
             phrase_call: false,
             stops: Stops::default(),
@@ -134,6 +136,7 @@ impl Settings {
         LoadOptions {
             sync: d.sync.unwrap_or(self.sync),
             lock: d.lock.unwrap_or(self.lock),
+            match_loudness: self.match_loudness,
         }
     }
     pub fn pads(&self) -> Pads {
@@ -175,6 +178,7 @@ impl Settings {
             Choice::SmartLoad => self.smart_load = on,
             Choice::JogBreaksSync => self.jog_breaks_sync = on,
             Choice::SoloFader => self.solo_fader = on,
+            Choice::MatchLoudness => self.match_loudness = on,
             Choice::SnapCue => self.snap_cue = on,
             Choice::PhraseCall => self.phrase_call = on,
             Choice::Stop(stop) => self.stops.set(stop, on),
@@ -210,6 +214,7 @@ pub enum Choice {
     SmartLoad,
     JogBreaksSync,
     SoloFader,
+    MatchLoudness,
     SnapCue,
     PhraseCall,
     ConfirmClose,

@@ -20,6 +20,11 @@ mod flx10;
 mod flx4;
 #[path = "../../../src-tauri/src/midi/flx6.rs"]
 mod flx6;
+#[expect(dead_code, reason = "Only the desktop reads the HID reports")]
+#[path = "../../../src-tauri/src/midi/kontrol.rs"]
+mod kontrol;
+#[path = "../../../src-tauri/src/midi/numark.rs"]
+mod numark;
 #[path = "../../../src-tauri/src/midi/packet.rs"]
 mod packet;
 #[expect(

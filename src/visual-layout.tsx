@@ -249,7 +249,9 @@ function LayerList({
                     ? "Ticker"
                     : z.content === "starting-soon"
                       ? "Text"
-                      : z.content}
+                      : z.content === "djs"
+                        ? "Names"
+                        : z.content}
             </small>
           </button>
           <LayerVisibility layer={z} change={(patch) => change(z.id, patch)} />

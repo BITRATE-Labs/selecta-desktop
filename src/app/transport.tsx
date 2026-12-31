@@ -4,7 +4,6 @@ import { useBroadcastActive } from "../broadcast";
 import { VoiceBar } from "../voice";
 import {
   wavOnly,
-  type Song,
   type Snapshot,
   send,
   complain,
@@ -150,14 +149,12 @@ function RoomButton({
 
 export function RoomControls({
   s,
-  songs,
   show,
   listener,
   canSimplify,
   chooseSimple,
 }: {
   s: Snapshot;
-  songs: (Song | undefined)[];
   show: ShowPanel;
   listener: boolean;
   canSimplify: boolean;
@@ -165,7 +162,7 @@ export function RoomControls({
 }) {
   return (
     <>
-      <ReactionMenu s={s} songs={songs} />
+      <ReactionMenu s={s} />
       {canSimplify && (
         <button
           data-id="simple-view"
@@ -222,12 +219,14 @@ function RecordMode({
   recorder: { recording, performanceTimer },
   playAll,
   stopAll,
+  show,
 }: {
   s: Snapshot;
   listener: boolean;
   recorder: Recorder;
   playAll: (() => void) | undefined;
   stopAll: (eject?: boolean) => void;
+  show: ShowPanel;
 }) {
   return (
     <>
@@ -275,7 +274,11 @@ function RecordMode({
         </div>
       )}
       {s.recordings && !listener && recording.performance && (
-        <PerformanceClock {...performanceTimer} />
+        <PerformanceClock
+          {...performanceTimer}
+          s={s}
+          open={() => show("takes")}
+        />
       )}
     </>
   );
@@ -312,6 +315,7 @@ export function RecordingControls({
         recorder={recorder}
         playAll={playAll}
         stopAll={stopAll}
+        show={show}
       />
       {browserMusic.selectaRecorder && <browserMusic.selectaRecorder />}
       {finish && !live && (

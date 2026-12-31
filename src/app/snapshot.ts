@@ -5,6 +5,7 @@ import { micMeters } from "../audio-routing";
 import { refreshSettings, getSetting } from "../settings-store";
 import { useRef, useEffect } from "react";
 import {
+  blank,
   settingsChanged,
   sides,
   type Snapshot,
@@ -16,6 +17,12 @@ import {
 } from "../api";
 import { DeskRefresh } from "../desk-view";
 import { followMotion, wakeMotion } from "../motion";
+import {
+  answerPresses,
+  awaited,
+  pressedOnDesk,
+  type DeskPress,
+} from "../play-press";
 import { type BrowserApi } from "../library";
 import { reconcilePlays } from "../music";
 import { roomSnapshot } from "../public-rooms";
@@ -36,7 +43,8 @@ function followSnapshot(x: Snapshot) {
   followMotion(
     true,
     x.review?.playing ??
-      x.view.board.decks.some((d) => d.playing || !!d.jog?.frames),
+      (awaited(x) ||
+        x.view.board.decks.some((d) => d.playing || !!d.jog?.frames)),
     !!x.review,
   );
   if (x.agent_request) void runAgentRequest(x.agent_request);
@@ -68,6 +76,29 @@ function showRoom(x: Snapshot, last: RefObject<number>) {
   }
   if (x.reanalysis) show(x.reanalysis);
   if (x.warning) complain(x.warning);
+}
+
+// Reading the whole library stops the window for a moment. While a deck plays,
+// changes that nobody asked for are read together: analysis, linked sources and
+// files that arrive by themselves.
+const libraryRest = 20_000;
+export function libraryReads() {
+  let last: Pick<Snapshot, "generation" | "asked" | "importing"> | undefined;
+  let since: number | undefined;
+  return (x: Snapshot, now: number) => {
+    const { generation, asked, importing } = x;
+    if (last && generation !== last.generation) since ??= now;
+    const wanted =
+      asked === undefined ||
+      asked !== last?.asked ||
+      (!!last?.importing.active && !importing.active) ||
+      !x.view.board.decks.some((d) => d.playing);
+    last = { generation, asked, importing };
+    if (since === undefined || (!wanted && now - since < libraryRest))
+      return false;
+    since = undefined;
+    return true;
+  };
 }
 
 type Feed = {
@@ -106,22 +137,24 @@ export function useDeskFeed(
     void reload();
     let running = true,
       id = 0;
-    let generation: number | undefined,
-      settingsRev: number | undefined,
+    const libraryDue = libraryReads();
+    let settingsRev: number | undefined,
       counts = "";
     const refresh = new DeskRefresh();
     let reading = false,
       requested = false;
+    let seen: Snapshot | undefined;
+    let loading: number | undefined;
     function apply(x: Snapshot) {
+      answerPresses(x, performance.now());
+      seen = x;
       followSnapshot(x);
       observeHistory(x);
       // A setting or room changed, maybe by an agent: views that read
       // once when they open read again.
       settingsRev = refreshPreferences(x.settings_rev, settingsRev);
       if ((x.navigation?.length || x.press) && !x.review) navigate.current(x);
-      if (generation !== undefined && x.generation !== generation)
-        void reload();
-      generation = x.generation;
+      if (libraryDue(x, performance.now())) void reload();
       const recent = JSON.stringify(x.recent);
       if (recent !== counts) {
         counts = recent;
@@ -149,6 +182,12 @@ export function useDeskFeed(
         if (slowReads()) delay = 250;
         else if (x.review && !x.review.playing) delay = 150;
         apply(x);
+        // A press waits for this answer, or a track that is almost here.
+        const now = performance.now();
+        loading = x.view.board.decks.some((d) => d.id !== blank && !d.length)
+          ? (loading ?? now)
+          : undefined;
+        if (awaited(x) || (loading && now - loading < 1500)) delay = 8;
       } catch (e) {
         complain(e);
       }
@@ -162,16 +201,23 @@ export function useDeskFeed(
       window.clearTimeout(id);
       void read();
     };
+    const pressed = (e: Event) => {
+      if (seen && !seen.review)
+        pressedOnDesk(seen, (e as CustomEvent<DeskPress>).detail);
+      action();
+    };
     const off = onIdleChange((asleep) => {
       if (!asleep) action();
     });
     window.addEventListener("desk-changed", action);
+    window.addEventListener("desk-press", pressed);
     window.addEventListener("pointerdown", wake, true);
     window.addEventListener("keydown", wake, true);
     return () => {
       off();
       followMotion(false, false);
       window.removeEventListener("desk-changed", action);
+      window.removeEventListener("desk-press", pressed);
       window.removeEventListener("pointerdown", wake, true);
       window.removeEventListener("keydown", wake, true);
       running = false;
