@@ -1,6 +1,37 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { clock, hasInputs, send, type Side, type Snapshot } from "./api";
+import { editing } from "./app/shortcut";
 import { Icon } from "./icons";
+
+/** Keys for the window around this element. A button that turns off or goes
+ * away leaves the focus on the page. Windows on top keep their own keys. */
+export function useWindowKeys(
+  inside: RefObject<HTMLElement | null>,
+  press: (e: KeyboardEvent) => void,
+) {
+  const latest = useRef(press);
+  useEffect(() => {
+    latest.current = press;
+  });
+  useEffect(() => {
+    const dialog = inside.current?.closest("dialog");
+    if (!dialog) return;
+    const key = (e: KeyboardEvent) => {
+      const at = e.target;
+      if (
+        !(at instanceof HTMLElement) ||
+        e.isComposing ||
+        e.defaultPrevented ||
+        (at !== document.body && at.closest("dialog") !== dialog) ||
+        Array.from(document.querySelectorAll("dialog:modal")).at(-1) !== dialog
+      )
+        return;
+      latest.current(e);
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [inside]);
+}
 
 let nextPreview = 0;
 
@@ -22,7 +53,7 @@ function previewRoute(snapshot: Snapshot) {
     board.decks.every((d) => !d.playing && !d.jog?.frames);
   const solo = !snapshot.room || snapshot.room.role === "solo";
   const available = solo && audio.running && (separate || idle);
-  return { idle, solo, separate, available };
+  return { solo, separate, available };
 }
 
 export function useMarkerAudition(
@@ -39,7 +70,7 @@ export function useMarkerAudition(
     cue_preview: playing,
   } = snapshot;
   const { id, rev } = file ?? board.decks[side];
-  const { idle, solo, separate, available } = previewRoute(snapshot);
+  const { solo, separate, available } = previewRoute(snapshot);
   const request = useRef(0);
   const [selected, select] = useState<{
     token: number;
@@ -48,7 +79,8 @@ export function useMarkerAudition(
   }>();
   const activePreview =
     selected && selected.token === playing ? selected : undefined;
-  const position = activePreview?.fromCursor ? snapshot.audition : undefined;
+  const heard = activePreview && snapshot.audition;
+  const position = activePreview?.fromCursor ? heard : undefined;
   const control = useRef<HTMLButtonElement>(null);
   const [starting, pending] = useState(false);
   const [error, warn] = useState("");
@@ -105,35 +137,23 @@ export function useMarkerAudition(
     }
   }
 
-  // The dialog opens focused on its Close button. Never let Space activate
-  // that button or a live deck, but keep typing and form controls native.
-  useEffect(() => {
-    const dialog = control.current?.closest("dialog");
-    if (!dialog) return;
-    function key(event: KeyboardEvent) {
-      const target = event.target;
-      if (
-        (event.code !== "Space" && event.key !== " ") ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        event.isComposing ||
-        event.defaultPrevented ||
-        !(target instanceof HTMLElement) ||
-        target.closest("dialog") !== dialog ||
-        target.isContentEditable ||
-        target.closest("input, textarea, select, [role=textbox]")
-      )
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) control.current?.click();
-    }
-    dialog.addEventListener("keydown", key);
-    return () => dialog.removeEventListener("keydown", key);
-  }, []);
+  useWindowKeys(control, (e) => {
+    if (e.key !== " " && e.code !== "Space") return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // No name starts with a space, so an empty one leaves it to the preview.
+    const field = e.target as HTMLInputElement;
+    if (editing(field) && (field.dataset.id !== "marker-name" || field.value))
+      return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) control.current?.click();
+  });
 
+  const unavailable = !solo
+    ? "Preview is available in solo mode"
+    : !audio.running
+      ? "Open an audio output to listen"
+      : "Use separate headphones to listen during a mix";
   const previewButton = (
     <button
       type="button"
@@ -141,7 +161,11 @@ export function useMarkerAudition(
       ref={control}
       aria-keyshortcuts="Space"
       aria-pressed={!!activePreview}
-      data-hint="Play or pause from the cursor · Space"
+      data-hint={
+        available || activePreview
+          ? "Play or pause from the line · Space"
+          : unavailable
+      }
       aria-busy={starting}
       disabled={!available && !activePreview}
       onClick={() => void listen(cursor, !!activePreview, true)}
@@ -152,42 +176,37 @@ export function useMarkerAudition(
   );
   function listenButton(frame: number, name: string) {
     const active = activePreview?.frame === frame && !activePreview.fromCursor;
+    if (!available && !active) return null;
     const label = name + " at " + clock(frame, true);
     return (
       <button
         type="button"
         className="bare cueListen"
-        disabled={starting || (!available && !active)}
+        disabled={starting}
         aria-pressed={active}
         aria-label={(active ? "Stop preview of " : "Listen to ") + label}
+        data-hint={active ? "Stop" : "Listen"}
         onClick={() => void listen(frame, active)}
       >
         <Icon name={active ? "stop" : "play"} />
-        {active ? "Stop" : "Listen"}
       </button>
     );
   }
-  const route = (
-    <span>
-      {error ? (
-        <span className="bad" role="alert">
-          {error}
-        </span>
-      ) : (
-        <span>
-          <Icon name={separate ? "phones" : "speaker"} />
-          {!solo
-            ? "Preview is available in solo mode"
-            : !audio.running
-              ? "Open an audio output to listen"
-              : separate
-                ? "Headphones"
-                : idle
-                  ? "Stereo output"
-                  : "Use separate headphones to listen during a mix"}
-        </span>
-      )}
+  const route = error ? (
+    <span className="bad" role="alert">
+      {error}
     </span>
+  ) : (
+    available && (
+      <span
+        className="previewRoute"
+        role="img"
+        aria-label={separate ? "Headphones" : "Stereo output"}
+        data-hint={separate ? "Headphones" : "Stereo output"}
+      >
+        <Icon name={separate ? "phones" : "speaker"} />
+      </span>
+    )
   );
   function cancel() {
     const token = request.current;
@@ -196,5 +215,5 @@ export function useMarkerAudition(
     select(undefined);
     void stopPreview(token);
   }
-  return { listenButton, route, previewButton, position, cancel };
+  return { listenButton, route, previewButton, position, heard, cancel };
 }

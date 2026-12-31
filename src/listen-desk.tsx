@@ -16,6 +16,9 @@ import { ListenerActions, ListenerControls } from "./audience";
 import { ListenerVolume } from "./listener-volume";
 import { Icon } from "./icons";
 import { ListenWaves } from "./listen-waves";
+import { DjTiles } from "./dj-tiles";
+import { roomDjs } from "./stage-djs";
+import { showVrdexPictures } from "./vrdex-data";
 import { current } from "./motion";
 import { atScreen } from "./transport-view";
 import { watchBins } from "./waves";
@@ -131,6 +134,7 @@ export function ListenDesk({
           </div>
         ) : (
           <>
+            <DjTiles djs={roomDjs(group?.people ?? [], showVrdexPictures())} />
             <ListenWaves read={read} song={song} watch={watchBins} />
             <ListenerControls
               showDecks={showDecks}

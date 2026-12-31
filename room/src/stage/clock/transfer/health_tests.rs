@@ -288,6 +288,7 @@ fn a_new_clock_gives_everyone_time_to_settle() -> Result<()> {
     c.activate(
         crate::stage::bridge::State {
             visits: Default::default(),
+            chat: Default::default(),
             split_decks: None,
             deck_limits: None,
             open_control: true,

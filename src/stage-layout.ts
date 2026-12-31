@@ -25,6 +25,8 @@ export const contents = [
   "room-code",
   "last-track",
   "starting-soon",
+  // Who is on stage: a tile for each DJ.
+  "djs",
   // The DJ's camera. The layout says how it looks, never which camera it is.
   "webcam",
   "spout",
@@ -54,7 +56,7 @@ export const defaultOpacityDepth = 0.75;
 export const blends = ["normal", "screen", "add", "multiply"] as const;
 export type Zone = {
   bypassed?: boolean;
-  sceneHidden?: true | "intro";
+  sceneHidden?: true;
   blend: (typeof blends)[number];
   stack: (typeof passes)[number][];
   mask: string;
@@ -138,6 +140,8 @@ export type Layout = {
   cornerMark?: false;
   shaderLogo?: boolean;
   streamPreset?: boolean;
+  /** True once a stream layout has its own DJ layer, even after removal. */
+  djs?: true;
   sceneMix?: SceneMix;
   w: number;
   h: number;
@@ -447,9 +451,7 @@ function layerVisibility(z: RawZone, at: Report) {
   return {
     ...(z.bypassed === true && { bypassed: true }),
     ...(z.bypassed === true &&
-      (z.sceneHidden === true || z.sceneHidden === "intro") && {
-        sceneHidden: z.sceneHidden as true | "intro",
-      }),
+      z.sceneHidden === true && { sceneHidden: true as const }),
   };
 }
 function layer(z: RawZone, at: Report) {
@@ -733,6 +735,26 @@ function validateScene(o: Record<string, unknown>, bad: Report) {
   return sceneMix;
 }
 
+/** The DJ layer of a 1280 x 720 stream, above the waveforms. */
+export const streamDjs = {
+  id: "DJs",
+  content: "djs",
+  rect: [640, 36, 595, 324],
+  overlay: true,
+  inset: 0,
+};
+/** A stream layout from before the DJ layer shows one all the same. */
+export const impliesDjs = (o: {
+  streamPreset?: unknown;
+  djs?: unknown;
+  zones?: unknown;
+}) =>
+  o.streamPreset === true &&
+  o.djs !== true &&
+  Array.isArray(o.zones) &&
+  o.zones.length < 64 &&
+  !o.zones.some((z) => z?.content === "djs" || z?.id === streamDjs.id);
+
 /** Throws an Error listing every problem, one per line. */
 export function parseLayout(input: unknown): Layout {
   const problems: string[] = [];
@@ -743,16 +765,23 @@ export function parseLayout(input: unknown): Layout {
   const { w, h } = layoutSize(o, bad);
   const { background, deckColors } = palette(o, bad);
   const sceneMix = validateScene(o, bad);
-  const zones = layoutZones(o, w, h, bad);
+  const stream = w === 1280 && h === 720 && o.streamPreset === true;
+  const zones = layoutZones(
+    stream && impliesDjs(o)
+      ? { ...o, zones: [...(o.zones as RawZone[]), streamDjs] }
+      : o,
+    w,
+    h,
+    bad,
+  );
   if (problems.length) throw Error(problems.join("\n"));
   return {
     name: typeof o.name === "string" ? o.name : "layout",
     ...((o.cornerMark === false || zones.some((z) => z.content === "mark")) && {
       cornerMark: false as const,
     }),
-    ...(w === 1280 &&
-      h === 720 &&
-      o.streamPreset === true && { streamPreset: true }),
+    ...(stream && { streamPreset: true }),
+    ...(o.djs === true && { djs: true as const }),
     ...(typeof o.shaderLogo === "boolean" && { shaderLogo: o.shaderLogo }),
     ...(sceneMix !== undefined && { sceneMix: sceneMix as SceneMix }),
     w,

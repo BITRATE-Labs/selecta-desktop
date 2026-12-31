@@ -326,6 +326,9 @@ impl Desk {
             if let (Some(old), Some(local)) = (library.get(&id), catalog.local.get(&id)) {
                 local.apply(old, &mut row)
             }
+            if let Some(old) = library.get(&id) {
+                row.inherit_loudness(old);
+            }
             let previous = library.insert(id, row);
             if previous.is_none() {
                 catalog.linked_only.insert(id.to_string());

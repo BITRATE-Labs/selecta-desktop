@@ -145,6 +145,7 @@ impl Desk {
             let entry = scan(&file)?;
             let id = entry.id;
             let clip = decode(&entry)?;
+            clip.find_loudness(None);
             self.change(|_| {
                 self.lib
                     .entries

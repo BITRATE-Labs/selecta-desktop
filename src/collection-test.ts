@@ -236,9 +236,15 @@ async function editCues({ h, tag, seek, close }: Trial, song: Song) {
   await seek(6 * HZ);
   await click("edit0");
   await click("points0");
-  input(find('input[aria-label="Cue name"]'), "My cut");
+  await click("new-marker");
+  await wait(() => document.querySelector('[data-id="marker-name"]'), "name");
+  input(find('[data-id="marker-name"]'), "My cut");
   await click("store-cue");
-  await wait(() => document.querySelector('[data-cue^="mine-"]'), "my cue");
+  (await wait(
+    () => document.querySelector<HTMLElement>('[data-cue^="mine-"]'),
+    "my cue",
+  ))!.click();
+  await click("type-hot");
   await click("assign-0");
   await wait(
     () => document.querySelector('[data-id="assign-0"][aria-pressed="true"]'),
@@ -254,6 +260,7 @@ async function editCues({ h, tag, seek, close }: Trial, song: Song) {
   await tag("CueLayers");
   await close();
   await click("edit0");
+  await click("editor-grid");
   input(find<HTMLInputElement>('input[name="cue"]'), "1.5");
   await click("saveEdit");
   await until(
@@ -324,6 +331,7 @@ async function checkPads(
   await click("edit0");
   await click("points0");
   await click("show-hot-0");
+  await click("marker-more");
   await click("go-hot-0");
   await until(
     "imported alternate",

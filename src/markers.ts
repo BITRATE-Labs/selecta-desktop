@@ -115,7 +115,9 @@ const padInks = [
   "pink",
   "#b6eb58",
 ] as const;
-export function look(m: Marker): CueArt {
+export function look(
+  m: Pick<Marker, "look" | "memory" | "slot" | "end">,
+): CueArt {
   if (m.look) return m.look;
   if (!m.memory && m.slot == null) return { ink: "light", icon: "note" };
   return {

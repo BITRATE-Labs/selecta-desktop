@@ -6,7 +6,7 @@ import "./mix-mark-tip.css";
 
 export function MixMarkTip({
   tip,
-  mark: { mix, at, color, offMaster },
+  mark: { mix, at, color, offMaster, favorite },
 }: {
   tip: Ref<HTMLDivElement>;
   mark: MixMark;
@@ -20,16 +20,20 @@ export function MixMarkTip({
       data-agent-secret
     >
       <div className="mixMarkHeader">
-        <span className="mixMarkDiamond" style={{ color }} aria-hidden="true">
-          {offMaster ? "◇" : "◆"}
+        <span
+          className="mixMarkDiamond"
+          style={{ color: favorite ? "var(--amber)" : color }}
+          aria-hidden="true"
+        >
+          {favorite ? (offMaster ? "☆" : "★") : offMaster ? "◇" : "◆"}
         </span>
-        <b>Mix mark</b>
+        <b>{favorite ? "Favorite mix" : "Mix mark"}</b>
         <span className="mixRoute" data-off={offMaster || undefined}>
           {offMaster ? "Off master" : "On master"}
         </span>
         <time>
           <span>Phrase </span>
-          {clock(at, true)}
+          {clock(at)}
         </time>
       </div>
       <div className="mixMarkSource">

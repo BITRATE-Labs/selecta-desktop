@@ -3,6 +3,7 @@ import { canDragSong, elsewhere, providerReference } from "./deck-drop";
 import { badgeDetails, type Badge, type DropMatch } from "./discovery";
 import type { useTrackSelection } from "./track-selection";
 import { TrackStar, type Favorites } from "./track-visibility";
+import { MixStar } from "./mix-list";
 import { NoteButton } from "./library-note-card";
 import { noteText } from "./library-notes";
 import { startRowDrag } from "./row-drag";
@@ -175,8 +176,9 @@ function rowDetails(
   const badgeHint =
     badge &&
     (match
-      ? (badge === "marked" ? badgeDetails.marked + " · " : "") +
-        dropHint(match)
+      ? (badge === "marked" || badge === "favorite"
+          ? badgeDetails[badge] + " · "
+          : "") + dropHint(match)
       : badgeDetails[badge]);
   const copy = borrowedCopy(t);
   const on = sides.filter((i) => loaded[i] === (copy?.file ?? t.id));
@@ -313,6 +315,7 @@ function titleMarks(
       {badge && (
         <span
           className="recommendBadge"
+          data-badge={badge}
           role="img"
           aria-label={badgeHint}
           data-hint={badgeHint}
@@ -320,6 +323,7 @@ function titleMarks(
           {
             {
               marked: "◆",
+              favorite: "★",
               delayed: "⇊",
               release: "✦",
               added: "✚",
@@ -385,7 +389,16 @@ function trackTitle(
       >
         <TrackName song={t} />
       </span>
-      <TrackStar song={t} favorites={favorites} active={active} />
+      {t.mixRow ? (
+        <MixStar row={t.mixRow} title={t.title} active={active} />
+      ) : (
+        <TrackStar song={t} favorites={favorites} active={active} />
+      )}
+      {t.mixRow && (
+        <span className="mixNote" data-hint={t.mixRow.note}>
+          {t.mixRow.note}
+        </span>
+      )}
       {titleMarks(t, numbers, details)}
       {!!t.tags?.length && <TagChips tags={t.tags} />}
       {t.historyDJ && (

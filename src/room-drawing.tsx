@@ -2,12 +2,14 @@ import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { Role, RoomAnnotation, RoomMessage, RoomPointer } from "./api";
 import { type Hex, swatchInk } from "./color-value";
-import { annotationPlaces, messageAnchor } from "./pointers";
-import { sendAnnotation } from "./public-rooms";
+import { annotationPlaces, messageAnchor, wholePixel } from "./pointers";
+import { PenStroke, smoothPath, type Point } from "./pen-stroke";
+import { sendAnnotation, sendPing } from "./public-rooms";
 
-type Point = [number, number];
 type Stroke = Extract<RoomAnnotation, { kind: "drawing" }>;
-export type DrawingMode = "quick" | "pin";
+export type DrawingMode = "quick" | "pin" | "ping";
+// How long a press waits before it is a message and not a ping.
+const holdMs = 350;
 
 // A circle follows the thing it surrounds, even if the other DJ moved
 // that deck. Only its center needs to resolve against the desk layout.
@@ -23,26 +25,20 @@ function stroke(
   const y = (Math.min(...ys) + Math.max(...ys)) / 2;
   const places = annotationPlaces(x, y, paper);
   if (!places) return;
-  const count = Math.min(64, points.length);
-  const offsets: Point[] = [];
-  for (let i = 0; i < count; i++) {
-    const [px, py] =
-      points[Math.round((i * (points.length - 1)) / (count - 1))];
-    offsets.push([
-      Math.round(((px - x) * 10000) / innerWidth),
-      Math.round(((py - y) * 10000) / innerHeight),
-    ]);
-  }
+  // Places are rounded to a thousandth of a control. Measure from where they
+  // lead, or the stroke would jump by that much when it is let go.
+  const from = messageAnchor(places);
+  const offset = (v: number, size: number) =>
+    Math.max(-5000, Math.min(5000, Math.round((v * 10000) / size)));
   return {
     kind: "drawing",
     places,
-    points: offsets,
+    points: points.map(([px, py]) => [
+      offset(px - from.x, innerWidth),
+      offset(py - from.y, innerHeight),
+    ]),
     ...(pinned && { pinned }),
   };
-}
-
-function line(points: Point[]) {
-  return points.map(([x, y]) => x + "," + y).join(" ");
 }
 
 export const Ink = memo(
@@ -55,11 +51,18 @@ export const Ink = memo(
     points: Point[];
     who: string;
   }) {
-    const path = line(points);
+    const line = points.map(([x, y]): Point => [
+      (x * innerWidth) / 10000,
+      (y * innerHeight) / 10000,
+    ]);
+    const path = smoothPath(line);
     // Keep the fading layer as small as the mark. Six full-screen layers
     // are expensive on a high-resolution desk, even for a tiny arrow.
-    const w = Math.max(1, ...points.map(([x]) => Math.abs(x)));
-    const h = Math.max(1, ...points.map(([, y]) => Math.abs(y)));
+    // The browser moves a box to whole screen pixels, so give it whole ones.
+    const reach = (axis: 0 | 1) =>
+      wholePixel(Math.max(1, ...line.map((p) => Math.abs(p[axis]))));
+    const w = reach(0);
+    const h = reach(1);
     return (
       <svg
         className="sharedInk"
@@ -67,15 +70,15 @@ export const Ink = memo(
         role="img"
         viewBox={[-w, -h, 2 * w, 2 * h].join(" ")}
         style={{
-          width: w / 50 + "vw",
-          height: h / 50 + "vh",
-          left: -w / 100 + "vw",
-          top: -h / 100 + "vh",
+          width: (200 * w) / innerWidth + "vw",
+          height: (200 * h) / innerHeight + "vh",
+          left: (-100 * w) / innerWidth + "vw",
+          top: (-100 * h) / innerHeight + "vh",
         }}
         preserveAspectRatio="none"
       >
-        <polyline stroke={swatchInk(color)} points={path} />
-        <polyline stroke={color} points={path} />
+        <path stroke={swatchInk(color)} d={path} />
+        <path stroke={color} d={path} />
       </svg>
     );
   },
@@ -141,7 +144,7 @@ function useLocalInk(marks: RoomMessage[] | undefined, me: Role) {
   return { pending, commit };
 }
 
-function acceptsPen(target: Element) {
+export function acceptsPen(target: Element) {
   return (
     !!target.closest("main[data-decks]") &&
     !target.closest(
@@ -170,6 +173,7 @@ export const RoomPen = memo(function RoomPen({
   armed,
   arm,
   canPin,
+  alone,
   compose,
 }: {
   color: Hex;
@@ -179,45 +183,74 @@ export const RoomPen = memo(function RoomPen({
   armed: DrawingMode | null;
   arm: (value: DrawingMode | null) => void;
   canPin: boolean;
+  /** Outside a room a press only pings. */
+  alone?: boolean;
   compose: (places: RoomPointer["places"]) => void;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const { pending, commit } = useLocalInk(marks, me);
   useLayoutEffect(() => {
     const paper = surface.current!;
-    const lines = paper.querySelectorAll(":scope > svg > polyline");
+    const pinging = alone || armed === "ping";
+    const lines = paper.querySelectorAll(":scope > svg > path");
     let altHeld = false;
     let pointer: number | undefined;
     let tap: Point | undefined;
     let pinned = false;
-    let points: Point[] = [];
+    let pen = new PenStroke();
     let frame = 0;
     const paint = () => {
       frame = 0;
-      const path = line(points);
-      lines.forEach((l) => l.setAttribute("points", path));
+      const path = smoothPath(pen.points);
+      lines.forEach((l) => l.setAttribute("d", path));
     };
     const move = (e: PointerEvent) => {
-      if (pointer !== e.pointerId) return;
-      const x = Math.max(0, Math.min(innerWidth - 1, e.clientX));
-      const y = Math.max(0, Math.min(innerHeight - 1, e.clientY));
-      const last = points.at(-1);
-      // A small hand movement while clicking still opens the message field.
-      if (
-        last &&
-        Math.hypot(x - last[0], y - last[1]) < (points.length === 1 ? 5 : 3)
-      )
-        return;
-      if (points.length >= 512) points = points.filter((_, i) => i % 2 === 0);
-      points.push([x, y]);
+      if (pointer !== e.pointerId || (pinging && pen.length)) return;
+      // One event a frame carries every position the mouse reported since.
+      const every = e.getCoalescedEvents();
+      for (const { clientX, clientY } of every.length ? every : [e]) {
+        const x = Math.max(0, Math.min(innerWidth - 1, clientX));
+        const y = Math.max(0, Math.min(innerHeight - 1, clientY));
+        // A small hand movement while clicking still opens the message field.
+        const [first] = pen.length === 1 ? pen.points : [];
+        if (first && Math.hypot(x - first[0], y - first[1]) < 5) continue;
+        pen.add(x, y);
+      }
+      if (pen.length > 1) release();
       if (!frame) frame = requestAnimationFrame(paint);
     };
-    const writeAt = ([x, y]: Point) => {
+    const pointAt = ([x, y]: Point, point = compose) => {
       const places = annotationPlaces(x, y, paper);
-      if (places) compose(places);
+      if (places) point(places);
     };
+    let hold = 0;
+    let pressed = 0;
+    const release = () => {
+      window.clearTimeout(hold);
+      delete paper.dataset.holding;
+    };
+    const holdAt = (point: Point, e: PointerEvent) => {
+      pressed = e.timeStamp;
+      if (alone) return;
+      paper.style.setProperty("--hold-x", point[0] + "px");
+      paper.style.setProperty("--hold-y", point[1] + "px");
+      paper.dataset.holding = "";
+      hold = window.setTimeout(() => {
+        clear();
+        pointAt(point);
+      }, holdMs);
+    };
+    // A busy page can hear of the release before its own timer.
+    const pointing = (e: MouseEvent) =>
+      alone || e.timeStamp - pressed < holdMs ? sendPing : compose;
     const forgetTap = () => {
+      if (tap) release();
       tap = undefined;
+    };
+    // A library row may be about to move instead.
+    const drift = (e: PointerEvent) => {
+      if (tap && Math.hypot(e.clientX - tap[0], e.clientY - tap[1]) >= 5)
+        forgetTap();
     };
     const click = (e: MouseEvent) => {
       if (!tap || !e.isTrusted || !e.detail) return;
@@ -226,10 +259,24 @@ export const RoomPen = memo(function RoomPen({
       if (Math.hypot(e.clientX - point[0], e.clientY - point[1]) >= 5) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      writeAt(point);
+      pointAt(point, pointing(e));
     };
     const start = (e: PointerEvent) => {
       forgetTap();
+      // The middle button scrolls a track list.
+      if (
+        e.button === 1 &&
+        !armed &&
+        pointer == null &&
+        e.target instanceof Element &&
+        acceptsPen(e.target) &&
+        !e.target.closest(".crate")
+      ) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        pointAt([e.clientX, e.clientY], sendPing);
+        return;
+      }
       if (
         pointer != null ||
         !e.isPrimary ||
@@ -255,6 +302,7 @@ export const RoomPen = memo(function RoomPen({
         if (!acceptsPen(target)) return;
         if (!e.shiftKey && hasAltDrag(target)) {
           tap = [e.clientX, e.clientY];
+          holdAt(tap, e);
           return;
         }
       }
@@ -265,16 +313,18 @@ export const RoomPen = memo(function RoomPen({
       paper.dataset.drawing = "";
       paper.setPointerCapture(pointer);
       move(e);
+      if (!armed && !pinned) holdAt(pen.points[0], e);
     };
     const clear = () => {
       forgetTap();
+      release();
       const id = pointer;
       pointer = undefined;
       if (id != null && paper.hasPointerCapture(id))
         paper.releasePointerCapture(id);
       delete paper.dataset.drawing;
       cancelAnimationFrame(frame);
-      points = [];
+      pen = new PenStroke();
       paint();
     };
     const cancel = () => {
@@ -285,10 +335,10 @@ export const RoomPen = memo(function RoomPen({
       if (pointer !== e.pointerId) return;
       if (e.type === "pointerup") {
         move(e);
-        if (!armed && !pinned && points.length === 1) {
-          writeAt(points[0]);
+        if (pinging || (!armed && !pinned && pen.length === 1)) {
+          pointAt(pen.points[0], armed ? sendPing : pointing(e));
         } else {
-          const message = stroke(points, paper, pinned);
+          const message = stroke(pen.points, paper, pinned);
           if (message) commit(message);
         }
       }
@@ -304,6 +354,8 @@ export const RoomPen = memo(function RoomPen({
     const outside = new AbortController();
     const options = { signal: outside.signal, capture: true };
     window.addEventListener("pointerdown", start, options);
+    window.addEventListener("pointermove", drift, options);
+    window.addEventListener("dragstart", forgetTap, options);
     window.addEventListener("click", click, options);
     window.addEventListener("dragend", forgetTap, options);
     window.addEventListener("pointercancel", forgetTap, options);
@@ -334,7 +386,7 @@ export const RoomPen = memo(function RoomPen({
       outside.abort();
       clear();
     };
-  }, [armed, arm, canPin, compose, commit]);
+  }, [armed, arm, canPin, alone, compose, commit]);
   return createPortal(
     <div
       ref={surface}
@@ -348,9 +400,10 @@ export const RoomPen = memo(function RoomPen({
       }}
     >
       <svg aria-hidden="true">
-        <polyline stroke={swatchInk(color)} />
-        <polyline stroke={color} />
+        <path stroke={swatchInk(color)} />
+        <path stroke={color} />
       </svg>
+      <i className="penHold" aria-hidden="true" />
       {visible &&
         pending.map(({ id, message, x, y }) => (
           <div
@@ -366,7 +419,9 @@ export const RoomPen = memo(function RoomPen({
         <div className="pinPrompt" role="status">
           {armed === "pin"
             ? "Draw a mark that stays until cleared"
-            : "Draw on the desk for the other DJs"}
+            : armed === "ping"
+              ? "Click to ping"
+              : "Draw on the desk for the other DJs"}
           <button type="button" onClick={() => arm(null)}>
             Cancel <kbd>Esc</kbd>
           </button>
