@@ -1,22 +1,22 @@
 # Using the assistant on Windows
 
-Sign in to Selecta. If your account has an invitation, allow the assistant on the sign-in page. If you signed in before you received the invitation, sign in again. Choose **Ask** on the desk. Close the panel to get back to the decks. Your conversation is there when you reopen it on this profile.
+Sign in to Selecta. If your account has an invitation, **Ask** appears on the desk. Choose it. If your sign-in doesn’t allow it yet, press **Allow in browser** and then **Allow** on the page that opens. You stay signed in. Close the panel to get back to the decks. Your conversation is there when you reopen it on this profile.
 
 ## Choose what Ask can do
 
-Choose a mode at the top of **Ask**. Selecta remembers it for your signed-in account in this profile.
+Ask does what you ask for right away. To change that, press the settings button at the top of **Ask**, or open **Settings > Privacy**. Selecta remembers your choice for your signed-in account in this profile.
 
-- **Off** keeps search, questions and set drafts available. Ask cannot change the desk or send audio.
-- **Ask every time** is the default. Review each proposed action before it runs.
-- **Auto-allow** runs deck commands and transitions, updates the queue, edits markers and tags, manages playlists and changes ordinary settings. It can send or accept friend requests and start transfers to and from your Vault. Removals, sharing, new access grants and sensitive settings still ask.
+- **Auto-allow** is the default. Ask runs deck commands and transitions, updates the queue, edits markers and tags, manages playlists and changes ordinary settings. It can send or accept friend requests and start transfers to and from your Vault. Starting a live set, sharing, deleting playlists, giving someone access and sensitive settings still need your confirmation.
+- **Ask every time** shows each change before it runs.
+- **Off** keeps search, questions and set drafts available. Ask cannot change the desk or send audio. The settings button shows **Off** while this is on.
 
-Changing modes stops the current request. It leaves completed changes in place. The separate **Agent control** setting for external apps stays as you set it.
+Changing the mode stops the current request and any live set. It leaves completed changes in place. The separate **Agent control** setting for external apps stays as you set it.
 
 ## Find music and build a set
 
 Try “Find local tracks between 170 and 176 BPM in 8A” or “Show the first ten tracks in that playlist.” Filter by title, artist, label, album, genre, tag, energy or play count. You can narrow the results to tracks you practiced, performed or played in this set. Click a playable result to Smart Load it. When Smart deck loading is off, clicking opens track options. Right-click for options at any time. Drag a result or waveform title onto a specific deck or playlist.
 
-Ask for a draft before saving it. For example, “Build a 20-track set using the current track as a starting point. Prefer pairs with saved mix marks.” Ask for substitutions, then ask to save the result as a playlist or append it to the play queue. Check the list and order before applying it.
+Ask for a draft before saving it. For example, “Build a 20-track set using the current track as a starting point. Prefer pairs with saved mix marks.” Ask can also list the mixes you marked, and add one to your favorite mixes or take it out. Ask for substitutions, then ask to save the result as a playlist or append it to the play queue. Check the list and order before applying it.
 
 For an artist-inspired set, Selecta looks for matching playlists, recent sessions and saved mixes. It can read load history from a connected Rekordbox database. It counts a loop once per day. Loading two tracks in sequence can suggest an order, but it cannot confirm that you played them together. Ask for a specific playlist if you want every pick to come from that list.
 
@@ -24,9 +24,11 @@ You can create, rename or remove a folder, file playlists in it, or rename a pla
 
 ## Check a marker
 
-Ask “Move the primary drop one phrase earlier and keep both markers.” Selecta uses the beatgrid, reuses a phrase already at the target and checks the saved result. **Undo** restores the original markers. These edits need no audio.
+Say “The drop marker is 32 too early” or “Move the drop 8 bars later.” Ask moves it in one edit. The drop section starts at the new point, the old start becomes an ordinary phrase line, and the primary drop follows. A number without a unit means beats. Ask for a second drop if you want to keep both. You can move a break, build or any other marker the same way. These edits need no audio.
 
-For a listening review, ask “Listen to the first drop on deck 1 and compare it with the later drop.” Check the proposed time ranges. **Send once** sends just that group of excerpts to Astra. **Always allow** remembers your choice on this account and device. Turn **Audio** off to ask again. A review can use up to two groups of excerpts. Only reviewed markers get listening notes.
+**Undo** puts back every marker that request changed. The message goes after a few seconds, so you can also tell Ask “undo that” later. Ask removes a marker without checking with you first, but asks from the third one in the same request. Your cues, pads and the Rekordbox library stay as they are.
+
+For a listening review, ask “Listen to the first drop on deck 1 and compare it with the later drop.” Ask sends short excerpts of the track to Astra. A review can use up to two groups of excerpts. To see the time ranges first, turn off **Let Ask listen without confirming** in **Settings > Privacy**. Then choose **Send once** or **Always allow** each time. Only reviewed markers get listening notes.
 
 Open **Reviewed by Astra** in the marker list for the evidence. This note belongs to the conversation. It only appears when the recording, grid, marker and bass timing match. A thumbs down on the review hides the note. Clearing the chat removes review notes but leaves saved edits in place.
 
@@ -38,7 +40,9 @@ Ask “Are the drops on decks 2 and 3 a beat apart?” to check the difference a
 
 Ask “Smart sync deck 3” or “3 is off phrase” to fix a deck while everything keeps playing. Smart Sync uses the same cue pair as the deck’s button and falls back to the phrase grid. You can also ask for the nearest beat, bar or phrase, line up two chosen points, or put a double exactly together and then “one beat later”. Later delays that deck’s music. Ask reads the decks again and reports what is left. Tempo sync only matches speed, so decks can share a tempo and still be off phrase. A looping deck or one you don’t control stays where it is.
 
-Ask to load up to four tracks on empty decks, optionally a phrase before each drop, and start them together. Check that each track has a beatgrid and enough lead-in. Staging will stop if someone takes a deck.
+Ask “Quad drop these four” or “Double drop this with the one on deck 2.” Ask first checks the files, drops, beatgrids and decks. If something doesn’t fit, it tells you and leaves every deck as it was. Otherwise it swaps the paused tracks on those decks, cues each one a phrase before its drop and starts them together. A track with a short intro joins later, so all the drops still land at the same moment. Ask checks with you before it replaces a track that is playing. If a file won’t load, it puts your previous local tracks back, paused where they were.
+
+You can give one instruction for several decks, such as “Eject all four” or “Faders on 1 and 2 to half and kill the bass on 3 and 4.” If Ask doesn’t get an answer, say “try again” and it continues with your last request.
 
 Ask for recommendations from the playing track to see why a pair fits. With an outgoing track playing and the next track paused, specify a future point on the first and the matching point on the second. You can also request a bass swap there or on the next beat. Check the decks, times and levels before choosing **Run now**.
 
@@ -57,6 +61,26 @@ Live mixes local tracks. It looks for saved mix marks, then compatible drops or 
 For a timed move, try “On deck 1’s clock, fade deck 1 out and deck 2 in over eight bars starting four bars from now. Swap the bass over the middle bar.” Both decks should already be playing. You can also use positions in seconds, change a future move or cancel the plan. The desk runs the faders, trim and EQ on the playback clock.
 
 Closing Ask leaves Live running. Press **Stop** beside the live timer to cancel future moves and keep the current levels. Use “Stop all tracks” to pause playback. Taking over a deck, signing out, changing control modes or joining a room ends automation. If the desk stops hearing from Ask for 12 seconds, the mixer holds its levels.
+
+## Plan a transition
+
+Tell Ask what you have in mind before you need it. “Prepare a triple with these three. Start 16 bars before the drops, swap the bass from deck 1 to deck 2 on the drop, and fade deck 1 out over the next eight.” You can also bring a track in under the one that is playing, or ask for a double with a later bass swap. Two to four decks can take part.
+
+Bars count from the drop. Bar 0 is the moment the drops of all the decks sound together, bar −8 is eight bars before it. If you want to meet somewhere else, name another point in the track.
+
+Planning changes nothing. Ask reads the drops and beatgrids, even for tracks that are not on a deck yet, and tells you when something doesn’t fit. **Transition ready** appears at the top of Ask. Open **Plan** to see each deck’s fader as a filled shape and the bass you will hear as a line, with every move listed by bar. Press **Start** when you want it, or say “do it now.”
+
+Selecta then loads what is missing, matches the tempo, sets the faders and EQ, and starts the decks together. A deck whose intro is short comes in later, on its beat. From there the desk’s playback clock performs every start, fade, bass swap and stop. It does not wait for Ask, and it goes on when you close the panel. The line at the top shows the bar and what comes next. Tempo Sync goes off on the decks it cues, so that they land exactly where you planned. If the points you chose don’t meet on a beat, it also goes off on the decks that are already playing. They keep their tempo.
+
+- If one of the tracks is already playing, it keeps playing and the others join it. There must be at least four seconds before the first move, and a few more when a track has to load. When it is too late, Ask offers the next drop or phrase, or the next bar that leaves enough time.
+- Other tracks that are paused on those decks are only replaced when you agree. The button then says **Replace and start**. A plan never replaces a track that is playing.
+- If music is playing on a deck outside the plan, add that deck to the plan or pause it first.
+- If you change one of these decks while the tracks load, nothing starts and the deck is yours.
+- If a track won’t load, nothing starts, your previous tracks come back and Ask says what is on the decks.
+
+Say “save this as Rainy triple” to keep a plan. “Start Rainy triple” runs it another day, also with empty decks. Your saved plans are listed under **Plan** when nothing else is planned, with **Start** and a button to remove them. They stay on this device, up to 60 for your account.
+
+While it runs, you can still say “dip the mids on deck 2 four bars after the drop.” Press **Stop** to end the plan. The music and the levels stay as they are, and decks that have not started stay paused. Moving a control on a deck that still has something to do also ends it, as do joining a room, signing out and changing what Ask can do. A transition needs a solo desk with Auto Mix off.
 
 ## Friends and Vault
 

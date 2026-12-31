@@ -28,7 +28,10 @@ export async function component({ html, contents }, check) {
       define: {
         "process.env.NODE_ENV": '"production"',
         "import.meta.env": "{}",
+        "import.meta.glob": "noFiles",
       },
+      banner: { js: "const noFiles = () => ({});" },
+      loader: { ".vert": "text", ".frag": "text", ".glsl": "text" },
       stdin: { loader: "tsx", resolveDir: process.cwd(), contents },
     });
     server = await serve(dir);

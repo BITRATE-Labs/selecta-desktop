@@ -9,6 +9,14 @@ import {
   type Desk,
 } from "./desk";
 import { Guidance, only, requireThat, type Args } from "./input";
+import {
+  occupied,
+  Transitions,
+  type Request,
+  type Staged,
+} from "./transition-run";
+import type { Shape } from "./transition";
+import type { Side } from "../api";
 import type { Changes } from "./events";
 import { Directory, nameOf } from "./library";
 import { type Taste, recommendTracks } from "./sets";
@@ -16,6 +24,7 @@ import { account } from "./session";
 import type { Owner } from "./tools";
 import type { Approval, Output } from "./turn";
 import { MixClock, solo, stopWarning } from "./mix-clock";
+import { names } from "./deck-set";
 import { chooseDecks, deckSong, stageable } from "./live-transport";
 import { LiveRun, type Pair } from "./live-run";
 import { dig, editCrate, recording, SetLog, type Crate } from "./live-queue";
@@ -33,10 +42,20 @@ function samePair(pair: Pair, current: Pair) {
   );
 }
 
+const aborted = (e: unknown) =>
+  e instanceof DOMException && e.name === "AbortError";
+function reason(e: unknown) {
+  if (e instanceof Guidance) return e.message;
+  return aborted(e)
+    ? "The start was stopped. Check the decks."
+    : "Check the decks and account access.";
+}
+
 // One session per signed-in desk, independent of chat visibility and model
 // calls. Only a user gesture can grant a fresh Live session.
 export class LiveDJ {
   readonly clock: MixClock;
+  readonly transitions: Transitions;
   on = false;
   message = "";
   hint = "";
@@ -61,6 +80,7 @@ export class LiveDJ {
     this.read = read;
     this.events = events;
     this.clock = new MixClock(owner.member);
+    this.transitions = new Transitions(owner.member);
   }
   get active() {
     return this.on || this.opening || this.clock.active;
@@ -76,12 +96,7 @@ export class LiveDJ {
   }
   get status() {
     if (this.opening) return "Starting…";
-    if (!this.run)
-      return this.on
-        ? this.hint || "Watching the decks"
-        : this.clock.active
-          ? "Mixer plan"
-          : this.message;
+    if (!this.run) return this.solo;
     const r = this.run;
     if (r.phase === "closing") return "Final fade";
     if (r.phase === "mixing" && r.prepared && r.source) {
@@ -91,6 +106,17 @@ export class LiveDJ {
       );
     }
     return r.title ? "Next · " + r.title : "Last track";
+  }
+  /** Without a set that Ask is playing. */
+  private get solo() {
+    const planned = this.transitions.status(this.read());
+    if (planned) return planned;
+    if (this.on) return this.hint || "Watching the decks";
+    return this.clock.active ? "Mixer plan" : this.message;
+  }
+  /** Where the playhead of a running transition is. */
+  get bar() {
+    return this.transitions.bar(this.read());
   }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -111,6 +137,7 @@ export class LiveDJ {
       this.clock.status?.state,
       this.run?.phase,
       this.run?.prepared?.track.rev,
+      Math.floor((this.bar ?? 0) * 4),
     ].join("/");
     if (!force && key === this.previous) return;
     this.previous = key;
@@ -144,7 +171,7 @@ export class LiveDJ {
     this.timerOff();
     const stopped = this.clock.cancel(fence);
     this.on = this.opening = this.pending = this.checking = false;
-    this.run = undefined;
+    this.run = this.transitions.running = undefined;
     this.hint = "";
     this.message = message;
     this.emit(true);
@@ -156,12 +183,17 @@ export class LiveDJ {
     });
     return stopped;
   };
-  private error(e: unknown) {
-    this.stop(
-      e instanceof Guidance
-        ? e.message
-        : "Live stopped. Check the decks and account access.",
-    );
+  private error(e: unknown, before = this.active ? "Live stopped. " : "") {
+    if (!this.transitions.running) return void this.stop(before + reason(e));
+    const why = aborted(e) ? "Check the decks." : reason(e);
+    this.stop(why === stopWarning ? why : "Transition stopped. " + why);
+  }
+  /** A finished or refused start has nothing to say to the next request. */
+  forget() {
+    this.transitions.removed = undefined;
+    if (this.active) return;
+    this.message = "";
+    this.emit(true);
   }
   watch() {
     try {
@@ -183,6 +215,7 @@ export class LiveDJ {
     return {
       active: this.on,
       elapsed: this.elapsed,
+      transition: this.transitions.view(this.read()),
       tracksHeard: this.count,
       recent: this.log.recent(dir),
       advice: this.hint || undefined,
@@ -234,8 +267,11 @@ export class LiveDJ {
         this.clock.cancel();
         if (!this.on) {
           this.timerOff();
-          this.message = "Mixer plan complete";
+          this.message = this.transitions.running
+            ? "Transition complete"
+            : "Mixer plan complete";
         }
+        this.transitions.running = undefined;
       } else if (this.on && !this.clock.active) void this.suggest(desk, epoch);
       this.emit();
     })()
@@ -328,6 +364,18 @@ export class LiveDJ {
     }
   }
 
+  /** Nothing on the desk is planned. Watching does not count. */
+  get idle() {
+    return !this.run && !this.opening && !this.clock.active;
+  }
+  /** Whether Plan has something to show about what runs now. */
+  get planned() {
+    const { draft } = this.clock;
+    return !!this.run || !!this.transitions.running || !!draft?.steps.length;
+  }
+  private free() {
+    requireThat(this.idle, "Stop the current set or mixer plan first.");
+  }
   private async startWatching(a: Args, approve: Approval, epoch: number) {
     only(a, "action");
     if (!this.on) {
@@ -349,10 +397,7 @@ export class LiveDJ {
     approve: Approval,
     history: () => Promise<Taste>,
   ) {
-    requireThat(
-      !this.run && !this.opening && !this.clock.active,
-      "Stop the current set or mixer plan first.",
-    );
+    this.free();
     const epoch = this.epoch;
     solo(this.read());
     if (
@@ -494,17 +539,105 @@ export class LiveDJ {
       requireThat(await this.stop(), stopWarning);
       return receipt("Cancelled the plan and stopped Live");
     }
-    const result = await this.clock.edit(desk, a, approve, (draft) => {
+    const edit = this.clock.edit(desk, a, approve, (draft) => {
       requireThat(epoch === this.epoch && this.run === run, stale);
       run?.validateEdit(draft);
     });
+    const result = await edit.catch((e) => {
+      // Most refusals leave the plan running. Stop during the edit ends it.
+      const ended = this.transitions.running && !this.clock.active;
+      if (epoch === this.epoch && ended) this.error(e);
+      throw e;
+    });
     requireThat(epoch === this.epoch, stale);
+    this.transitions.changed(this.clock, a.action, this.read());
     if (this.clock.active) {
       this.message = "";
       this.timerOn();
     } else if (!this.on) this.timerOff();
     this.emit(true);
     return result;
+  }
+
+  private async startTransition(
+    a: Args,
+    desk: Desk,
+    approve: Approval,
+  ): Promise<Output> {
+    this.free();
+    const epoch = this.epoch;
+    const request = this.transitions.asked(a, desk);
+    const staged = await this.transitions.stage(request, desk);
+    await approve(staged.consent);
+    requireThat(epoch === this.epoch, stale);
+    this.free();
+    this.open();
+    return this.perform(staged, desk);
+  }
+  private open() {
+    this.opening = true;
+    this.message = "";
+    this.emit(true);
+  }
+  private async perform(staged: Staged, desk: Desk): Promise<Output> {
+    const epoch = this.epoch;
+    try {
+      // Stop here and Stop in the chat both end it.
+      const signal = AbortSignal.any([this.controller.signal, desk.signal]);
+      const output = await this.transitions.perform(
+        staged,
+        { ...desk, signal, account: account(this.owner, signal) },
+        this.clock,
+      );
+      requireThat(epoch === this.epoch, stale);
+      this.opening = false;
+      this.timerOn();
+      return output;
+    } catch (e) {
+      if (epoch === this.epoch) this.error(e, "");
+      throw e;
+    }
+  }
+  /** Start on the panel, exactly the plan it shows. The click is the approval,
+   * and Stop is there from then on. */
+  startPlan = async (request: Request) => {
+    if (!this.idle) return;
+    const desk = this.desk();
+    const epoch = this.epoch;
+    this.open();
+    try {
+      const full = this.occupied(request.shape);
+      requireThat(
+        request.replace || !full.length,
+        `There is another track on ${names(full)}. Press Replace and start to swap it.`,
+      );
+      const staged = await this.transitions.stage(request, desk);
+      requireThat(
+        await desk.account.access(),
+        "Access changed. Sign in to Selecta again.",
+      );
+      await this.perform(staged, desk);
+    } catch (e) {
+      if (epoch === this.epoch) this.opening = false;
+      if (!this.idle) return;
+      // The model gets a time to try. The DJ asks for it.
+      this.message = this.hint = reason(e).replace(
+        / Use meet:.*$/,
+        " Ask for a later point.",
+      );
+      this.emit(true);
+    }
+  };
+  /** Paused decks whose track a plan replaces. */
+  occupied(shape: Shape) {
+    return occupied(this.desk(), shape)
+      .map((p) => (p.deck - 1) as Side)
+      .filter((i) => !this.read().s.view.board.decks[i].playing);
+  }
+  /** The saved plans or the one that waits changed on the panel. */
+  arrange(change: (t: Transitions) => void) {
+    change(this.transitions);
+    this.emit(true);
   }
 
   private async editQueue(
@@ -555,6 +688,12 @@ export class LiveDJ {
     history: () => Promise<Taste>,
   ): Promise<Output> {
     if (which === "schedule") return this.schedule(a, desk, approve);
+    if (which === "transition") {
+      if (a.action === "start") return this.startTransition(a, desk, approve);
+      const output = await this.transitions.tool(a, desk, approve);
+      this.emit(true);
+      return output;
+    }
     if (a.action === "history") {
       return { result: this.log.history(desk.dir, a) };
     }
@@ -569,7 +708,9 @@ export class LiveDJ {
         const epoch = this.epoch;
         await approve({
           kind: "live",
-          title: "Stop Live?",
+          title: this.transitions.running
+            ? "Stop the transition?"
+            : "Stop Live?",
           lines: ["Leave playback and levels where they are."],
         });
         requireThat(epoch === this.epoch, stale);

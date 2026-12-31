@@ -160,6 +160,49 @@ fn a_practice_start_cannot_survive_a_mode_or_preference_change() -> Result<()> {
 }
 
 #[test]
+fn an_eject_skips_the_question_until_another_dj_is_here() -> Result<()> {
+    use selecta_room::stage::{Access, Person};
+    let me = Actor::Dj(1);
+    let person = |role, access| Person {
+        role,
+        access,
+        ..Person::default()
+    };
+    let alone = vec![person(me, Access::Owner)];
+    let with = |role, access| [alone.clone(), vec![person(role, access)]].concat();
+    // Who is here, whether that is another DJ, whether it is anybody.
+    for (people, djs, anybody) in [
+        (vec![], false, true),
+        (alone.clone(), false, false),
+        (with(Actor::Dj(2), Access::Listener), false, true),
+        (with(Actor::Dj(2), Access::Member), true, true),
+    ] {
+        let core = ready();
+        let host = Host::default();
+        {
+            let mode = core.mode.lock();
+            let s = mode.session()?;
+            s.live.lock().mix.board.decks[0].playing = true;
+            let mut status = s.status.lock();
+            status.role = me;
+            status.group.get_or_insert_default().people = people;
+            assert_eq!((status.with_djs(), status.with_people()), (djs, anybody));
+        }
+        let eject = Change::new(0, Op::Unload, 1.).on(&core.prepared(0)?);
+        let refused = |core: &Core| {
+            core.control(&host, eject)
+                .err()
+                .is_some_and(|e| e.to_string().contains("Pause this deck"))
+        };
+        assert!(refused(&core), "the DJ did not choose this");
+        core.preferences
+            .change(preferences::Choice::LiveEject, true);
+        assert_eq!(refused(&core), djs);
+    }
+    Ok(())
+}
+
+#[test]
 fn play_all_only_submits_paused_edits_owned_by_the_dj() -> Result<()> {
     let core = ready();
     let host = Host::default();
@@ -385,5 +428,47 @@ fn a_phrase_edit_needs_the_current_revision_and_supplier() -> Result<()> {
         core.regrid(&edit).err().unwrap().to_string(),
         "Only the track supplier can edit phrase markers"
     );
+    Ok(())
+}
+
+#[test]
+fn the_display_hears_of_a_planned_stop_before_it_happens() -> Result<()> {
+    let core = ready();
+    {
+        let mode = core.mode.lock();
+        let clip = Clip::new(Id([3; 32]), vec![[0.1; 2]; 480_000]);
+        mode.session()?.live.lock().mix.clips[0] = Some(Arc::new(clip));
+    }
+    let stops = || {
+        let head = json!(core.motion().unwrap())["decks"][0].clone();
+        (head["speed"] != 0., head["stops"].as_u64())
+    };
+    let render = |blocks: usize| {
+        let mode = core.mode.lock();
+        for _ in 0..blocks {
+            mode.session().unwrap().pump();
+            let mut out = [Output::default(); 480];
+            mode.session().unwrap().live.lock().render(&mut out);
+        }
+    };
+    let press = |op, next_beat| {
+        let mode = core.mode.lock();
+        let s = mode.session()?;
+        let mut m = s.change(0, op, 0.);
+        m.next_beat = next_beat;
+        s.request(m)?;
+        s.pump();
+        anyhow::Ok(())
+    };
+    press(Op::Play, false)?;
+    render(3);
+    assert_eq!(stops(), (true, None));
+    // The next beat at 120 BPM, seen from the third block.
+    press(Op::Pause, true)?;
+    assert_eq!(stops(), (true, Some(24_000 - 3 * 480)));
+    render(4);
+    assert_eq!(stops(), (true, Some(24_000 - 7 * 480)));
+    render(50);
+    assert_eq!(stops(), (false, None));
     Ok(())
 }

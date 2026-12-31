@@ -5,6 +5,7 @@ import { type BrowserApi } from "../library";
 
 import type { RefObject } from "react";
 import type { Panel, ShowPanel } from "./panels";
+import { pressPlay } from "../play-press";
 import { deckAction, deskShortcut, globalShortcut } from "./shortcut";
 
 import { baseCode, type CommandId } from "../keyboard-bindings";
@@ -76,15 +77,18 @@ function deskKey(
     if (!deckKey && !libraryKey(id, shown, browser, commands)) return;
   } else if (action.op === "control") {
     const { change, value } = action;
-    if (change === "cue_on") held.set(e.code || baseCode(e), i);
-    act(
-      i,
-      d,
-      change,
-      value,
-      commands.quantize(i) &&
-        ["play", "pause", "toggle_fader"].includes(change),
-    );
+    if (change === "play" || change === "pause")
+      pressPlay(s, i, commands.quantize(i));
+    else {
+      if (change === "cue_on") held.set(e.code || baseCode(e), i);
+      act(
+        i,
+        d,
+        change,
+        value,
+        commands.quantize(i) && change === "toggle_fader",
+      );
+    }
   } else if (action.op === "phones") commands.cue(i);
   else commands.bass();
   e.preventDefault();

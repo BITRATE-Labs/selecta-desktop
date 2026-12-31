@@ -1,7 +1,7 @@
 //! The model never chooses a native command, file or session. The panel
 //! supplies the approved, revision-bound controls and source positions.
 use super::*;
-use selecta_engine::take::automation::{ClockDeck, LevelMove};
+use selecta_engine::take::automation::{ClockDeck, MixPlan};
 
 impl Desk {
     pub(super) fn assistant_clock(&self, member: &str, v: &Value) -> Result<Value> {
@@ -30,21 +30,18 @@ impl Desk {
     pub(in crate::desk) fn assistant_plan(&self, v: &Value) -> Result<Value> {
         ensure!(self.running(), "Open a working audio output first");
         let revision = field(v, "revision")?;
-        let reference: ClockDeck = field(v, "reference")?;
-        ensure!(
-            v["steps"]
-                .as_array()
-                .is_some_and(|s| (1..=48).contains(&s.len())),
-            "Check the mix plan"
-        );
-        let steps: Vec<LevelMove> = field(v, "steps")?;
-        for deck in std::iter::once(reference).chain(steps.iter().map(|s| s.deck)) {
-            let side = deck.side;
+        let plan: MixPlan = serde_json::from_value(v.clone()).context("Check the mix plan")?;
+        let named = std::iter::once(plan.reference)
+            .chain(plan.launch.iter().copied())
+            .chain(plan.steps.iter().map(|s| s.deck))
+            .chain(plan.cues.iter().map(|c| c.deck));
+        for ClockDeck { side, .. } in named {
             ensure!(
                 side < DECKS && !self.line(side) && !self.checking(side) && !self.copying(side),
                 "The mix needs available local decks"
             );
         }
+        let starts = !plan.launch.is_empty();
         let status = {
             let mode = self.mode.lock();
             let session = mode.session()?;
@@ -56,8 +53,11 @@ impl Desk {
                 );
             }
             let mut live = session.live.lock();
-            live.schedule_mix(revision, reference, steps)?
+            live.schedule_mix(revision, plan)?
         };
+        if starts {
+            Platform::pressed(self);
+        }
         Ok(json!(status))
     }
 }

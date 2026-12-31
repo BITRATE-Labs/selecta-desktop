@@ -549,7 +549,7 @@ export function EditorWave({
                 (note && selectedMarker === "cue:" + note.key) || undefined
               }
               data-loop={end != null || undefined}
-              data-hint={label + " · " + clock(frame, true)}
+              data-hint={label + " · " + clock(frame)}
               style={{
                 left: x(frame),
                 color: note ? cueColor(note.art.ink) : undefined,
@@ -584,7 +584,7 @@ export function EditorWave({
                 data-phase={p.phase}
                 data-origin={p.origin}
                 data-pin={p.at}
-                data-hint={sectionHint(p) + " · " + clock(p.at, true)}
+                data-hint={sectionHint(p) + " · " + clock(p.at)}
                 style={{ left: x(p.at) }}
               >
                 {!overview && p.fit && <strong>{p.label}</strong>}
@@ -595,7 +595,7 @@ export function EditorWave({
                 className="sectionBass"
                 data-pin={p.bass_at}
                 data-marker={"phrase:" + p.at}
-                data-hint={"Bass · " + p.label + " · " + clock(p.bass_at, true)}
+                data-hint={"Bass · " + p.label + " · " + clock(p.bass_at)}
                 style={{ left: x(p.bass_at) }}
               />
             )}
@@ -636,7 +636,7 @@ export function EditorWave({
               className="findSelection"
               data-id="find-selection"
               data-side={away}
-              data-hint={"Return to " + clock(at, true)}
+              data-hint={"Return to " + clock(at)}
               onClick={findSelection}
             >
               <Icon name="arrow" reverse={away === "left"} /> Find selection

@@ -552,7 +552,8 @@ at the first failure. Each result says `accepted` with the value read back,
 or why not. `tint` colours the flash; the default is the app's accent colour.
 
 `unload` ejects a paused deck, solo or in a room. In a room only the DJ who
-holds the deck can eject it, and a clock running an earlier version of
+holds the deck can eject it. `value: 1` ejects a playing deck when
+`live_eject` is on and no other DJ is here. A clock running an earlier version of
 Selecta refuses.
 
     curl -X POST $A/do -d '{"actions":[{"op":"play","side":0},{"op":"fader","side":0,"value":0.8}]}'

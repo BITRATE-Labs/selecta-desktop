@@ -88,9 +88,17 @@ export function fakeBroadcast(window) {
   }
 
   function save(r) {
-    const { key, ...profile } = r.profile;
-    if (profile.id ? key !== undefined : key !== "example-input")
-      throw Error("Unexpected key field");
+    // As the desk does: a key comes in once and never goes back out.
+    const before = profiles.find((p) => p.id === r.profile.id)?.outputs ?? [];
+    const outputs = r.profile.outputs.map(({ key, ...o }) => {
+      const saved = before.some(
+        (b) => b.service === o.service && b.server === o.server,
+      );
+      if (key === undefined ? !saved : key !== "example-input")
+        throw Error("Enter just the stream key.");
+      return o;
+    });
+    const profile = { ...r.profile, outputs };
     if (profile.id)
       profiles[profiles.findIndex((p) => p.id === profile.id)] = profile;
     else profiles.push({ ...profile, id: ++last });
@@ -126,6 +134,9 @@ export function fakeBroadcast(window) {
       skipped: 7,
       age: 10,
     };
+    window.direct.outputs = window.direct.profile.outputs.map(() => ({
+      ...window.direct.transport,
+    }));
     if (window.loseStart) throw Error("Missing start reply");
   }
   async function broadcast(r) {
@@ -202,6 +213,13 @@ async function compactStream({ e, resize, same, until, shot }, by) {
     await until(by("live") + `?.dataset.state==="${state}"`);
     await until(fit, "header fits at 900px");
     same(
+      await e(
+        `[...${by("live")}.children].every(c=>c.offsetWidth>0) && ${by("live")}.scrollWidth<=${by("live")}.clientWidth`,
+      ),
+      true,
+      "the service and its state are readable when " + state,
+    );
+    same(
       await e(visible("live")),
       true,
       "reachable 900px stream control when " + state,
@@ -245,6 +263,117 @@ async function compactStream({ e, resize, same, until, shot }, by) {
   return { badge, header, checkStop, resize, restore, visible };
 }
 
+/** Twitch beside VRCDN, a server of one's own, and one of them in trouble. */
+async function services(
+  { e, resize, same, until, shot },
+  { by, press, set, hands },
+) {
+  const text = (name) => by(name) + "?.textContent";
+  await press("new");
+  await set("name", "Club night");
+  await set("key", "example-input");
+  await press("add");
+  same(await e(by("service-2") + ".value"), "twitch");
+  same(
+    await e(by("service-2") + ".querySelector('[value=vrcdn]').disabled"),
+    true,
+    "a service is offered once",
+  );
+  await set("key-2", "example-input");
+  same(await e(by("rate") + ".value"), "3500");
+  await shot("services-two");
+  for (const [width, height] of [
+    [900, 640],
+    [460, 760],
+  ]) {
+    await resize(width, height);
+    same(
+      await e(
+        "[...document.querySelectorAll('.castPanel input,.castPanel select,.castPanel button')].every(b=>b.getBoundingClientRect().right<=innerWidth)",
+      ),
+      true,
+      "the form fits " + width,
+    );
+    await shot("services-two-" + width);
+  }
+  await resize(1440, 900);
+  await press("save");
+  await until(by("open") + '.textContent==="VRCDN + Twitch"');
+  await shot("services-pick");
+  await press("edit");
+  await press("drop");
+  same(await e(by("rate") + ".value"), "3500");
+  await set("service", "youtube");
+  same(await e(by("key") + ".required"), true, "a new service needs a key");
+  await set("service", "twitch");
+  same(await e(by("key") + ".required"), false, "Twitch still has its own");
+  await e(
+    "[...document.querySelectorAll('.castPanel form button')].find(b=>b.textContent==='Cancel').click()",
+  );
+  await press("review");
+  await until(by("preview") + '?.dataset.state==="ready"');
+  same(
+    await e(
+      "[...document.querySelectorAll('.castOutputs li')].map(l=>l.innerText.replace(/\\s+/g,' '))",
+    ),
+    ["VRCDN RTMP, unencrypted", "Twitch RTMPS"],
+  );
+  await shot("services-confirm");
+  await hands("confirm");
+  await until(text("stop") + '==="Stop VRCDN + Twitch"');
+  await shot("services-live");
+  await until(text("open") + '==="VRCDN + Twitch · Live"');
+  await e(
+    "Object.assign(window.direct.outputs[1],{state:'reconnecting',kbps:0,retries:2,error:'Could not send to Twitch. Trying again.'})",
+  );
+  await until(text("open") + '==="Twitch · Reconnecting"');
+  same(await e(by("open") + ".dataset.state"), "reconnecting");
+  await shot("services-trouble");
+  await e("document.querySelector('.castMeter details').open=true");
+  await shot("services-health");
+  await resize(900, 640);
+  await shot("services-health-900");
+  await resize(1440, 900);
+  await press("stop");
+  const confirm = 'document.querySelector("[data-id=end-confirm]")';
+  await until("!!" + confirm);
+  await e(confirm + ".click()");
+  await until("!window.direct && !!" + by("new"));
+
+  await press("new");
+  await set("name", "Festival main stage");
+  await set("service", "kick");
+  same(
+    await e(by("server") + ".value.startsWith('rtmps://')"),
+    true,
+    "Kick starts from its documented address",
+  );
+  await shot("services-kick");
+  await set("service", "custom");
+  same(await e(by("server") + ".value"), "");
+  same(await e(by("rate") + ".value"), "3500");
+  await set("server", "rtmp://stage.example.org/live");
+  await set("key", "example-input");
+  await shot("services-custom");
+  await press("save");
+  await until(text("open") + '==="Festival main stage"');
+  await shot("services-custom-pick");
+  for (const name of ["Festival main stage", "Club night"]) {
+    await press("forget");
+    await press("remove");
+    await until("!" + by("remove"));
+    if (name !== "Club night")
+      await set(
+        "profile",
+        await e(
+          "[..." +
+            by("profile") +
+            ".options].find(o=>o.text==='Club night').value",
+        ),
+      );
+  }
+}
+
 export async function streamingUI(suite) {
   const { e, call, same, until, shot } = suite;
   const by = (name) =>
@@ -274,19 +403,21 @@ export async function streamingUI(suite) {
       });
   };
   const compact = await compactStream(suite, by);
-  same(await e("!!" + by("open")), true, "VRCDN in Visuals");
+  same(await e(by("open") + ".textContent"), "Stream", "nothing chosen yet");
   await press("open");
   await set("name", "Test stream");
   same(
     await e(by("rate") + ".value"),
-    "3000",
-    "new profiles use 720p at 3000 kbps",
+    "3500",
+    "new profiles use 720p at 3500 kbps",
   );
   same(await e(by("fps") + ".value"), "30", "new streams default to 30 fps");
   await shot("direct-profile");
   await set("key", "example-input");
   same(await e(by("key") + ".type"), "password");
+  same(await e(by("service") + ".value"), "vrcdn", "VRCDN stays the default");
   await press("save");
+  await until(by("open") + '.textContent==="VRCDN"');
   await press("new");
   await set("name", "Other output");
   await set("key", "example-input");
@@ -298,6 +429,7 @@ export async function streamingUI(suite) {
   same(await e(by("profile") + ".value"), "2");
   await press("edit");
   same(await e(by("key") + ".value"), "");
+  same(await e("/^•+$/.test(" + by("key") + ".placeholder)"), true, "masked");
   same(await e(by("fps") + ".value"), "24");
   await set("name", "Rehearsal 2");
   await press("save");
@@ -312,11 +444,15 @@ export async function streamingUI(suite) {
     same(await e("!!window.agentSays.result"), true);
     same(
       await e(
-        "/Rehearsal 2|Test stream|example-input|Go live/.test(JSON.stringify(window.agentSays))",
+        "/Rehearsal 2|Test stream|example-input|Go live|Twitch|rtmp/.test(JSON.stringify(window.agentSays))",
       ),
       false,
     );
   }
+  await services(suite, { by, press, set, hands });
+  await e("window.streamCalls.length=0");
+  await set("profile", "2");
+  await until("streamPolicy.id===2");
   await press("spout");
   await until('window.output.always.includes("orbit")');
   same(
@@ -365,14 +501,15 @@ export async function streamingUI(suite) {
   const audio = 'document.querySelector(".castProgram")?.textContent';
   await until(audio + '?.includes("24 fps")');
   await until(audio + '?.includes("320 kbps")');
-  const health = 'document.querySelector(".castMeter details").textContent';
+  const health =
+    '[...document.querySelectorAll(".castMeter tr")].map(r=>[...r.cells].map(c=>c.textContent).join(" ")).join("|")';
   same(
-    await e(health + '.includes("Video frames skipped 7 ")'),
+    await e(health + '.includes("Video frames skipped 7|")'),
     true,
     "video only",
   );
   same(
-    await e(health + '.includes("Audio missed 30 ms")'),
+    await e(health + '.includes("Audio missed 30 ms|")'),
     true,
     "three 10 ms master blocks",
   );
@@ -398,7 +535,7 @@ export async function streamingUI(suite) {
   await press("review");
   await hands("confirm");
   await until("window.direct?.profile.id===1");
-  same(await e("window.direct.profile.kbps"), 3000);
+  same(await e("window.direct.profile.kbps"), 3500);
   same(await e("window.direct.profile.fps"), 30);
   await until(audio + '?.includes("30 fps")');
   await until(

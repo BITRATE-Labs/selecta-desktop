@@ -99,7 +99,7 @@ impl Desk {
                 out.push(format!("deck {} is playing", playing.join(", ")));
             }
             let status = s.status.lock();
-            if status.group.as_ref().is_some_and(|g| g.ended.is_none()) {
+            if status.with_people() && status.group.as_ref().is_some_and(|g| g.ended.is_none()) {
                 out.push("you are in a room".to_owned());
             }
         }
