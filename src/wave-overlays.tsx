@@ -198,7 +198,7 @@ export function EmptyWave({
           <span>Empty</span>
         )
       ) : (
-        <span className={error ? "bad" : ""}>
+        <span className={error ? "bad" : "preparing"}>
           {error || "Preparing audio…"}
         </span>
       )}

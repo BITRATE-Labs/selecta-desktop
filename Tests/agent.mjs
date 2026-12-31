@@ -15,7 +15,7 @@ const flash = read("../src/agent-flash.tsx");
 const routes = [...doc.matchAll(/^### `(GET|POST) \$A\/([a-z/]+)/gm)].map(
   (m) => [m[1], m[2]],
 );
-assert.equal(routes.length, 29, "one section per endpoint");
+assert.equal(routes.length, 30, "one section per endpoint");
 const posts = [
   "wait",
   "do",
@@ -27,7 +27,7 @@ const posts = [
   "record",
   "quit",
 ];
-const both = ["settings", "sharing", "playlists", "dialog"];
+const both = ["settings", "sharing", "playlists", "dialog", "visuals"];
 for (const [method, name] of routes) {
   assert.ok(server.includes('"' + name), "server routes /" + name);
   const post = posts.includes(name) || name.startsWith("room/");

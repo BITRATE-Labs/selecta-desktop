@@ -1,8 +1,11 @@
+import { Empty } from "./empty";
 import type { ElsewhereList } from "./shared-browser";
 import { isComputer } from "./computer-rows";
 import { useFavorites } from "./use-hidden";
+import { isFavorite } from "./favorite-mix";
+import { MixContext } from "./mix-context";
 import { queueKey } from "./smart-load";
-import type { DragEvent, ReactNode } from "react";
+import { useContext, type DragEvent, type ReactNode } from "react";
 import { send, complain } from "./api";
 import { browserMusic } from "./browser-music";
 import { notCached } from "./beatport";
@@ -74,6 +77,7 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
     controls,
   } = tree;
   const favorites = useFavorites(lib);
+  const { groups: mixes } = useContext(MixContext);
   function dropGroup(group: string) {
     return {
       onDragOver: (e: DragEvent) => {
@@ -461,6 +465,8 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
         {item("recommended", "Recommended", "smartSnap")}
         {(favorites.size > 0 || source === "favorites") &&
           item("favorites", "Favorites", "star")}
+        {(mixes.some(isFavorite) || source === "mixes") &&
+          item("mixes", "Favorite mixes", "star")}
         {tree.keepInVault && tree.choosing && (
           <button
             type="button"
@@ -488,7 +494,9 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
         )}
       </div>
       {query && !view.total && (
-        <div className="sourceNoMatch">No playlists found</div>
+        <div className="sourceNoMatch">
+          <Empty small icon="search" name="No matches" />
+        </div>
       )}
       <div
         className="sourcesWindow"

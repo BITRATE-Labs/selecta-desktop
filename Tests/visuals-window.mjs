@@ -14,6 +14,7 @@ import { URL } from "node:url";
 import { setInterval, clearInterval } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { made } from "../Scripts/visual-pictures.mjs";
+import { mutateLayouts } from "../src/visual-layout-store.ts";
 import { controls } from "../web/cdp.mjs";
 import { visualDesk } from "./visuals-harness.mjs";
 import { checkLayerMixer, mixerMedia } from "./visual-mixer.mjs";
@@ -107,6 +108,8 @@ function command(v) {
     if (v.scene) desk.director.asked++;
     return desk.director;
   }
+  if (action === "layout")
+    return (desk.savedLayouts = mutateLayouts(desk.savedLayouts, v));
   if (action !== "take") return null;
   const revision = (desk.shows[v.venue]?.revision ?? 0) + 1;
   return (desk.shows[v.venue] = {

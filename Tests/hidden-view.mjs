@@ -93,6 +93,13 @@ try {
   assert.equal(added.key, "mine-2");
   assert.equal(added.anchor, undefined);
   await click(header("mine-1"));
+  // This one has them all. The button says so and stays clickable.
+  await until(q(add) + "?.dataset.done==='true'");
+  assert.equal(await e(q(add) + ".disabled"), false);
+  await click(add);
+  await until(q(".toast") + "?.textContent.startsWith('Already in ')");
+  assert.equal(await e("ops.length"), 1);
+  await shot("playing-tracks-in-playlist");
   assert.equal(await n(rows(0, 1)), 2);
   assert.equal(await n(rows(1, 1)), 1);
   await hideFirst();

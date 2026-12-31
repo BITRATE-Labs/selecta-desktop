@@ -45,7 +45,7 @@ const fn k(
 }
 use Kind::*;
 use Level::{Full, Play};
-const KEYS: [Key; 28] = [
+const KEYS: [Key; 29] = [
     k("sync", Play, Bool, "", "load-sync"),
     k("lock", Play, Bool, "", "load-lock"),
     k("remember", Play, Bool, "", "remember-decks"),
@@ -54,6 +54,7 @@ const KEYS: [Key; 28] = [
     k("smart_load", Play, Bool, "", "smart-load"),
     k("jog_breaks_sync", Play, Bool, "", "jog-breaks-sync"),
     k("solo_fader", Full, Bool, "", "solo-fader"),
+    k("match_loudness", Play, Bool, "", "match-loudness"),
     k(
         "analysis_bpm",
         Play,
@@ -107,11 +108,13 @@ const KEYS: [Key; 28] = [
     k("usage_analytics", Full, Bool, "", ""),
 ];
 /// Keys an agent may never touch, and why.
-pub(super) const REFUSED: [(&str, &str); 3] = [
+pub(super) const REFUSED: [(&str, &str); 5] = [
     (
         "agent",
         "an agent never raises its own access. Lower it with POST /access",
     ),
+    ("assistant", "what Ask may do stays with the DJ"),
+    ("assistant.audio", "what Ask may hear stays with the DJ"),
     ("accounts", "sign-in and account tokens stay with the DJ"),
     ("usage_token", "the analytics project token is a secret"),
 ];
@@ -268,6 +271,7 @@ fn deck_value(key: &str, s: &selecta_desk::preferences::Settings) -> Option<Valu
         "smart_load" => json!(s.smart_load),
         "jog_breaks_sync" => json!(s.jog_breaks_sync),
         "solo_fader" => json!(s.solo_fader),
+        "match_loudness" => json!(s.match_loudness),
         "analysis_bpm" => json!(s.analysis_bpm),
         "snap_cue" => json!(s.snap_cue),
         "phrase_call" => json!(s.phrase_call),

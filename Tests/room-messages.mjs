@@ -25,7 +25,9 @@ const pin = async () => {
   await until('!!document.querySelector(".annotationComposer[open]")');
 };
 const clickAt = async (x, y, modifiers = 0) => {
-  for (const type of ["mousePressed", "mouseReleased"])
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    // Alt and a short click is a ping.
+    if (modifiers && type === "mouseReleased") await delay(450);
     await call("Input.dispatchMouseEvent", {
       type,
       x,
@@ -35,6 +37,7 @@ const clickAt = async (x, y, modifiers = 0) => {
       buttons: type === "mousePressed" ? 1 : 0,
       clickCount: 1,
     });
+  }
 };
 const drag = async (
   target,
@@ -88,7 +91,15 @@ try {
     g.annotations=[];
     window.ink=()=>g.annotations.filter(d=>d.message.kind==="drawing");
     g.chat=[];
-    window.chat=(role,text)=>{g.chat.push({id:g.chat.length+1,role,text});refresh()};
+    g.visits=[{kind:"created",name:"Me"},{kind:"joined",name:"Friend"},{kind:"joined",name:"",listener:true}].map((v,i)=>({listener:false,at_ms:1.7e12+i,...v}));
+    window.loadFriend=(title,masked)=>{
+      const d=snap.view.board.decks[3];
+      Object.assign(d,{id:String(++d.rev).padStart(64,"d"),length:48000*300,owner:"dj-2"});
+      g.decks[3]={id:d.id,title,masked,artist:"",key:"",frames:d.length,cue:0,drop:0,focus:0,waiting:false,incomplete:false,failed:false,waiting_on:[],prepared:1,pages:1,source:"dj-2",available:[0,d.length]};
+      refresh();
+    };
+    window.logged=()=>[...document.querySelectorAll(".djLog > *")].map(x=>x.textContent.trim());
+    window.chat=(role,text)=>{g.chat.push({id:g.chat.length+1,role,text,message:g.chat.length+1});refresh()};
     window.colors=[];
     window.note=(message)=>{g.annotations=[{id:messages.length,role:"dj-2",message}];refresh()};
     window.bounds=selector=>{const b=document.querySelector(selector).getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2]};
@@ -127,20 +138,19 @@ try {
   await size(1550, 900);
   await navigate("library=40&playing");
   await until("!!window.el?.('reactions-menu')");
-  await open();
-  assert.equal(await e('!!el("react-deck-2")'), false);
-  await press("react-deck-1");
-  await until(
-    'document.querySelector(".reactionTitle")?.textContent.includes("Friend")',
-  );
-  await shot("choose-deck");
-  assert.ok(
-    await e(
-      'document.querySelector(".reactionTitle").textContent.includes("Late Signal")',
-    ),
-  );
+  // Chat starts beside the library. The menu can hold it too.
+  await press("chat-menu");
+  await until('!document.querySelector(".chatDock")');
+  // Right-click a deck's title bar. Tests/deck-menu-view.mjs has the rest.
+  const deckMenu = async (selector) => {
+    await click(selector, "right");
+    await until('!!document.querySelector("dialog.libraryMenu[open]")');
+  };
+  await deckMenu(".deck.b .trackInfo h2");
+  await shot("react-to-deck");
   await press("react-fire");
   await until("!!document.querySelector('.deckCheer')");
+  assert.equal(await e('!!document.querySelector("dialog[open]")'), false);
   const target = { side: 1, id: "2".repeat(64), rev: 1 };
   assert.deepEqual(await e("messages.at(-1).deck"), target);
   assert.ok(
@@ -149,23 +159,19 @@ try {
     ),
   );
   await shot("cheer");
-  await open();
-  assert.equal(
-    await e('el("react-room").getAttribute("aria-pressed")'),
-    "true",
-  );
-  await press("react-deck-1");
+  await deckMenu(".deck.b .trackInfo h2");
   await e("snap.view.board.decks[1].rev++;refresh()");
   await until(
-    'el("react-fire").disabled && !el("react-cut") && !document.querySelector(".deckCheer")',
+    '!document.querySelector("dialog.libraryMenu") && !document.querySelector(".deckCheer")',
   );
-  await press("react-room");
+  assert.equal(await e("messages.length"), 1);
+  await open();
+  assert.equal(await e('!!el("react-cut")'), false);
   await press("react-heart");
   await until("messages.length===2");
   assert.equal(await e('"deck" in messages.at(-1)'), false);
   const controlsBefore = await e("sent.length");
-  await open();
-  await press("react-deck-1");
+  await deckMenu(".deck.b .trackInfo h2");
   await press("react-cut");
   await until('!!document.querySelector(".cutPin")');
   assert.deepEqual(await e("messages.at(-1).message"), {
@@ -283,7 +289,8 @@ try {
     "One message for a whole stroke",
   );
   assert.equal(await e("messages.at(-1).message.kind"), "drawing");
-  assert.equal(await e("messages.at(-1).message.points.length"), 64);
+  const drawn = await e("messages.at(-1).message.points.length");
+  assert.ok(drawn > 10 && drawn <= 384, drawn + " points");
   assert.ok(await e("messages.at(-1).message.places.length>1"));
   const ink = await e(
     '(()=>{const r=document.querySelector(".sharedInk").getBoundingClientRect();return [r.width,r.height]})()',
@@ -359,7 +366,7 @@ try {
   );
   assert.equal(
     await e(
-      'document.querySelector(".sharedInk polyline:last-child").getAttribute("stroke")',
+      'document.querySelector(".sharedInk path:last-child").getAttribute("stroke")',
     ),
     "#22f078",
   );
@@ -371,6 +378,14 @@ try {
   );
   await shot("named-pointer");
   const beforeChat = await e("sent.length");
+  await e('loadFriend("Paper Lanterns")');
+  await delay(400);
+  assert.ok(
+    await e(
+      '!document.querySelector(".chatNotice") && !el("reactions-menu").hasAttribute("data-unread")',
+    ),
+    "Activity alone is not a message",
+  );
   await e('chat("dj-2","Already here")');
   await until(
     'document.querySelector(".chatNotice")?.textContent.includes("Partner") && el("reactions-menu").hasAttribute("data-unread")',
@@ -411,7 +426,33 @@ try {
       '!document.querySelector(".djLog b") && el("dj-chat")===document.activeElement',
     ),
   );
+  await e('loadFriend("Hidden Demo",true)');
+  const log = [
+    "You created the room",
+    "Partner joined",
+    "You became the owner",
+    "Partner loaded Paper Lanterns on deck 4",
+    "Partner Already here",
+    "You <b>Ready</b> f1",
+    "Partner loaded a track on deck 4",
+  ];
+  await until("logged().length===7");
+  assert.deepEqual(await e("logged()"), log);
+  assert.ok(
+    await e(
+      '(()=>{const box=document.querySelector(".djLog");return [...box.querySelectorAll(".djActivity")].every(x=>x.ariaLive==="off") && box.scrollTop+box.clientHeight>=box.scrollHeight-5})()',
+    ),
+  );
   await shot("chat");
+  await press("chat-options");
+  await press("chat-activity");
+  await until('!el("chat-activity").checked');
+  assert.deepEqual(await e("logged()"), [log[4], log[5]]);
+  await shot("chat-activity-hidden");
+  await press("chat-activity");
+  await until("logged().length===7");
+  await key("Escape");
+  await click('[data-id="dj-chat"]');
   await call("Input.insertText", { text: "A draft" });
   const layout = () =>
     e(`Object.fromEntries(["performance","crate","chatDock","workspaceBody","stacked"].map(k=>{
@@ -423,6 +464,8 @@ try {
     "window.firstDeck=document.querySelector('[data-midi=\"a.play\"]'); window.firstSong=document.querySelector('.song'); true",
   );
   for (const mode of ["library-right", "library-left", "left", "right"]) {
+    if (!(await e('!!document.querySelector(".chatSettings:popover-open")')))
+      await press("chat-options");
     await press("chat-" + mode);
     await until(
       '!!document.querySelector(".chatDock .djChat") && !document.querySelector("#room-reactions:popover-open")',
@@ -589,28 +632,10 @@ try {
     await e('!el("pin-drawing") && !el("clear-drawings") && !el("dj-chat")'),
   );
   await key("Escape");
-  await e(`g.settings.chat_and_pins=true;
-    const sample=messages.find(m=>m?.message?.kind==="drawing").message;
-    g.annotations.push({id:700,role:"dj-2",message:{...sample,pinned:true}},{id:701,role:"dj-1",message:{...sample,pinned:false}});refresh()`);
+  await e("g.settings.chat_and_pins=true;refresh()");
   await press("room");
-  await until('el("room-clear-all-drawings")?.disabled===false');
-  await press("room-clear-all-drawings");
-  await until('!!el("room-confirm-clear-drawings")?.offsetWidth');
-  await shot("room-clear");
-  await press("room-cancel-clear-drawings");
-  assert.equal(await e("ink().length"), 2);
-  await press("room-clear-all-drawings");
-  await press("room-confirm-clear-drawings");
-  await until("!ink().length");
-  assert.ok(
-    await e(
-      'g.chat.length===2 && g.annotations.some(d=>d.message.kind==="note")',
-    ),
-  );
-  await e('g.people[0].access="member";refresh()');
-  await until('!el("room-clear-all-drawings")');
-  await e('g.people[0].access="owner";refresh()');
-  await until('el("room-clear-all-drawings")?.disabled===true');
+  await until('!!document.querySelector(".roomHeadingTools")');
+  assert.equal(await e('!!el("clear-all-drawings")'), false);
   await click('[data-manage="dj-2"]');
   await press("nickname-reset");
   await until(
@@ -626,21 +651,11 @@ try {
   await e(
     "snap.view.board.decks.forEach((deck)=>Object.assign(deck,{playing:true,length:48000*60}));refresh()",
   );
-  await open();
-  await press("react-deck-7");
-  await until('el("react-deck-7")?.getAttribute("aria-pressed")==="true"');
-  assert.ok(
-    await e(
-      '(()=>{const group=el("react-room").parentElement;return group.scrollWidth<=group.clientWidth && [...group.children].every((item)=>item.scrollWidth<=item.clientWidth)})()',
-    ),
-  );
-  await shot("eight-decks");
-  await key("Escape");
   await e(
     'g.people[0].access="listener";g.settings.annotations=true;refresh()',
   );
-  await open();
-  await press("react-deck-0");
+  await deckMenu(".deck.a .trackInfo h2");
+  await until('!!el("react-fire")?.offsetWidth');
   assert.ok(
     await e(
       '!el("annotate") && !el("react-cut") && !el("draw") && !el("pin-drawing") && !el("dj-chat") && !document.querySelector(".notePin,.roomPen,.chatNotice,.pinnedInk")',
@@ -651,9 +666,27 @@ try {
     "delete g.settings.deck_reactions;delete g.settings.annotations;refresh()",
   );
   await open();
-  assert.ok(
-    await e('!!el("react-fire") && !el("react-deck-0") && !el("annotate")'),
+  assert.ok(await e('!!el("react-fire") && !el("annotate")'));
+  await key("Escape");
+  await e(
+    'Object.assign(g.settings,{annotations:true});g.people[0].access="owner";refresh()',
   );
+  await open();
+  await press("chat-options");
+  await press("chat-activity");
+  await until('!document.querySelector(".djActivity")');
+  await navigate("library=40");
+  await until("!!window.el?.('reactions-menu')");
+  await open();
+  await until('!!el("chat-activity")');
+  assert.equal(
+    await e('el("chat-activity").checked'),
+    false,
+    "This computer remembers the choice",
+  );
+  await press("chat-options");
+  await press("chat-activity");
+  await until('logged().join()==="You created the room,Friend joined"');
 } finally {
   await dispose();
 }

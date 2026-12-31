@@ -10,6 +10,7 @@ export type VisualScene = {
   cornerMark?: false;
   shaderLogo?: boolean;
   streamPreset?: boolean;
+  djs?: true;
   sceneMix?: SceneMix;
   size: [number, number];
   zones: Array<{
@@ -48,7 +49,12 @@ export type SavedLayout = {
   name: string;
   layout: VisualScene;
 };
-export type SavedLayouts = { revision: number; items: SavedLayout[] };
+export type SavedLayouts = {
+  revision: number;
+  items: SavedLayout[];
+  /** The first scenes are in. A list without this is from before them. */
+  started?: boolean;
+};
 export type Inventory = {
   savedLayouts?: SavedLayouts;
   savedLayoutsError?: string;
@@ -78,8 +84,7 @@ export function introducesCapture(
 export function layerName(z: VisualScene["zones"][number]) {
   if (z.content === "last-track")
     return z.id.replace(/^LastTrack(\d*)$/, "Last track $1").trim();
-  if (z.content === "starting-soon")
-    return z.id.replace(/^StartingSoon(\d*)$/, "Starting soon $1").trim();
+  if (z.content === "starting-soon") return String(z.text || "Starting soon");
   return z.content === "room-code"
     ? z.id.replace(/^RoomCode(\d*)$/, (_, number) =>
         number ? "Room code " + number : "Room code",
@@ -110,6 +115,7 @@ export const sceneTargets = (s: VisualScene) =>
           "room-code",
           "last-track",
           "starting-soon",
+          "djs",
           "webcam",
           "spout",
         ].includes(z.content) &&

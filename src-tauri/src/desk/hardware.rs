@@ -503,7 +503,7 @@ impl Desk {
         }
     }
     pub fn midi_gesture(&self, port: &str, g: Gesture) -> Result<()> {
-        input::from(InputSource::Midi, || self.perform_midi(port, g))
+        changes::asked(|| input::from(InputSource::Midi, || self.perform_midi(port, g)))
     }
     // Never turn a Snap release into Cue-off or strand a Cue that started
     // before the preference changed. Shift and monitor Cue have other routes.
@@ -545,6 +545,14 @@ impl Desk {
 
     fn perform_midi(&self, port: &str, g: Gesture) -> Result<()> {
         let (side, name) = g.target.split_once('.').context("Unknown control")?;
+        if side == "visuals" {
+            if name == "hit-black" {
+                self.visuals.hold_black(g.down);
+            } else if g.down {
+                self.visual_action(name)?;
+            }
+            return Ok(());
+        }
         let i = if side == "mix" {
             0
         } else {
