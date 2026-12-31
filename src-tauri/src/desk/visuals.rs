@@ -3,9 +3,11 @@ use super::*;
 use std::{
     io::{Read, Seek},
     path::Path,
+    time::{Duration, Instant},
 };
 use tempfile::NamedTempFile;
 
+pub(super) mod actions;
 mod layouts;
 mod lighting;
 mod links;
@@ -16,6 +18,8 @@ pub(super) struct Store {
     limit: std::sync::atomic::AtomicBool,
     logo: Mutex<Arc<Value>>,
     director: Mutex<Arc<Value>>,
+    /// Whether a pad holds the picture black, and since when.
+    black: Mutex<(bool, Option<Instant>)>,
     lighting: lighting::Link,
     // Present only while the desk requests DJ credits. Never save this in a layout.
     solo_dj: Mutex<String>,
@@ -134,6 +138,12 @@ fn director_of(root: &Path) -> Value {
     direction
 }
 
+fn ask(direction: &mut Value, scene: &str) {
+    direction["scene"] = json!(scene);
+    // Asking for the same one again counts too.
+    direction["asked"] = json!(direction["asked"].as_u64().unwrap_or(0) + 1);
+}
+
 /// Who draws the picture that OBS and others show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -179,6 +189,7 @@ impl Store {
         Self {
             logo: Mutex::new(Arc::new(logo_of(root))),
             director: Mutex::new(Arc::new(director_of(root))),
+            black: Mutex::default(),
             lighting: lighting::Link::default(),
             solo_dj: Mutex::default(),
             djs: Mutex::default(),
@@ -384,12 +395,12 @@ impl Store {
         }
         if let Some(scene) = v["scene"].as_str() {
             ensure!(stage::layout_name(scene), "Unknown visual");
-            next["scene"] = json!(scene);
-            // Asking for the same one again counts too.
-            next["asked"] = json!(next["asked"].as_u64().unwrap_or(0) + 1);
+            ask(&mut next, scene);
         }
-        self.keep(root, "director", next.clone())?;
         *held = Arc::new(next.clone());
+        // A pad may ask for a look while this waits for the disk.
+        drop(held);
+        self.keep(root, "director", (*self.director()).clone())?;
         Ok(next)
     }
 

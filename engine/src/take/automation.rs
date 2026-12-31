@@ -7,6 +7,8 @@ const LIMIT: usize = 48;
 const CUES: usize = 16;
 const KEEPALIVE: u64 = RATE as u64 * 12;
 const TICK: u64 = RATE as u64 / 100;
+/// Five milliseconds, as near as the planner calls on the beat.
+const JUMP: f64 = RATE as f64 / 200.;
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -126,6 +128,34 @@ pub struct MixPlan {
     pub launch: Vec<ClockDeck>,
     #[serde(default)]
     pub cues: Vec<DeckCue>,
+    #[serde(default)]
+    pub levels: Vec<EntryLevels>,
+}
+
+/// What a deck that enters was set to. The plan no longer fits when somebody
+/// moved one of these since.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntryLevels {
+    pub side: usize,
+    pub fader: f32,
+    pub low: f32,
+    pub mid: f32,
+    pub high: f32,
+}
+impl EntryLevels {
+    fn hold(&self, board: &Board) -> bool {
+        board.decks.get(self.side).is_some_and(|d| {
+            [
+                (d.fader, self.fader),
+                (d.low, self.low),
+                (d.mid, self.mid),
+                (d.high, self.high),
+            ]
+            .iter()
+            .all(|(now, set)| (now - set).abs() <= 0.0001)
+        })
+    }
 }
 
 #[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Serialize)]
@@ -159,6 +189,9 @@ struct Sheet {
     done: u64,
     /// Tempo of each deck in the plan while it plays, 0 before that.
     speeds: [f64; DECKS],
+    /// Where the decks were at frame `seen`.
+    places: [f64; DECKS],
+    seen: u64,
     next: u64,
     expires: u64,
 }
@@ -221,7 +254,9 @@ impl MixSchedule {
 }
 
 /// Everything else names deck 1 for lack of a deck. New Studio detail is
-/// about a deck but comes from the desk, never from the DJ.
+/// about a deck but comes from the desk, never from the DJ. A corrected grid
+/// counts, also an automatic one. The start was worked out on the old grid and
+/// would miss the beat.
 fn on_a_deck(op: Op) -> bool {
     !op.output_setting()
         && !matches!(
@@ -395,13 +430,24 @@ impl Sheet {
             && self.waiting_steps().all(|a| a.deck.current(board))
             && self.waiting_cues().all(|c| c.deck.current(board))
     }
-    /// Another deck can lead the tempo of one in the plan. If that changes,
-    /// the decks here drift apart, so it counts as a touch.
-    fn steady(&mut self, board: &Board) -> bool {
+    /// Another deck can lead the tempo and the beat of one in the plan. If the
+    /// tempo changes or the deck jumps to a new beat, the decks here drift
+    /// apart, so it counts as a touch. A leader that leaves a saved loop only
+    /// moves it by the rounded frames of that loop.
+    fn steady(&self, mix: &Mixer) -> bool {
+        let run = mix.frame.saturating_sub(self.seen) as f64;
         (0..DECKS).all(|i| {
             let known = self.speeds[i];
-            known == 0. || !self.guards(i) || (board.base_speed(i) / known - 1.).abs() < 1e-4
+            let d = &mix.board.decks[i];
+            known == 0.
+                || !self.guards(i)
+                || ((mix.board.base_speed(i) / known - 1.).abs() < 1e-4
+                    && (!d.playing || (d.pos - self.places[i] - known * run).abs() < JUMP))
         })
+    }
+    fn note_places(&mut self, mix: &Mixer) {
+        self.places = mix.board.decks.each_ref().map(|d| d.pos);
+        self.seen = mix.frame;
     }
     /// What the plan itself did to the tempo is not a touch.
     fn note_speeds(&mut self, board: &Board) {
@@ -545,6 +591,10 @@ impl Live {
             plan.reference.current(now),
             "Choose a running reference deck"
         );
+        ensure!(
+            plan.levels.iter().all(|l| l.hold(now)),
+            "A planned level changed"
+        );
         let mut begun = *now;
         plan.rehearse_launch(&mut begun)?;
         let clock = &begun.decks[source];
@@ -572,14 +622,20 @@ impl Live {
             finished: done.count_ones() as usize,
             total: plan.steps.len() + plan.cues.len(),
         };
-        self.schedule.active = Some(Box::new(Sheet {
+        let mut sheet = Box::new(Sheet {
             launched: plan.launch.is_empty(),
             plan,
             done,
             speeds: [0.; DECKS],
+            places: [0.; DECKS],
+            seen: frame,
             next: frame,
             expires: frame.saturating_add(KEEPALIVE),
-        }));
+        });
+        // A touch can land before the next slice.
+        sheet.note_speeds(&self.mix.board);
+        sheet.note_places(&self.mix);
+        self.schedule.active = Some(sheet);
         Ok(self.schedule.status)
     }
 
@@ -595,23 +651,27 @@ impl Live {
             self.schedule.stop(MixPlanState::Expired);
             return;
         }
-        if !s.steady(&self.mix.board) {
+        if !s.steady(&self.mix) {
             self.schedule.stop(MixPlanState::Takeover);
             return;
         }
+        s.note_places(&self.mix);
         if frame < s.next {
             return;
         }
 
-        if self.clock.is_some()
+        let before = self.mix.seq;
+        let lost = self.clock.is_some()
             || s.launch(&mut self.mix, &mut self.recorder).is_err()
             || !s.can_continue(&self.mix)
-            || s.tick(&mut self.mix, &mut self.recorder).is_err()
-        {
+            || s.tick(&mut self.mix, &mut self.recorder).is_err();
+        self.mix.follow_planned(self.mix.seq - before);
+        if lost {
             self.schedule.stop(MixPlanState::Takeover);
             return;
         }
         s.note_speeds(&self.mix.board);
+        s.note_places(&self.mix);
         let finished = s.done.count_ones() as usize;
         let complete = finished == s.plan.steps.len() + s.plan.cues.len();
         self.schedule.status.finished = finished;

@@ -49,19 +49,18 @@ try {
     await e(`find(${pane}, '[aria-label="${name}"]').select()`);
     await call("Input.insertText", { text });
   };
-  const results = async (shown, hidden, action, disabled = false) => {
+  // The list offers the reset only when it brings tracks back.
+  const results = async (shown, hidden, action) => {
     await until(
       `find(0,".rowCount")?.textContent==="${shown}" && !pane(0).matches("[aria-busy=true]")`,
     );
     assert.deepEqual(
       await e(
-        `[reset(0)?.innerText,reset(0)?.disabled,find(0,".resetResults > span")?.textContent ?? null]`,
+        `[reset(0)?.innerText ?? null,find(0,".resetResults > span")?.textContent ?? null]`,
       ),
-      [
-        action,
-        disabled,
-        await e(`${hidden} ? (${hidden}).toLocaleString()+" hidden" : null`),
-      ],
+      hidden
+        ? [action, await e(`(${hidden}).toLocaleString()+" hidden"`)]
+        : [null, null],
     );
   };
   await navigate("library=12000&playing");
@@ -83,16 +82,16 @@ try {
       JSON.stringify(sizes),
     );
   }
-  await until(`[0,1].every(i=>reset(i)?.innerText==="Clear filters")`);
-  // Keep a single result in the first pane and scroll the second one to
-  // where losing the footer would move the list by exactly one pixel.
+  await until(`reset(0)?.innerText==="Clear filters" && !reset(1)`);
+  // Keep a single result in the first pane and the second one at its end,
+  // where a longer or shorter footer would move the list.
   await e(`{
     const list=find(1,".songs");
-    list.scrollTop=list.scrollHeight-list.clientHeight-find(1,".resetResults").offsetHeight+1;
+    list.scrollTop=list.scrollHeight;
   }`);
   await until("!!find(1,\"[data-position='12005']\")");
   const before = await e(`{
-    window.nodes=[0,1].flatMap(i=>[reset(i), find(i,"[data-track]")]);
+    window.nodes=[0,1].flatMap(i=>[reset(i), find(i,"[data-track]")]).filter(Boolean);
     window.busy=[];
     window.observe=new MutationObserver(changes=>busy.push(...changes.map(m=>m.target.dataset.pane)));
     observe.observe(document.querySelector(".crate"),{subtree:true,attributeFilter:["aria-busy"]});
@@ -113,11 +112,7 @@ try {
   assert.deepEqual(await e("observe.disconnect(); busy"), []);
   assert.ok(await e("nodes.every(node=>node.isConnected)"));
   await results(1, 12004, "Clear filters");
-  assert.deepEqual(
-    await e(`[reset(1).disabled,find(1,".resetResults > span"),
-    getComputedStyle(reset(1)).color===getComputedStyle(reset(0)).color]`),
-    [false, null, false],
-  );
+  assert.equal(await e("!!reset(1)"), false);
   await e('find(1,".songs").scrollTop=find(1,".songs").scrollHeight');
   await shot("library-refresh");
 
@@ -143,7 +138,7 @@ try {
 
   // One reset clears both the search and BPM in just the requested pane.
   await e("reset(0).click()");
-  await results(12005, 0, "Clear filters", true);
+  await results(12005, 0);
   assert.deepEqual(
     await e(`[find(0,'input[aria-label="Search"]').value,
     find(0,'.quick .bpmFilter input').value, find(1,'.quick .bpmFilter input').value]`),
@@ -164,7 +159,7 @@ try {
     await until(`!!find(0,"[data-position='250']")`);
     await e(`find(0,"[data-position='250']").click()`);
     await e(button + ".click()");
-    await results(12005, 0, "Clear filters", true);
+    await results(12005, 0);
     await until(
       `find(0,".songs").scrollTop===0 && !!find(0,"[data-position='1']")`,
     );
@@ -173,11 +168,11 @@ try {
   // Count playlist occurrences, including repeats. Missing files have a
   // separate control and stay out of the count unless explicitly shown.
   await e('find(0,"[data-source=mine-1]").click()');
-  await results(3, 0, "Clear filters", true);
+  await results(3, 0);
   await type(0, "Search", "Late Signal");
   await results(1, 2, "Clear search");
   await e('find(0,"[data-id=clear-filters-0]").click()');
-  await results(3, 0, "Clear filters", true);
+  await results(3, 0);
   await type(0, "Search", "No such artist");
   await results(0, 3, "Clear search");
   assert.ok(await e('find(0,".songs").innerText.includes("No matches")'));
@@ -196,15 +191,15 @@ try {
   );
   await shot("empty-filter-results");
   await e("reset(0).click()");
-  await results(3, 0, "Clear filters", true);
+  await results(3, 0);
   await e('find(0,"[data-id=missing-0]").click()');
-  await results(4, 0, "Clear filters");
+  await results(4, 0);
   await type(0, "Search", "Late Signal");
   await results(1, 3, "Clear filters");
   await e("reset(0).click()");
-  await results(3, 0, "Clear filters", true);
+  await results(3, 0);
   await e('find(0,"[data-source=mine-2]").click()');
-  await results(0, 0, "Clear filters", true);
+  await results(0, 0);
   assert.ok(await e('find(0,".songs").innerText.includes("No tracks")'));
   assert.deepEqual(edge.logs, []);
   console.log("Vault refresh, split list positions and filter counts passed.");

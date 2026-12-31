@@ -189,7 +189,6 @@ impl Desk {
             profile_revision: AtomicU64::new(0),
             phrase_lines: Default::default(),
             opened: AtomicU64::new(0),
-            last_placement: Mutex::new(None),
             startup_claimed: AtomicBool::new(skip_startup_room(&app_dir, &qa)),
             app_dir,
             qa,

@@ -12,6 +12,8 @@ import { AnnotationComposer } from "./room-annotations";
 import { RoomPen, type DrawingMode } from "./room-drawing";
 import { DrawingActions, DjChat, lastHeard } from "./room-chat";
 import { ChatHost } from "./room-chat-dock";
+import { PingAlone, pingKeys } from "./ping";
+import { withKey } from "./shortcuts";
 import { djColor } from "./room-identity";
 import { ListenerPanel, type ListenerTrack } from "./listener-panel";
 import { Bubbles } from "./bubbles";
@@ -60,6 +62,7 @@ export function ReactionMenu({ s }: { s: Snapshot }) {
   const feed = useRoomFeed();
   const { settings } = feed;
   const messages = settings?.annotations && feed.access !== "listener";
+  if (!s.review && (!s.room || s.room.role === "solo")) return <PingAlone />;
   if (!feed.live || !settings || !(settings.reactions || messages)) return null;
   return (
     <DeskFeedback
@@ -124,7 +127,6 @@ function DeskFeedback({
         desk
         send={settings.reactions ? sendReaction : undefined}
         annotate={messages ? () => compose("aim") : undefined}
-        ping={messages && me ? () => arm("ping") : undefined}
         draw={messages && me ? () => arm("quick") : undefined}
 
         reading={!!dock}
@@ -132,6 +134,19 @@ function DeskFeedback({
           ? chatTools({ room, group, me, dock }, show, () => arm("pin"))
           : {})}
       />
+      {messages && me && (
+        <button
+          type="button"
+          className="bare reactButton"
+          data-id="ping"
+          aria-label="Ping"
+          aria-pressed={drawing === "ping"}
+          data-hint={withKey("Ping", pingKeys)}
+          onClick={() => arm(drawing === "ping" ? null : "ping")}
+        >
+          <Icon name="ping" size={18} />
+        </button>
+      )}
       {writing && messages && (
         <AnnotationComposer
           canPin={!!extended}

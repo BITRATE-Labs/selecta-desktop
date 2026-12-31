@@ -14,7 +14,7 @@ import {
   type RoomGroup,
   type RoomPointer,
 } from "./api";
-import { swatchInk } from "./color-value";
+import { swatchInk, type Hex } from "./color-value";
 import { controlId } from "./room-link";
 import { Icon } from "./icons";
 import { ChatEmoji } from "./chat-emoji";
@@ -351,32 +351,45 @@ function DeckReactions({ decks }: Pick<Props, "decks">) {
 }
 
 // Two rings and a name, in the color of the DJ who points.
+export function PingPin({
+  places,
+  color,
+  name,
+}: {
+  places: Places;
+  color: Hex;
+  name: string;
+}) {
+  const ink = swatchInk(color);
+  return (
+    <Pin
+      plain
+      className="pingPin"
+      places={places}
+      style={{ "--tone": color, "--tone-ink": ink } as CSSProperties}
+    >
+      <svg aria-hidden="true">
+        {[0, 1].map((ring) => (
+          <g key={ring}>
+            <circle stroke={ink} />
+            <circle stroke={color} />
+          </g>
+        ))}
+      </svg>
+      <bdi>{name}</bdi>
+    </Pin>
+  );
+}
+
 function Pings({ group }: { group: RoomGroup }) {
-  return group.pings?.map(({ id, role, places }) => {
-    const color = djColor(
-      group.people.find((p) => p.role === role) ?? { role },
-    );
-    const ink = swatchInk(color);
-    return (
-      <Pin
-        plain
-        key={id}
-        className="pingPin"
-        places={places}
-        style={{ "--tone": color, "--tone-ink": ink } as CSSProperties}
-      >
-        <svg aria-hidden="true">
-          {[0, 1].map((ring) => (
-            <g key={ring}>
-              <circle stroke={ink} />
-              <circle stroke={color} />
-            </g>
-          ))}
-        </svg>
-        <bdi>{roleName(role, group)}</bdi>
-      </Pin>
-    );
-  });
+  return group.pings?.map(({ id, role, places }) => (
+    <PingPin
+      key={id}
+      places={places}
+      color={djColor(group.people.find((p) => p.role === role) ?? { role })}
+      name={roleName(role, group)}
+    />
+  ));
 }
 
 export function RoomMessages({ room, decks }: Props) {

@@ -10,6 +10,7 @@ import {
   waiting,
   type ClockDeck,
   type Draft,
+  type EntryLevels,
   type Move,
 } from "./automation";
 import { receipt, stale, type Desk, type State } from "./desk";
@@ -157,7 +158,14 @@ export class MixClock {
       this.checking = false;
     }
   }
-  async install(desk: Desk, plan: Draft, revision: number) {
+  /** `levels` are those the decks that enter were set to. The desk refuses the
+   * plan when one of them was moved since. */
+  async install(
+    desk: Desk,
+    plan: Draft,
+    revision: number,
+    levels: EntryLevels[] = [],
+  ) {
     requireThat(
       !this.writing && this.status?.revision === revision,
       "Read the current mix plan before editing.",
@@ -171,6 +179,7 @@ export class MixClock {
         approved: true,
         revision,
         ...sheet,
+        levels,
       });
       requireThat(
         version === this.version &&

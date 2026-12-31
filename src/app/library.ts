@@ -5,15 +5,16 @@ import {
   useRef,
   useCallback,
   useMemo,
-  useLayoutEffect,
   useEffect,
+  type SetStateAction,
 } from "react";
 import { songMap, type Snapshot, type Library, send, complain } from "../api";
 import { reconcilePlays } from "../music";
 import { keepLibrary, useSameLibrary } from "../same-library";
+import { useSameLayout } from "../same-layout";
 import { browse } from "../rekordbox";
 import { withTrackTags } from "../track-tags";
-import { updatedPlaylists, type Placement } from "../library-notes";
+import { withAnswer, type Answer } from "../library-answer";
 import { openKnownTracks, useEnrichment } from "../enrichment";
 import { applyTags, readTags, linkedTags, type LocalTags } from "../local-tags";
 import type { RefObject } from "react";
@@ -27,12 +28,19 @@ function savedTags() {
 }
 
 export function useLibrary(snapshot?: Snapshot) {
-  const [rawLibrary, library] = useState<Library>({
+  const [rawLibrary, show] = useState<Library>({
     songs: [],
     demos: [],
     root: "",
     qa: "",
   });
+  // An answer from the desk belongs to the newest library, also when a counted
+  // play has not been drawn yet.
+  const newest = useRef(rawLibrary);
+  const library = useCallback((next: SetStateAction<Library>) => {
+    newest.current = typeof next === "function" ? next(newest.current) : next;
+    show(newest.current);
+  }, []);
   const [tags, setTags] = useState(savedTags);
   useEffect(
     () =>
@@ -52,104 +60,120 @@ export function useLibrary(snapshot?: Snapshot) {
     [steady, songs],
   );
   const enriched = useEnrichment(tagged, snapshot);
-  const lib = useMemo(() => withTrackTags(enriched), [enriched]);
-  return { lib, rawLibrary, library, setTags };
+  const lib = useSameLayout(useMemo(() => withTrackTags(enriched), [enriched]));
+  return { lib, rawLibrary, library, newest, setTags };
 }
 
+type Read = {
+  /** The desk's count when a poll saw a change. The window may have it by now. */
+  seen?: number;
+  /** Also what changes without a step in the count, such as account badges. */
+  whole?: boolean;
+};
+
 export function useLibraryRead(
-  { rawLibrary, library }: ReturnType<typeof useLibrary>,
+  {
+    library,
+    newest,
+  }: Pick<ReturnType<typeof useLibrary>, "library" | "newest">,
   latest: RefObject<Snapshot | undefined>,
 ) {
   const request = useRef(0);
   const [readingLibrary, setReadingLibrary] = useState(true);
   const [audioSettled, settleAudio] = useState(!desktopSetup);
-  const libraryRef = useRef(rawLibrary);
-  useLayoutEffect(() => {
-    libraryRef.current = rawLibrary;
-  }, [rawLibrary]);
   const pending = useRef<{
     running?: number;
     queued?: Promise<void>;
     resume?: () => void;
+    timer?: ReturnType<typeof setTimeout>;
+    /** What everybody who shares the next read asked for. */
+    want?: Read;
+    /** Set while a whole read has not arrived. */
+    whole?: boolean;
   }>({});
-  const read = useCallback(
-    async (serial: number) => {
-      const state = pending.current;
-      state.running = serial;
-      // Normally there long before the library. A stalled store must not keep
-      // the tracks away, their names then change once.
-      const names = Promise.race([
-        openKnownTracks(),
-        new Promise((resolve) => setTimeout(resolve, 1000)),
-      ]);
-      try {
-        const base = libraryRef.current;
-        const response = await send<Library | Placement>(
-          "library",
-          base.catalog ? { since: base.generation } : {},
-        );
-        if (serial !== request.current) return;
-        const playlists =
-          "placement" in response && updatedPlaylists(base, response);
-        if (playlists) {
-          library((prev) => ({
-            ...prev,
-            generation: response.generation,
-            catalog: {
-              ...base.catalog!,
-              playlists,
-            },
-          }));
-          return;
-        }
-        const data =
-          "placement" in response ? await send<Library>("library") : response;
-        if (serial === request.current) {
-          const visible = await browse(data);
-          await names;
-          if (serial === request.current)
-            library((prev) => ({
-              ...keepLibrary(
-                prev,
-                reconcilePlays(visible, latest.current?.recent ?? []),
-              ),
-              generation: visible.generation,
-            }));
-        }
-      } catch (err) {
-        if (serial === request.current) complain(err);
-      } finally {
-        if (state.running === serial) {
-          state.running = undefined;
-          state.resume?.();
-        }
-        if (serial === request.current) setReadingLibrary(false);
-      }
-    },
-    [library, latest],
-  );
-  const reload = useCallback(() => {
+  const read = useCallback(async () => {
     const state = pending.current;
-    ++request.current;
-    if (state.queued) return state.queued;
-    if (!state.running) {
-      setReadingLibrary(true);
-      return read(request.current);
+    const { seen, whole = state.whole } = state.want ?? {};
+    state.want = undefined;
+    const { catalog, generation } = newest.current;
+    if (seen !== undefined && seen === generation) return;
+    const serial = ++request.current;
+    state.running = serial;
+    state.whole = whole;
+    setReadingLibrary(true);
+    // Normally there long before the library. A stalled store must not keep
+    // the tracks away, their names then change once.
+    const names = Promise.race([
+      openKnownTracks(),
+      new Promise((resolve) => setTimeout(resolve, 1000)),
+    ]);
+    try {
+      const response = await send<Library | Answer>(
+        "library",
+        catalog && !whole ? { since: generation } : {},
+      );
+      if (serial !== request.current) return;
+      const small = "tracks" in response;
+      const next =
+        small &&
+        newest.current.generation === generation &&
+        withAnswer(newest.current, response);
+      if (next) {
+        library(next);
+        return;
+      }
+      const data = small ? await send<Library>("library") : response;
+      if (serial === request.current) {
+        const visible = await browse(data);
+        await names;
+        if (serial === request.current) {
+          const next = reconcilePlays(visible, latest.current?.recent ?? []);
+          const { generation } = visible;
+          library({ ...keepLibrary(newest.current, next), generation });
+          state.whole = undefined;
+        }
+      }
+    } catch (err) {
+      if (serial === request.current) complain(err);
+    } finally {
+      if (state.running === serial) {
+        state.running = undefined;
+        state.resume?.();
+      }
+      if (serial === request.current) setReadingLibrary(false);
     }
-    // Vault notifications and the generation poll can describe the same
-    // change. Share one follow-up, but let it pass a stalled IPC request.
-    state.queued = new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 100);
-      state.resume = () => {
-        clearTimeout(timer);
-        resolve();
+  }, [library, newest, latest]);
+  const reload = useCallback(
+    (want: Read = {}) => {
+      const state = pending.current;
+      const poll = want.seen !== undefined;
+      // An answer on its way can be older than what the caller just did. A
+      // poll only needs another one if that answer doesn't bring its change.
+      if (!poll) ++request.current;
+      const prior = state.want;
+      state.want = {
+        seen:
+          !prior || (poll && prior.seen !== undefined) ? want.seen : undefined,
+        whole: want.whole || prior?.whole,
       };
-    }).then(() => {
-      state.queued = undefined;
-      state.resume = undefined;
-      return read(request.current);
-    });
-    return state.queued;
-  }, [read]);
+      if (!state.running && !state.queued) return read();
+      // Vault notifications and the generation poll can describe the same
+      // change. Share one follow-up, but let it pass a stalled IPC request.
+      state.queued ??= new Promise<void>((resolve) => {
+        state.resume = resolve;
+      }).then(() => {
+        clearTimeout(state.timer);
+        state.queued = undefined;
+        state.resume = undefined;
+        return read();
+      });
+      if (!poll || !prior) {
+        clearTimeout(state.timer);
+        state.timer = setTimeout(state.resume!, poll ? 3000 : 100);
+      }
+      return state.queued;
+    },
+    [read],
+  );
   return { request, readingLibrary, audioSettled, settleAudio, reload };
 }

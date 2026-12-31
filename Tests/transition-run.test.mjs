@@ -14,7 +14,7 @@ globalThis.localStorage = {
 };
 const { describeMoves, draftMoves, eventCount, follow, matchesDeck, waiting } =
   await import("../src/assistant/automation.ts");
-const { adjustments, edited, progress, readShape, resolve } =
+const { adjustments, asDrawn, edited, progress, readShape, resolve } =
   await import("../src/assistant/transition.ts");
 const { findPlan, removePlan, savedPlans, savePlan } =
   await import("../src/assistant/transition-store.ts");
@@ -79,6 +79,32 @@ function trio() {
   );
   return { decks, plan, read: (side) => decks[side] };
 }
+test("a plan starts with the levels it was drawn with, whatever plays by then", () => {
+  const args = {
+    decks: [{ deck: 1, leave: 8 }, { deck: 2 }],
+    moves: [move(2, "fader", 1, -8, 8), move(1, "fader", 0, 0, 8)],
+  };
+  const decks = [
+    deck("a", { playing: true, pos: 8 * bar, fader: 0.8 }),
+    deck("b"),
+  ];
+  const read = (side) => ({ deck: decks[side], speed: 1 });
+  const shape = readShape(args, (track, side) => track ?? decks[side].id);
+  const levels = (plan) => plan.lanes.map((l) => l.from.fader);
+  const joining = resolve(shape, read);
+  assert.deepEqual(levels(joining), [0.8, 0]);
+  decks[0] = { ...decks[0], playing: false };
+  const drawn = asDrawn(shape, joining);
+  const launched = resolve(drawn, read);
+  assert.equal(launched.draft.launch.length, 2);
+  assert.deepEqual(levels(launched), [0.8, 0]);
+  assert.deepEqual(
+    readShape(drawn, (track) => track),
+    drawn,
+    "It can be saved",
+  );
+});
+
 function start(d) {
   d.playing = true;
   d.starts++;

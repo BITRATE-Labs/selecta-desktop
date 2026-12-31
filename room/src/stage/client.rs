@@ -764,15 +764,7 @@ impl Client {
                     .pointer(&socket::pack(&Msg::ReactOn(kind, deck))?);
                 Ok(())
             }
-            Local::Annotate(message) => {
-                // The clock sends a ping to everyone else.
-                if matches!(message, Annotation::Ping { .. })
-                    && let Some(group) = self.status.lock().group.as_mut()
-                {
-                    group.receive_annotation(self.now(), self.role, self.role, message.clone());
-                }
-                link.send_annotation(message)
-            }
+            Local::Annotate(message) => link.send_annotation(message),
             Local::Manage(m) => link.control.send(&Msg::Manage(m)),
             Local::Transport(press) => link.control.send(&Msg::Transport { ticket, press }),
             Local::Change(mut m, delivery) => {

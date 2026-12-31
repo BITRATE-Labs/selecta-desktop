@@ -13,6 +13,8 @@ import { deckOrder, customPositions } from "../deck-order";
 import { DeskProviders } from "../desk-providers";
 import { RoomPointers } from "../pointers";
 import { RoomMessages } from "../room-annotations";
+import { here } from "../crate";
+import { OwnPings, PaneMenu, useCanPing } from "../ping";
 import { strokeMenu } from "../room-stroke-menu";
 import { useAnalysis } from "../use-phrases";
 import { browserMusic } from "../browser-music";
@@ -22,6 +24,7 @@ import {
   useEffect,
   useCallback,
   useLayoutEffect,
+  type ComponentProps,
 } from "react";
 import {
   type Side,
@@ -151,6 +154,9 @@ export function App({
   settingsWarning: string;
 }) {
   const trackMenu = useTrackMenu();
+  const canPing = useCanPing();
+  const [paneMenu, setPaneMenu] =
+    useState<Pick<ComponentProps<typeof PaneMenu>, "pane" | "at">>();
   const [s, set] = useState<Snapshot>();
   const collection = useLibrary(s);
   const { lib: collectionLibrary, rawLibrary, library } = collection;
@@ -297,7 +303,7 @@ export function App({
   const { request, readingLibrary, audioSettled, settleAudio, reload } =
     useLibraryRead(collection, latest);
   useEffect(() => {
-    const refresh = () => reload();
+    const refresh = () => reload({ whole: true });
     window.addEventListener("vault-library", refresh);
     return () => window.removeEventListener("vault-library", refresh);
   }, [reload]);
@@ -672,7 +678,12 @@ export function App({
                 data-development={developmentBuild() || undefined}
                 style={style}
                 onContextMenu={(event) =>
-                  strokeMenu(event) || configurePane(event, preferences)
+                  strokeMenu(event) ||
+                  configurePane(event, (pane) =>
+                    canPing
+                      ? setPaneMenu({ pane, at: here(event) })
+                      : preferences(pane),
+                  )
                 }
               >
                 <DeckHints />
@@ -896,6 +907,14 @@ export function App({
               </main>
             </SnapLines>
             {joined && <RoomPointers room={joined} />}
+            <OwnPings room={joined} />
+            {paneMenu && (
+              <PaneMenu
+                {...paneMenu}
+                close={() => setPaneMenu(undefined)}
+                arrange={() => preferences(paneMenu.pane)}
+              />
+            )}
             {joined && (
               <RoomMessages room={joined} decks={s.view.board.decks} />
             )}

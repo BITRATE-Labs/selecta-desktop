@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import type { Library } from "./api";
 import { useFriendLibrary } from "./friend-client";
 import { useSameLibrary } from "./same-library";
+import { useSameLayout } from "./same-layout";
 import { useShelf } from "./vault-state";
 import { vaultIndex, withCloudTracks } from "./playable-sources";
 
@@ -17,5 +18,5 @@ export function usePlayableLibrary(collection: Library, solo: boolean) {
     () => (index ? withCloudTracks(collection, index) : collection),
     [index, collection],
   );
-  return useSameLibrary(useFriendLibrary(available, solo));
+  return useSameLayout(useSameLibrary(useFriendLibrary(available, solo)));
 }

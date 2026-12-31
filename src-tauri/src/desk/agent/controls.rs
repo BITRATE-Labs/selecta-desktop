@@ -217,7 +217,7 @@ pub(super) fn row(op: Op) -> Row {
 pub(super) fn controls() -> Value {
     json!({
         "note": "Send these in POST /do as engine changes: {\"op\", \"side\" (0-based), \"value\"}. id and rev are filled in from the deck. Named commands at Play: phones (cue, master, sample, blend, level), midi_view (quant), dual. At Full, any app command in docs/Agent-coverage.md; one that deletes data or ends something in use needs \"confirm\": true. Leave a room with POST /room/leave.",
-        "app":{"visuals":"GET /visuals","scene":"POST /scene {action: preview or take, venue: simple or orbit, name, fadeMs?}","selectors":"GET /ui","activate":"POST /click {selector}","act":"POST /act {selector, action: click|set|choose|type|key|drag, value?, to?}"},
+        "app":{"visuals":"GET /visuals","visual":"POST /visuals {do: a name from actions in GET /visuals}","scene":"POST /scene {action: preview or take, venue: simple or orbit, name, fadeMs?}","selectors":"GET /ui","activate":"POST /click {selector}","act":"POST /act {selector, action: click|set|choose|type|key|drag, value?, to?}"},
         "controls": OPS.iter().map(|&op| row(op)).collect::<Vec<_>>(),
     })
 }

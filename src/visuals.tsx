@@ -200,12 +200,7 @@ function Toolbar({ workspace }: { workspace: Workspace }) {
       >
         <Icon name="back" /> Back to decks
       </button>
-      <Destinations
-        value={venue}
-        disabled={pending}
-        pick={pickVenue}
-        library={desk.library}
-      />
+      <Destinations value={venue} disabled={pending} pick={pickVenue} />
       {(["switch", "layout"] as const).map((p, i) => (
         <button
           key={p}

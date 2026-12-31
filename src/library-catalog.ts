@@ -492,6 +492,51 @@ export function songLayout(songs: Song[], like?: Song[]): object {
   return key;
 }
 
+// The folder tree, the matches between files and what friends may have need no
+// other look when only these change.
+const lightFields = new Set<PropertyKey>([
+  "marks",
+  "tagged",
+  "has_grid",
+  "key",
+  "energy",
+  "mine",
+  "notes",
+  "localPlays",
+  "tags",
+  "tagGroups",
+]);
+const lightMeta = new Set<PropertyKey>([
+  "GridAnalysis",
+  "KeyAnalysis",
+  "Loudness",
+]);
+const lightCatalog = new Set<PropertyKey>(["local", "notes", "track_tags"]);
+function sameBut<T extends object>(
+  a: T,
+  b: T,
+  light: ReadonlySet<PropertyKey>,
+): boolean {
+  const same = (key: PropertyKey) =>
+    light.has(key) ||
+    a[key as keyof T] === b[key as keyof T] ||
+    // The shown credit is made again with its row.
+    ((key === "meta" || typeof key === "symbol") &&
+      sameBut(a[key as keyof T] ?? {}, b[key as keyof T] ?? {}, lightMeta));
+  return Reflect.ownKeys({ ...a, ...b }).every(same);
+}
+/** Rows that another step put together again can still be the same files. */
+export function keepLayout(old: Song[], next: Song[]) {
+  if (
+    old !== next &&
+    old.length === next.length &&
+    next.every((s, i) => s === old[i] || sameBut(old[i], s, lightFields))
+  )
+    editions.set(next, songLayout(old));
+}
+export const sameLists = (a: Catalog, b: Catalog) =>
+  a === b || sameBut(a, b, lightCatalog);
+
 export function reconcilePlays(lib: Library, recent: [string, number][]) {
   // The recent window overlaps older snapshots. A newer play on one
   // deck must not roll another deck's running total backwards.

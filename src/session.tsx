@@ -55,6 +55,7 @@ function Invite({ room }: { room: Room }) {
   const [surface, chooseSurface] = useState<RoomSurface>("watch");
   const [manual, show] = useState("");
   const [failedCopy, copyFailed] = useState(false);
+  const [inviting, inviteDj] = useState(false);
   async function share(value: string) {
     copyFailed(false);
     try {
@@ -177,12 +178,21 @@ function Invite({ room }: { room: Room }) {
         </button>
       )}
       {invitation &&
-        button(
-          "Copy private DJ invite",
-          invitation,
-          "copy-dj-link",
-          "Anyone with this link can join as a DJ without approval.",
-        )}
+        (inviting ? (
+          <div className="djInvite" role="group" aria-label="DJ invite">
+            <span>Whoever opens it can play your decks</span>
+            {button("Copy DJ invite", invitation, "copy-dj-link")}
+          </div>
+        ) : (
+          <button
+            className="inviteButton"
+            data-id="invite-dj"
+            disabled={!room.online}
+            onClick={() => inviteDj(true)}
+          >
+            Invite a DJ…
+          </button>
+        ))}
       {failedCopy && (
         <span role="alert">Allow clipboard access to copy the DJ link.</span>
       )}

@@ -21,7 +21,7 @@ import {
   type Friend,
 } from "./friend-vault";
 import { checkSharing } from "./friend-check";
-import { songLayout } from "./library-catalog";
+import { sameLists, songLayout } from "./library-catalog";
 import { localStorage } from "./window-storage";
 import type { Shelf } from "./vault-work";
 import type { HistoryCredit } from "./session-loads";
@@ -200,12 +200,16 @@ export function useFriendLibrary(lib: Library, solo: boolean) {
   useLayoutEffect(() => {
     latest.current = lib;
   }, [lib]);
-  // Only play counts changed? Reuse the existing matches and ongoing check.
+  // Only plays, cues or notes changed? Reuse the existing matches and ongoing check.
   const songs = songLayout(lib.songs);
-  const layout = useMemo(
-    () => ({ songs, catalog: lib.catalog }),
-    [songs, lib.catalog],
-  );
+  const lists = useRef(lib.catalog);
+  const catalog = useMemo(() => {
+    const { current } = lists;
+    if (!current || !lib.catalog || !sameLists(current, lib.catalog))
+      lists.current = lib.catalog;
+    return lists.current;
+  }, [lib.catalog]);
+  const layout = useMemo(() => ({ songs, catalog }), [songs, catalog]);
   useEffect(() => {
     if (!session || (paused && !session.read)) return;
     const timer = window.setInterval(() => {

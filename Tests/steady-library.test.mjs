@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { follow, isEmpty, sameQuestion, staying } from "../src/held-ranking.ts";
 import { creditOf, withCredit } from "../src/display-credits.ts";
-import { reconcilePlays, songLayout } from "../src/library-catalog.ts";
+import {
+  keepLayout,
+  reconcilePlays,
+  songLayout,
+} from "../src/library-catalog.ts";
 import { keepLibrary, sameValue } from "../src/same-library.ts";
 
 const song = (id, more) => ({
@@ -117,6 +121,22 @@ test("a play keeps the layout of the collection", () => {
     songLayout(keepLibrary(old, next).songs),
     songLayout(old.songs),
   );
+});
+
+test("a cue on a track with a cleaned name keeps the folders", () => {
+  const named = (cues, title = "Clean") =>
+    library(1).songs.map((s, i) =>
+      i ? s : withCredit({ ...s, mine: { cues } }, title),
+    );
+  const old = named([]);
+  const next = named([{ key: "cue" }]).map((s, i) => (i ? old[i] : s));
+  next[0].marks = { ...old[0].marks, bpm: 175 };
+  next[0].meta = old[0].meta;
+  keepLayout(old, next);
+  assert.equal(songLayout(next), songLayout(old));
+  const renamed = [withCredit(old[0], "Another"), ...old.slice(1)];
+  keepLayout(old, renamed);
+  assert.notEqual(songLayout(renamed), songLayout(old));
 });
 
 const ranked = {

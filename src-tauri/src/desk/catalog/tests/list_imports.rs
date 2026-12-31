@@ -39,16 +39,16 @@ fn playlist_drop_saves_compact_collection_with_order_and_metadata() -> Result<()
         "playlist",
         &json!({"action":"create","name":"Friday","id":first}),
     )?;
-    let added = desk.playlist_delta(before).expect("new playlist");
+    let added = desk.small_answer(before).expect("new playlist");
     eprintln!(
         "Playlist create for {count} songs took {:?}, {} response bytes",
         create_start.elapsed(),
         added.to_string().len()
     );
-    assert_eq!(added["created"], true);
-    assert_eq!(added["placement"]["key"], created["created"]);
-    assert_eq!(added["placement"]["ids"], json!([first]));
-    assert_eq!(added["placement"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(added["lists"][0]["created"], true);
+    assert_eq!(added["lists"][0]["key"], created["created"]);
+    assert_eq!(added["lists"][0]["ids"], json!([first]));
+    assert_eq!(added["lists"][0]["rows"].as_array().unwrap().len(), 1);
     assert!(added.to_string().len() < 512);
     let start = std::time::Instant::now();
     desk.library_request(
@@ -57,11 +57,15 @@ fn playlist_drop_saves_compact_collection_with_order_and_metadata() -> Result<()
     )?;
     let elapsed = start.elapsed();
     let version = desk.generation.load(Ordering::Acquire);
-    let delta = desk.playlist_delta(version - 1).unwrap();
-    assert_eq!(delta["created"], false);
-    assert_eq!(delta["placement"]["ids"], json!([first, next]));
-    assert_eq!(delta["placement"]["key"], created["created"]);
-    assert!(desk.playlist_delta(version - 2).is_none());
+    let delta = desk.small_answer(version - 1).unwrap();
+    assert_eq!(delta["lists"][0]["created"], false);
+    assert_eq!(delta["lists"][0]["ids"], json!([first, next]));
+    assert_eq!(delta["lists"][0]["key"], created["created"]);
+    // Two steps behind, the list comes once and is still a new one.
+    let both = desk.small_answer(version - 2).unwrap();
+    assert_eq!(both["lists"].as_array().unwrap().len(), 1);
+    assert_eq!(both["lists"][0]["created"], true);
+    assert_eq!(both["lists"][0]["ids"], json!([first, next]));
     // The window has this version already. Only the account's part is sent.
     let known = desk.known_collection(version).unwrap();
     assert!(known["account"].is_object() && known.to_string().len() < 512);
@@ -71,7 +75,7 @@ fn playlist_drop_saves_compact_collection_with_order_and_metadata() -> Result<()
         .catalog
         .private_lists
         .insert(created["created"].as_str().unwrap().into());
-    assert!(desk.playlist_delta(version - 1).is_none());
+    assert!(desk.small_answer(version - 1).is_none());
     let bytes = fs::read(desk.root.join("collection.json"))?;
     eprintln!(
         "Playlist drop for {count} songs took {elapsed:?}, {} bytes",
@@ -105,14 +109,14 @@ fn empty_playlists_arrive_alone_unless_they_are_private() -> Result<()> {
             "playlist",
             &json!({"action":"create", "name":format!("List {before}"), "private":private}),
         )?;
-        let delta = desk.playlist_delta(before);
+        let delta = desk.small_answer(before);
         if private {
             assert!(delta.is_none());
         } else {
             let added = delta.expect("new empty playlist");
-            assert_eq!(added["placement"]["key"], made["created"]);
-            assert_eq!(added["placement"]["ids"], json!([]));
-            assert_eq!(added["placement"]["rows"], json!([]));
+            assert_eq!(added["lists"][0]["key"], made["created"]);
+            assert_eq!(added["lists"][0]["ids"], json!([]));
+            assert_eq!(added["lists"][0]["rows"], json!([]));
         }
     }
     Ok(())
@@ -152,8 +156,8 @@ fn local_playlist_edits_return_only_changed_rows_unless_undo_restores_notes() ->
             "action":"insert","key":key,"ids":[id],"labels":{},"allow_duplicates":true
         }),
     )?;
-    let inserted = desk.playlist_delta(before).expect("local insert");
-    let placement = &inserted["placement"];
+    let inserted = desk.small_answer(before).expect("local insert");
+    let placement = &inserted["lists"][0];
     assert_eq!(placement["ids"], json!([id, id]));
     let keys = &placement["rows"];
     assert_ne!(keys[0], keys[1]);
@@ -170,10 +174,10 @@ fn local_playlist_edits_return_only_changed_rows_unless_undo_restores_notes() ->
             "action":"remove_rows","key":key,"rows":[[1,id]],"keys":keys
         }),
     )?;
-    assert!(desk.playlist_delta(before).is_none());
-    let removed = desk.playlist_delta(saved).expect("remove");
-    assert_eq!(removed["placement"]["rows"], json!([keys[0]]));
-    assert!(removed["placement"].get("notes").is_none());
+    assert!(desk.small_answer(before).is_none());
+    let removed = desk.small_answer(saved).expect("remove");
+    assert_eq!(removed["lists"][0]["rows"], json!([keys[0]]));
+    assert!(removed["lists"][0].get("notes").is_none());
     let edited = version();
     let notes = json!({(keys[1].as_str().unwrap()):"Second play"});
     desk.library_request(
@@ -182,7 +186,7 @@ fn local_playlist_edits_return_only_changed_rows_unless_undo_restores_notes() ->
             "action":"restore","key":key,"rows":[1],"keys":keys,"before":[id,id],"notes":notes
         }),
     )?;
-    assert!(desk.playlist_delta(edited).is_none());
+    assert!(desk.small_answer(edited).is_none());
     let restored = desk.collection();
     assert_eq!(restored["catalog"]["playlists"][0]["rows"], *keys);
     assert_eq!(
@@ -195,7 +199,7 @@ fn local_playlist_edits_return_only_changed_rows_unless_undo_restores_notes() ->
         &json!({"action":"rename","key":key,"name":"Later"}),
     )?;
     assert_eq!(
-        desk.playlist_delta(prior).expect("rename")["placement"]["name"],
+        desk.small_answer(prior).expect("rename")["lists"][0]["name"],
         "Later"
     );
     Ok(())

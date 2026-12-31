@@ -18,7 +18,6 @@ try {
     Object.assign(g.settings,{reactions:true,annotations:true,chat_and_pins:true,deck_reactions:true,dj_colors:true});
     g.annotations=[];
     g.pings=[];
-    let pinged=0;
     window.asked=[];
     window.line=(id,role,points,at,pinned)=>g.annotations.push({id,role,message:{
       kind:"drawing",places:[[0,...at]],points,...(pinned&&{pinned})}});
@@ -27,10 +26,6 @@ try {
       if(a?.req?.cmd!=="annotate")return invoke(cmd,a);
       const m=a.req.message;
       asked.push(m);
-      if(m.kind==="ping"){
-        g.pings.push({id:++pinged,role:"dj-1",places:m.places});
-        setTimeout(()=>{g.pings.shift();refresh()},2000);
-      }
       const mark=g.annotations.find(d=>d.id===m.id);
       if(m.kind==="set_pin")mark.message={...mark.message,pinned:m.pinned};
       if(m.kind==="dismiss")g.annotations=g.annotations.filter(d=>d!==mark||d.message.pinned);
@@ -68,9 +63,9 @@ try {
   // Inside its box and far from its line.
   await rightClick(700, 510);
   assert.equal(await e('!!el("remove-drawing")'), false);
-  await until('!!document.querySelector(".preferences")');
+  await until('!!el("pane-layout")');
   await key("Escape");
-  await until('!document.querySelector(".preferences")');
+  await until('!el("pane-layout")');
   await rightClick(700, 461);
   await until('!!el("remove-drawing")');
   assert.ok(await e('!!el("clear-my-drawings")'));
@@ -198,9 +193,7 @@ try {
   await alt([px, py], 100, [px + 60, py + 30]);
   await until("asked.length===3");
   assert.equal(await e("asked.at(-1).kind"), "drawing");
-  await e('el("reactions-menu").click()');
   await until('!!el("ping")?.offsetWidth');
-  await shot("menu");
   await e('el("ping").click()');
   await until('!!document.querySelector(".roomPen[data-armed]")');
   await mouse("mousePressed", 700, 300, { button: "left", buttons: 1 });
