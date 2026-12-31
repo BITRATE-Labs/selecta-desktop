@@ -49,6 +49,8 @@ export default defineConfig(({ mode, command }) => {
     // The desktop UI inlines its small SVG and PNG assets.
     "img-src 'self' data: blob:",
     `connect-src 'self' ws://127.0.0.1:39783 ${whip}https://friends.selecta.basicbit.net ${analytics}${vault ? "https://upbeat-cormorant-912.convex.cloud " : ""}${relaySrc}${loopback}${dev ? " ws://localhost:*" : ""}`,
+    // A link for the installed app opens in a hidden frame.
+    "frame-src selecta:",
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");
@@ -91,7 +93,7 @@ export default defineConfig(({ mode, command }) => {
               (ctx.path === "/app.html" ? notes : "") + "</head>",
             )
             .replace("%SELECTA_CSP%", csp)
-            .replaceAll("%WINDOWS_RELEASE%", "0.8.7"),
+            .replaceAll("%WINDOWS_RELEASE%", "0.8.8"),
         // Cloudflare Pages and Workers static assets read this file. A
         // header can also forbid framing, which a meta policy cannot.
         generateBundle() {

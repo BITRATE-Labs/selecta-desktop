@@ -20,6 +20,7 @@ export function cloudTrack(row: Stored): Song {
     id: row.id,
     vaultEntry: row.entry,
     ...(row.shareable && { vaultShareable: true }),
+    ...(row.share && { vaultShare: row.share }),
     vaultFile: row.credit ? row.file : undefined,
     vaulted: true,
     remote: true,
@@ -40,6 +41,7 @@ function localVersion(row: Stored, song?: Song) {
     ...song,
     vaulted: true,
     vaultFile: row.credit ? row.file : song.vaultFile,
+    ...(row.share && { vaultShare: row.share }),
   };
 }
 

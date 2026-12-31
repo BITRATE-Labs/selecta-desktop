@@ -32,6 +32,7 @@ function source(z: Layer, current?: string) {
   }
   if (z.content === "last-track") return "Ticker";
   if (z.content === "starting-soon") return "Text";
+  if (z.content === "djs") return "Names";
   if (z.content === "room-code") return z.join ? "OpenDex" : "Watch";
   const kind = z.content[0].toUpperCase() + z.content.slice(1);
   return z.content === "clip" || z.content === "image"

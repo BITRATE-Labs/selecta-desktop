@@ -417,7 +417,7 @@ thread_local! {
 }
 
 #[test]
-fn an_unconfirmed_audio_switch_waits_for_decks_rooms_and_inputs() -> Result<()> {
+fn an_unconfirmed_audio_switch_waits_for_decks_and_inputs() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let desk = Desk::new(
         dir.path().join("Data"),
@@ -451,9 +451,9 @@ fn an_unconfirmed_audio_switch_waits_for_decks_rooms_and_inputs() -> Result<()> 
         assert_eq!((check(true), check(false)), (automatic, true));
     }
     s.live.lock().recorder = None;
-    // Settings asks about sound only. A popup or Always also protects a room.
+    // A switch is only heard here. Another DJ's playing deck still counts.
     s.status.lock().role = Actor::Host;
-    assert!(!check(true) && check(false));
+    assert!(check(true) && check(false));
     s.status.lock().role = Actor::Solo;
     desk.audio.status.lock().choice.microphone = "Mic".into();
     assert!(check(true));
@@ -498,12 +498,13 @@ impl Desk {
                 self.midi.catch_at_zero(m.side, true)
             }
             Op::Unload => self.midi.catch_at_zero(m.side, false),
+            Op::ResetPitch | Op::TempoLock => self.midi.tempo_returned(m.side),
             Op::Fader if m.input != InputSource::Midi => self.midi.catch_at_zero(m.side, false),
             _ => {}
         }
     }
     pub fn midi_gesture(&self, port: &str, g: Gesture) -> Result<()> {
-        input::from(InputSource::Midi, || self.perform_midi(port, g))
+        changes::asked(|| input::from(InputSource::Midi, || self.perform_midi(port, g)))
     }
     // Never turn a Snap release into Cue-off or strand a Cue that started
     // before the preference changed. Shift and monitor Cue have other routes.
@@ -545,6 +546,14 @@ impl Desk {
 
     fn perform_midi(&self, port: &str, g: Gesture) -> Result<()> {
         let (side, name) = g.target.split_once('.').context("Unknown control")?;
+        if side == "visuals" {
+            if name == "hit-black" {
+                self.visuals.hold_black(g.down);
+            } else if g.down {
+                self.visual_action(name)?;
+            }
+            return Ok(());
+        }
         let i = if side == "mix" {
             0
         } else {
@@ -764,7 +773,7 @@ impl Desk {
             "needle" => (Op::Seek, x * (d.length - 1) as f64),
             "return" => (Op::Seek, d.marks.cue),
             "drop" => (Op::Seek, d.marks.drop),
-            "reset" => (Op::TempoLock, u8::from(!d.tempo_lock) as f64),
+            "reset" => (Op::TempoLock, u8::from(!d.tempo_locked(i)) as f64),
             "range" => (Op::Range, next_tempo_range(d.range)),
             // The same selection as clicking Master on the desk. A second
             // press must not promote a different (possibly silent) deck.

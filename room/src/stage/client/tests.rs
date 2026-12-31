@@ -29,8 +29,8 @@ pub(super) fn guest() -> Result<(Client, SessionLink, Arc<socket::Outbox>)> {
 }
 
 #[test]
-fn transport_uses_one_ticket_or_ordinary_moves_on_an_older_clock() -> Result<()> {
-    let (mut client, mut link, sent) = guest()?;
+fn transport_uses_one_ticket() -> Result<()> {
+    let (mut client, link, sent) = guest()?;
     let who = client.status.lock().role;
     let press = DeckPress {
         decks: (0..4)
@@ -50,18 +50,10 @@ fn transport_uses_one_ticket_or_ordinary_moves_on_an_older_clock() -> Result<()>
         action: Transport::Stop { sampler: false },
         input: InputSource::Mouse,
     };
-    client.action(&link, Local::Transport(press.clone()))?;
+    client.action(&link, Local::Transport(press))?;
     assert!(
         matches!(serde_json::from_slice::<Msg>(&sent.pop(true).unwrap())?,Msg::Transport{press,..} if press.decks.len()==4)
     );
-    assert!(sent.pop(true).is_none());
-    link.control.peer.network.minor = 23;
-    client.action(&link, Local::Transport(press))?;
-    for side in 0..4 {
-        assert!(
-            matches!(serde_json::from_slice::<Msg>(&sent.pop(true).unwrap())?, Msg::Action{m,..} if m.side==side && m.op == Op::Pause)
-        );
-    }
     assert!(sent.pop(true).is_none());
     Ok(())
 }
@@ -126,6 +118,7 @@ fn prepare_download(c: &mut Client, link: &SessionLink) -> Result<Arc<Clip>> {
         peaks: vec![],
         audio: None,
         grid: None,
+        match_gain: None,
     };
     c.message(link, Msg::Prepare(spec))?;
     Ok(c.clips[&7].clone())

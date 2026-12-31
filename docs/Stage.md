@@ -1,25 +1,41 @@
 # Stage
 
-Open **Visuals** to choose what the audience sees. You can stream the picture and master mix straight to VRCDN, send the picture to OBS, or do both.
+Open **Visuals** to choose what the audience sees. You can stream the picture and master mix straight to VRCDN, Twitch, YouTube, Kick or your own server, send the picture to OBS, or do both.
 
-## Stream to VRCDN
+## Go live
 
-1. Open **Visuals → VRCDN**. Give the profile a name and paste your stream key. Choose **Full frame** or **Orbit** under **Picture**, then **Save profile**. Choose **New** to save another destination.
+1. Open **Visuals → Stream**. Once you have a profile, the button carries the name of its service. Give the profile a name, choose the **Service** and paste your stream key. **Add service** sends the same show to another one at the same time. Choose **Full frame** or **Orbit** under **Picture**, then **Save profile**. Choose **New** for another profile.
 2. Check the live picture, including any webcam or window capture. Check the master mix. The stream includes master effects. Speaker volume, headphone cue and local EQ stay on your computer.
 3. Pick the profile, choose **Go live…** and check the name before you confirm **Go live**. The panel shows the audio rate, time live and total send rate. Open **Stream health** to check for missing audio, dropped frames or reconnects.
-4. Choose **Stop VRCDN** to end the stream. Stop before switching profiles or closing Selecta. The app never starts a stream just because you opened it.
+4. Choose **Stop** to end the stream on every service in the profile. Stop before switching profiles or closing Selecta. The app never starts a stream just because you opened it.
 
-Windows protects saved profiles for your sign-in. VRCDN receives the stream key, picture and audio over unencrypted RTMP. Use a network you trust.
+| Service           | Where the key is                                                                                                        | Connection                                                                                                    |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **VRCDN**         | Your VRCDN account                                                                                                      | RTMP, unencrypted                                                                                             |
+| **Twitch**        | [Creator Dashboard → Settings → Stream](https://dashboard.twitch.tv/settings/stream)                                    | RTMPS to the nearest ingest                                                                                   |
+| **YouTube**       | [Live Control Room → Stream](https://www.youtube.com/live_dashboard)                                                    | RTMPS                                                                                                         |
+| **Kick**          | [Creator Dashboard → Channel → Stream URL and Key](https://help.kick.com/en/articles/7066931-how-to-stream-on-kick-com) | RTMPS. Compare the **Address** with the URL shown there                                                       |
+| **Custom server** | Whoever runs it                                                                                                         | `rtmp://` or `rtmps://`, with the application, such as `rtmps://server/live`. Keep the key out of the address |
 
-New profiles use 720p at 30 fps and target 3,000 kbps for H.264 video. **Quality** also offers 2,500 or 3,500 kbps at 720p. Orbit adds 1080p at 5,000 kbps. Selecta requests a keyframe about once a second. The master uses 48 kHz stereo AAC at 320 kbps. If the Windows encoder declines that rate, Selecta tries 256 and then 192 kbps. The live panel shows the rate it accepted.
+Windows protects saved profiles for your sign-in. A saved key belongs to its service and address. Change either and Selecta asks for the key again. Over unencrypted RTMP, the key, picture and audio travel in the open. Use a network you trust. RTMPS checks the server's certificate before it sends the key.
 
-[VRCDN counts audio and video together](https://wiki.vrcdn.live/en/stream/troubleshooting). The default settings add up to 3,320 kbps before network overhead. The actual rate varies with the picture. If the connection struggles, lower the video rate before the next set.
+Selecta encodes once, however many services a profile has. Your upload carries a full stream for each: two services at 3,500 kbps need about 7,700 kbps. Each has its own connection. If one drops, Selecta keeps trying it while the others play on, and the title bar names it. A refused key stops only that service. To use a corrected key, stop the stream and edit the profile.
+
+If the picture stops, the sound goes on and your viewers see the last picture until Selecta has a new one. A notice below the title bar shows a stream that reconnects, stops or has no new picture. After a stop, **Go live** in it starts the same profile again.
+
+**Links for VRChat.** On a PC use VRCDN's RTSPT link, `rtspt://stream.vrcdn.live/live/<name>`. Quest needs the MPEG-TS link, `https://stream.vrcdn.live/live/<name>.live.ts`. `<name>` is your stream's name at VRCDN, never the stream key. Keep the stream at 30 fps, also from OBS. [VRCDN recommends it](https://wiki.vrcdn.live/en/Known-Issues) because players drift when the stream runs far faster than the game.
+
+**Try Twitch without going live.** Add `?bandwidthtest=true` to the end of the key and go live. Your channel stays offline, and [Twitch Inspector](https://inspector.twitch.tv) shows [what arrives](https://dev.twitch.tv/docs/video-broadcast/). Paste the plain key before the show.
+
+New profiles use 720p at 30 fps. H.264 video targets 3,500 kbps, [as VRCDN recommends](https://wiki.vrcdn.live/en/stream/Getting-Started). **Quality** also offers 2,500 or 3,000 kbps at 720p. Orbit adds 1080p at 5,000 kbps. Selecta requests a keyframe every second with VRCDN, which requires it, and every two seconds otherwise. These values are in [stream-services.json](../src/stream-services.json). The master uses 48 kHz stereo AAC at 320 kbps. If the Windows encoder declines that rate, Selecta tries 256 and then 192 kbps. The live panel shows the rate it accepted.
+
+[VRCDN counts audio and video together](https://wiki.vrcdn.live/en/stream/troubleshooting). The defaults add up to 3,820 kbps before network overhead. The actual rate varies with the picture. If the connection struggles, lower the video rate before the next set.
 
 ## Send the same show to OBS
 
-In **Visuals → VRCDN**, turn on **Also send via Spout** for the selected layout. It also works with VRCDN off. Spout sends the picture only. Use **Selecta Sound** for the master in OBS and check that desktop audio does not duplicate it.
+In **Visuals → Stream**, turn on **Also send via Spout** for the selected layout. It also works with the stream off. Spout sends the picture only. Use **Selecta Sound** for the master in OBS and check that desktop audio does not duplicate it.
 
-Stopping VRCDN leaves Spout running. An OBS scene using the Spout source can keep it active even when **Also send via Spout** is off. Changing the Spout frame rate leaves the direct stream at 30 fps. To stream only through OBS, leave VRCDN off and start the stream in OBS.
+Stopping the stream leaves Spout running. An OBS scene using the Spout source can keep it active even when **Also send via Spout** is off. Changing the Spout frame rate leaves the direct stream at 30 fps. To stream only through OBS, leave this one off and start the stream in OBS.
 
 ## Spout or web page
 
@@ -53,6 +69,24 @@ With Spout:
 Open **Visuals** beside the display presets. [Run visuals during a set](manual.md#run-visuals-during-a-set) covers the tiles, Take, Auto and OBS setup. A tile goes live at once: a visual, a clip, or a file under **Layouts**, your own included. What you edit in **Layout** stays private: **Preview** shows it beside the tiles until you press **Take**. **Save draft** stores both venues privately.
 
 The OBS panel adds the chosen picture with the sound, or the sound alone, and sets them right again. Verify the source preview and audio meters before switching OBS scenes. The **Live** picture shows Selecta's output and does not include OBS overlays or confirm transmission.
+
+## Scenes
+
+**Scenes** in **Visuals** and **Layout** is your own list for each destination. A new profile starts with **Main** and **Starting soon**. Rename or delete them like any other.
+
+A click loads a scene into **Preview**, and **Take** puts it on air. **Live** marks the scene that is on air exactly as you saved it.
+
+| To                    | Do this                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| Add                   | **+** keeps Preview as a new scene. Type its name.                                             |
+| Rename                | Right-click and choose **Rename**, or press F2.                                                |
+| Duplicate             | Right-click and choose **Duplicate**. The copy stands next to it.                              |
+| Reorder               | Drag it, or right-click and choose **Move left** or **Move right**.                            |
+| Delete                | Right-click and choose **Delete**, or press Delete. **Undo** brings it back to the same place. |
+| Keep what you changed | **Update** and the scene's name, shown once Preview differs. **Undo** brings the old one back. |
+| Change the message    | In **Layout**, select the **Starting soon** layer and type in **Text**.                        |
+
+Changing the list never changes what is on air.
 
 ## Are they on screen?
 
@@ -158,6 +192,34 @@ Camera pictures are at most 1280 pixels wide, 30 a second. A webcam usually lags
 
 **Without Selecta's layer:** you can instead put a camera source in OBS under a transparent Stage. That gives full camera quality and OBS's own filters. It stays out of Preview and Take, does not move with the music, and keeps the camera from Selecta.
 
+## Waveforms
+
+**Stream** shows a waveform for every track in the mix, in the colour of its deck. Bass is deep and wide, highs are nearly white. The music passes through a soft light in the middle, and the played part is dimmer. The decks on your own screen keep their own look.
+
+Each deck has a fixed lane in deck order: two or four as in your view, more if a track sits on a deck beyond them. A lane fades in when its deck plays with the fader up. It fades out two seconds after the track left the master, so a short cut does not show. An empty lane shows nothing. Every lane has the same height, however many play. Private tracks never appear.
+
+In **Layout**, select the layer:
+
+| Setting         | What it does                                                                       |
+| --------------- | ---------------------------------------------------------------------------------- |
+| **Display**     | **Stream · mix** for all decks, **Stream · one deck** or **Standard** for one.     |
+| **Background**  | A dark backing. 0% by default, 100% for **Standard**.                              |
+| **Alignment**   | Where the lanes stand in the layer. **Fill** stretches them over its whole height. |
+| **Track names** | Title and artist at the start of each lane. Off by default.                        |
+| **Name size**   | 65% to 150%.                                                                       |
+
+Older layouts get the new look with names off. The credits block of the first **Stream** layouts is gone, unless you had moved or resized it.
+
+## Who is on stage
+
+**Stream** shows a tile for every DJ in the room, or for you when you play alone. A DJ with a public logo on [VRDex](Connections.md#find-the-lineup-or-show-a-room-picture) gets the logo with the name below it, or the profile picture if there is no logo. Everyone else gets their name, large and in their own colour. Listeners never appear, and neither does a nickname you gave someone.
+
+The board has room for eight. With more DJs, those with a playing deck come first. The tiles stay where they are and only fade when the DJs change. A DJ whose connection drops keeps the tile for four seconds.
+
+**DJs** beside **Room link** in the scene switches hides the tiles or adds them to any other picture, Orbit's front screen included. In **Layout** they are the layer **DJs**, which you can move and resize.
+
+A logo can be wide, tall or square, with a clear or a flat background. Dark logos get a light tile. Selecta reads each one once and shows the name if that fails.
+
 ## Manual source setup
 
 For the web page, without Selecta's connection to OBS:
@@ -201,34 +263,37 @@ Layouts are JSON files in the `Stage` folder of your profile. Selecta writes `si
 
 Each zone:
 
-| Key                                      | Meaning                                                                                                                                                                                                              |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                                     | Unique name, letters, digits, `-` and `_`.                                                                                                                                                                           |
-| `rect`                                   | `[x, y, width, height]` in frame pixels from the top left, before rotation.                                                                                                                                          |
-| `uv`                                     | Instead of `rect`: `[u0, v0, u1, v1]` as Unity UVs (origin bottom left).                                                                                                                                             |
-| `rotate`                                 | Degrees about the zone's centre. At 90 or 270 the content is drawn at height × width, so a `waveform` with `rotate: 270` scrolls downward.                                                                           |
-| `flip`                                   | `"h"`, `"v"` or `"hv"`, for surfaces whose UVs are mirrored.                                                                                                                                                         |
-| `inset`                                  | Dark gutter inside the zone in pixels (default 6).                                                                                                                                                                   |
-| `content`                                | `deck`, `waveform`, `ring`, `clip`, `text`, `image`, `blank`. `shader` draws a live shader. `webcam` shows the DJ's camera. `show`, `spectrum`, `wash` and `mirror` draw music-driven graphics. `video` is reserved. |
-| `deck`                                   | `1`–`16`, `"loudest"` or `"loudest2"` (ranked by post-fader level, with a margin so zones do not flicker). A deck number beyond the decks in use draws a dim card.                                                   |
-| `beats`                                  | Waveform length in beats (`waveform` default 16, the strip in `deck` default 8).                                                                                                                                     |
-| `scroll`                                 | `waveform` only: `"left"` (default) or `"down"` (upright zone, music moving downward).                                                                                                                               |
-| `part`, `parts`                          | `ring` only: the zones of one logical strip, numbered from 0, left to right (default `parts` 2). Each zone shows its piece; the pieces join into one band. A continuous crest travels around the room over 32 beats. |
-| `titles`                                 | `deck` only: `"audible"` (default; a title appears once that deck has been heard, so a cued track is not spoiled), `"always"` or `"never"`. Private tracks always show **ID**.                                       |
-| `text`                                   | `text` only: up to 80 characters.                                                                                                                                                                                    |
-| `src`                                    | `image`: a `.png`, `.jpg` or `.webp` file in the `Stage` folder. `clip`: a video file in `Stage/media`.                                                                                                              |
-| `scene`                                  | `shader` only: `auto` (default, the Director) or a scene in `src/shader/scenes`. A name Selecta does not know also gives you the Director. `part` and `parts` cut one picture across screens.                        |
-| `shape`                                  | `webcam` only: `full` (default), `rounded`, `round` or `logo`. `logo` takes the outline of the PNG or WebP in `src`.                                                                                                 |
-| `zoom`, `panX`, `panY`, `mirror`         | `webcam` only: 1 to 4, then -1 to 1 for the crop, and `true` to mirror.                                                                                                                                              |
-| `border`, `borderColor`, `glow`          | `webcam` only: line width from 0 to 0.1 of the short side; `selecta`, `deck` or a colour; glow from 0 to 1.                                                                                                          |
-| `key`, `keyStrength`                     | `webcam` only: the backdrop colour to remove, such as `#00b140`, and how much of it from 0 to 1 (default 0.4).                                                                                                       |
-| `effects`                                | For clips, images and webcams, choose `off` (default), `pulse`, `prism` or `impact`.                                                                                                                                 |
-| `stack`                                  | Up to six passes in order, chosen from `bloom`, `zoom`, `spiral`, `radial`, `mirror` and `mono`.                                                                                                                     |
-| `mask`                                   | A PNG or WebP alpha mask, or a WebM brightness mask. Set `invertMask` to reverse a video mask.                                                                                                                       |
-| `opacity`, `opacityBand`, `opacityDepth` | Maximum opacity from 0 to 1, the band (`off`, `bass`, `mid`, `high`, `energy`) and the fraction that fades in silence. Defaults are 1, `off` and 0.75.                                                               |
-| `intensity`                              | Effect strength from 0 to 1. The default is 0.65 for footage and 1 for `shader`.                                                                                                                                     |
-| `flashes`                                | Set to `true` to add brief highlights. Defaults to `false`.                                                                                                                                                          |
-| `color`                                  | `blank` only: fill colour, default black.                                                                                                                                                                            |
+| Key                                      | Meaning                                                                                                                                                                                                                     |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                                     | Unique name, letters, digits, `-` and `_`.                                                                                                                                                                                  |
+| `rect`                                   | `[x, y, width, height]` in frame pixels from the top left, before rotation.                                                                                                                                                 |
+| `uv`                                     | Instead of `rect`: `[u0, v0, u1, v1]` as Unity UVs (origin bottom left).                                                                                                                                                    |
+| `rotate`                                 | Degrees about the zone's centre. At 90 or 270 the content is drawn at height × width, so a `waveform` with `rotate: 270` scrolls downward.                                                                                  |
+| `flip`                                   | `"h"`, `"v"` or `"hv"`, for surfaces whose UVs are mirrored.                                                                                                                                                                |
+| `inset`                                  | Dark gutter inside the zone in pixels (default 6).                                                                                                                                                                          |
+| `content`                                | `djs`, `deck`, `waveform`, `ring`, `clip`, `text`, `image`, `blank`. `shader` draws a live shader. `webcam` shows the DJ's camera. `show`, `spectrum`, `wash` and `mirror` draw music-driven graphics. `video` is reserved. |
+| `deck`                                   | `1`–`16`, `"loudest"` or `"loudest2"` (ranked by post-fader level, with a margin so zones do not flicker). A deck number beyond the decks in use draws a dim card.                                                          |
+| `beats`                                  | Waveform length in beats (`waveform` default 16, the strip in `deck` default 8).                                                                                                                                            |
+| `scroll`                                 | `waveform` only: `"left"` (default) or `"down"` (upright zone, music moving downward).                                                                                                                                      |
+| `waveStyle`                              | `waveform` only: `"mix"` for a lane per deck, `"stream"` or `"standard"` (default) for one deck.                                                                                                                            |
+| `waveAlign`, `waveBackground`            | `waveform` only: `"center"` (default), `"top"`, `"bottom"` or `"fill"`, and a dark backing from 0 to 1.                                                                                                                     |
+| `trackNames`, `titleScale`               | `waveform` only: `true` to show title and artist, and their size from 0.65 to 1.5 (default 1).                                                                                                                              |
+| `part`, `parts`                          | `ring` only: the zones of one logical strip, numbered from 0, left to right (default `parts` 2). Each zone shows its piece; the pieces join into one band. A continuous crest travels around the room over 32 beats.        |
+| `titles`                                 | `deck` only: `"audible"` (default; a title appears once that deck has been heard, so a cued track is not spoiled), `"always"` or `"never"`. Private tracks always show **ID**.                                              |
+| `text`                                   | `text` only: up to 80 characters.                                                                                                                                                                                           |
+| `src`                                    | `image`: a `.png`, `.jpg` or `.webp` file in the `Stage` folder. `clip`: a video file in `Stage/media`.                                                                                                                     |
+| `scene`                                  | `shader` only: `auto` (default, the Director) or a scene in `src/shader/scenes`. A name Selecta does not know also gives you the Director. `part` and `parts` cut one picture across screens.                               |
+| `shape`                                  | `webcam` only: `full` (default), `rounded`, `round` or `logo`. `logo` takes the outline of the PNG or WebP in `src`.                                                                                                        |
+| `zoom`, `panX`, `panY`, `mirror`         | `webcam` only: 1 to 4, then -1 to 1 for the crop, and `true` to mirror.                                                                                                                                                     |
+| `border`, `borderColor`, `glow`          | `webcam` only: line width from 0 to 0.1 of the short side; `selecta`, `deck` or a colour; glow from 0 to 1.                                                                                                                 |
+| `key`, `keyStrength`                     | `webcam` only: the backdrop colour to remove, such as `#00b140`, and how much of it from 0 to 1 (default 0.4).                                                                                                              |
+| `effects`                                | For clips, images and webcams, choose `off` (default), `pulse`, `prism` or `impact`.                                                                                                                                        |
+| `stack`                                  | Up to six passes in order, chosen from `bloom`, `zoom`, `spiral`, `radial`, `mirror` and `mono`.                                                                                                                            |
+| `mask`                                   | A PNG or WebP alpha mask, or a WebM brightness mask. Set `invertMask` to reverse a video mask.                                                                                                                              |
+| `opacity`, `opacityBand`, `opacityDepth` | Maximum opacity from 0 to 1, the band (`off`, `bass`, `mid`, `high`, `energy`) and the fraction that fades in silence. Defaults are 1, `off` and 0.75.                                                                      |
+| `intensity`                              | Effect strength from 0 to 1. The default is 0.65 for footage and 1 for `shader`.                                                                                                                                            |
+| `flashes`                                | Set to `true` to add brief highlights. Defaults to `false`.                                                                                                                                                                 |
+| `color`                                  | `blank` only: fill colour, default black.                                                                                                                                                                                   |
 
 A layout never says which camera you use, so you can share it.
 
@@ -284,4 +349,4 @@ Add `?test=1` (for example `...?layout=orbit&test=1`). Every zone is drawn as a 
 
 ## What a deck zone shows
 
-On a small zone (under 150 px high or 240 px wide, such as Orbit's 212 × 116 CDJ screens): the deck colour, a big BPM, an AIR / PLAY / CUE / STOP block and a thick progress bar. On larger zones: a deck-colour band, a jog ring whose white segment turns at 33⅓ rpm with the track (cover art in the centre, a halo while playing), the BPM large with the key beside it, one title line, a PLAY / CUE / STOP pill, a progress bar and a short scrolling waveform with a white playhead.
+On a small zone (under 150 px high or 240 px wide, such as Orbit's 212 × 116 CDJ screens): the deck colour, a big BPM, an AIR / PLAY / CUE / STOP block and a thick progress bar. On larger zones: a deck-colour band, a jog ring whose white segment turns at 33⅓ rpm with the track (cover art in the centre, a halo while playing), the BPM large with the key beside it, one title line, a PLAY / CUE / STOP pill, a progress bar and a short scrolling waveform.

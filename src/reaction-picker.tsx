@@ -9,20 +9,12 @@ import { createPortal } from "react-dom";
 import {
   reactionKinds,
   reactionNames,
-  samePlay,
   type DeckTarget,
   type ReactionKind,
 } from "./shell-rules";
 import { useRoomPopover } from "./use-room-popover";
 import "./reaction-picker.css";
 
-type Track = {
-  id: string;
-  rev: number;
-  playing: boolean;
-  title: string;
-  dj?: string | null;
-};
 export type ReactTo = (kind: ReactionKind, deck?: DeckTarget) => void;
 
 // The small player has no desktop theme. Use its track colors there.
@@ -36,13 +28,114 @@ export function deckTone(side: number) {
   } as CSSProperties;
 }
 
+function Smiley({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9 9v1m6-1v1m-7 4q4 5 8 0" />
+    </svg>
+  );
+}
+
+/** One click sends. The names are for screen readers and hints. */
+export function ReactionBar({
+  label,
+  send,
+}: {
+  label: string;
+  send: (kind: ReactionKind) => void;
+}) {
+  return (
+    <div className="reactionBar" role="group" aria-label={label}>
+      {(Object.keys(reactionKinds) as ReactionKind[]).map((kind) => (
+        <button
+          key={kind}
+          type="button"
+          data-id={"react-" + kind}
+          aria-label={reactionNames[kind]}
+          data-hint={reactionNames[kind]}
+          onClick={() => send(kind)}
+        >
+          {reactionKinds[kind]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Beside each deck in the listener player. The room takes a reaction only
+ * while that track plays. */
+export function DeckReact({
+  side,
+  deck: { id, rev, playing },
+  send,
+}: {
+  side: number;
+  deck: { id: string; rev: number; playing: boolean };
+  send: ReactTo;
+}) {
+  const menu = useId();
+  const { trigger, panel } = useRoomPopover("below");
+  const [open, setOpen] = useState(false);
+  // Never send to a track that took the place of the one picked.
+  useEffect(() => {
+    const box = panel.current;
+    return () => box?.hidePopover();
+  }, [id, rev, playing, panel]);
+  const label = "React to deck " + (side + 1);
+  return (
+    <>
+      <button
+        type="button"
+        ref={trigger}
+        className="deckReact"
+        aria-label={label}
+        aria-expanded={open}
+        data-hint={label}
+        data-id={"react-deck-" + side}
+        disabled={!playing}
+        popoverTarget={menu}
+      >
+        <Smiley size={17} />
+      </button>
+      {createPortal(
+        <div
+          id={menu}
+          popover="auto"
+          ref={panel}
+          className="listenerPicker"
+          onToggle={(e) => setOpen(e.newState === "open")}
+        >
+          {open && (
+            <ReactionBar
+              label={label}
+              send={(kind) => {
+                panel.current?.hidePopover();
+                send(kind, { side, id, rev });
+              }}
+            />
+          )}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
 export function ReactionPicker({
   desk,
   send,
-  tracks,
   annotate,
   draw,
-  cut,
   tools,
   chat,
   reading,
@@ -50,10 +143,8 @@ export function ReactionPicker({
 }: {
   desk?: boolean;
   send?: ReactTo;
-  tracks?: () => (Track | null)[];
   annotate?: () => void;
   draw?: () => void;
-  cut?: (deck: DeckTarget) => void;
   tools?: (close: () => void) => ReactNode;
   chat?: (open: boolean, unread: boolean, close: () => void) => ReactNode;
   reading?: boolean;
@@ -64,24 +155,22 @@ export function ReactionPicker({
   const { trigger, panel } = useRoomPopover(desk ? "below" : "above");
   const [open, setOpen] = useState(false);
   const [seen, read] = useState(0);
-  const unread = !open && !reading && incoming && incoming !== seen;
+  const unread = !open && !reading && incoming && incoming > seen;
   useEffect(() => {
     if (reading && incoming) read(incoming);
   }, [reading, incoming]);
-  const [target, select] = useState<DeckTarget>();
-  const decks = open && tracks ? tracks() : [];
-  const chosen = target && decks[target.side];
-  const stale = !!target && !samePlay(target, chosen);
   const close = () => {
     panel.current?.hidePopover();
     trigger.current?.focus({ preventScroll: true });
   };
+  // Docked chat has its own place. What is left here is drawing.
+  const rest = reading ? "drawing" : "DJ messages";
   const label = unread
     ? "New DJ message"
     : annotate
       ? send
-        ? "Reactions and DJ messages"
-        : "DJ messages"
+        ? "Reactions and " + rest
+        : rest
       : "React";
   return (
     <>
@@ -97,19 +186,7 @@ export function ReactionPicker({
         popoverTarget={id}
         data-id={desk ? "reactions-menu" : "listen-react"}
       >
-        <svg
-          width="19"
-          height="19"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="12" r="9" />
-          <path d="M9 9v1m6-1v1m-7 4q4 5 8 0" />
-        </svg>
+        <Smiley size={19} />
         {!desk && "React"}
       </button>
       {createPortal(
@@ -122,10 +199,9 @@ export function ReactionPicker({
           aria-label={label}
           onBeforeToggle={(e) => {
             // A quick reopen can merge the toggle events. Always dismiss
-            // a pending clear confirmation and deck selection on close.
+            // a pending clear confirmation on close.
             if (e.target !== e.currentTarget || e.newState !== "closed") return;
             setOpen(false);
-            select(undefined);
             read(incoming ?? 0);
           }}
           onToggle={(e) => {
@@ -136,78 +212,14 @@ export function ReactionPicker({
           onKeyUp={(e) => e.stopPropagation()}
         >
           {chat?.(open, !!unread, close)}
-          {(target || decks.some((d) => d?.playing)) && (
-            <div className="reactionAim">
-              <div role="group" aria-label="Send to">
-                <button
-                  type="button"
-                  data-id="react-room"
-                  aria-pressed={!target}
-                  onClick={() => select(undefined)}
-                >
-                  {send ? "Room" : "DJs"}
-                </button>
-                {decks.map(
-                  (d, side) =>
-                    d?.playing && (
-                      <button
-                        type="button"
-                        key={side}
-                        style={deckTone(side)}
-                        data-id={"react-deck-" + side}
-                        aria-pressed={!stale && target?.side === side}
-                        aria-label={
-                          "Deck " +
-                          (side + 1) +
-                          " · " +
-                          [d.title, d.dj].filter(Boolean).join(" · ")
-                        }
-                        data-hint={[d.title, d.dj].filter(Boolean).join(" · ")}
-                        onClick={() => select({ side, id: d.id, rev: d.rev })}
-                      >
-                        {side + 1}
-                      </button>
-                    ),
-                )}
-              </div>
-              {target && (
-                <div
-                  className="reactionTitle"
-                  role="status"
-                  style={deckTone(target.side)}
-                >
-                  {stale ? (
-                    "Track changed. Pick a deck."
-                  ) : (
-                    <>
-                      <strong dir="auto">
-                        {chosen?.title || "Deck " + (target.side + 1)}
-                      </strong>
-                      {chosen?.dj && <bdi>{chosen.dj}</bdi>}
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          {send && (
-            <div className="reactionSet">
-              {(Object.keys(reactionKinds) as ReactionKind[]).map((kind) => (
-                <button
-                  key={kind}
-                  type="button"
-                  disabled={stale}
-                  data-id={"react-" + kind}
-                  onClick={() => {
-                    close();
-                    send(kind, target);
-                  }}
-                >
-                  <span aria-hidden="true">{reactionKinds[kind]}</span>
-                  {reactionNames[kind]}
-                </button>
-              ))}
-            </div>
+          {open && send && (
+            <ReactionBar
+              label="React"
+              send={(kind) => {
+                close();
+                send(kind);
+              }}
+            />
           )}
           {annotate && (
             <div className="djMessages" data-agent-secret>
@@ -224,7 +236,7 @@ export function ReactionPicker({
                   <path d="M6 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 5Z" />
                   <path d="M7 8h10M7 12h6" />
                 </svg>
-                Annotate <kbd>Alt + click</kbd>
+                Annotate <kbd>Alt + hold</kbd>
               </button>
               {draw && (
                 <button
@@ -242,24 +254,6 @@ export function ReactionPicker({
                 </button>
               )}
               {open && tools?.(close)}
-              {cut && target && !stale && (
-                <button
-                  type="button"
-                  data-id="react-cut"
-                  data-hint="Tell the other DJs you’ll cut this track. Playback continues."
-                  onClick={() => {
-                    close();
-                    cut(target);
-                  }}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx="6" cy="6" r="3" />
-                    <circle cx="6" cy="18" r="3" />
-                    <path d="m8.2 8.2 12 12M8.2 15.8l12-12" />
-                  </svg>
-                  I’ll cut deck {target.side + 1}
-                </button>
-              )}
             </div>
           )}
         </div>,

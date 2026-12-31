@@ -786,3 +786,15 @@ fn invalid_inputs_are_rejected_before_an_edit_can_be_applied() {
     assert!(s.save(vec![put("foreign", &Value::Null, &memory)]).is_err());
     assert!(s.mine.is_empty() && s.all.is_empty());
 }
+
+#[test]
+fn a_look_without_flag_choices_reads_and_writes_as_before() -> Result<()> {
+    let old = json!({"ink":"red","icon":"mark"});
+    let style: CueStyle = serde_json::from_value(old.clone())?;
+    assert_eq!(style, CueStyle::new(Ink::Red, Symbol::Mark));
+    assert_eq!(json!(style), old);
+    let chosen = json!({"ink":"red","icon":"mark","side":"left","weight":"top"});
+    let style: CueStyle = serde_json::from_value(chosen.clone())?;
+    assert_eq!(json!(style), chosen);
+    Ok(())
+}

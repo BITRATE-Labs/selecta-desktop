@@ -18,6 +18,8 @@ class Canvas {
           return (...args) => {
             drawn.push([key, ...args]);
             if (key === "measureText") return { width: args[0].length * 7 };
+            if (key === "getTransform") return { a: 1, b: 0 };
+            if (String(key).endsWith("Gradient")) return { addColorStop() {} };
           };
         },
       },
@@ -177,6 +179,8 @@ test("a stopped deck repaints for a changed note or look without measuring at ev
   assert.equal(draw(), false, "cloning a mix mark preserves its appearance");
   current.mixTags[0].offMaster = true;
   assert.equal(draw(), true);
+  current.mixTags[0].favorite = true;
+  assert.equal(draw(), true, "a star takes the place of the diamond");
   current.mixTags[0].at++;
   assert.equal(draw(), true);
   current.notes = [{ ...flags[0], note: "Turn left" }];
@@ -212,10 +216,51 @@ test("the stage waveform discards private flags and keeps all of the height", ()
     count: 1,
     deck: () => lane,
   });
-  assert.ok(calls("drawImage").length >= 2);
+  const [, , top, , height] = calls("drawImage").at(-1);
+  assert.deepEqual([top, height], [0, 72 - 2 * layout.zones[0].inset]);
   assert.deepEqual(words(), []);
+});
+
+test("a flag goes left when it would hide the drop, unless the DJ chose a side", () => {
+  const song = (look, more = []) => ({
+    mine: {
+      cues: [{ at: 200, key: "a", name: "Stay focused", art: look }, ...more],
+    },
+  });
+  const width = (text) => 8 * text.length;
+  const flag = (track, drops) =>
+    waveNotes(track, 500, 72, 500, false, width, drops).find(
+      (n) => n.key === "a",
+    );
+  const red = { ink: "red", icon: "mark" };
+  assert.equal(flag(song(red), []).left, false);
+  assert.equal(flag(song(red), [240]).left, true);
+  assert.equal(flag(song({ ...red, side: "right" }), [240]).left, false);
+  assert.equal(flag(song({ ...red, side: "left" }), []).left, true);
+  // The start of a drop on both sides leaves the usual one.
+  assert.equal(flag(song(red), [160, 240]).left, false);
+  // A cue on the drop would cost the name on the right.
+  const cue = { at: 240, key: "b" };
+  const named = flag(song(red, [cue]), []);
+  assert.deepEqual([named.left, named.name], [true, "Stay focused"]);
+  // Nothing is hidden from a marker that matters more than a drop.
+  assert.equal(flag(song({ ...red, weight: "top" }), [240]).left, false);
+});
+
+test("a text makes a marker bold, and the DJ's own choice wins", () => {
+  const weight = (cue) =>
+    waveNotes(
+      { mine: { cues: [{ at: 200, key: "a", ...cue }] } },
+      500,
+      72,
+      500,
+    )[0].role;
+  assert.equal(weight({}), "thin");
+  assert.equal(weight({ name: "Out" }), "bold");
+  const art = { ink: "red", icon: "mark" };
   assert.equal(
-    calls("translate").some(([x, y]) => x === 0 && y === 12),
-    false,
+    weight({ name: "Out", art: { ...art, weight: "thin" } }),
+    "thin",
   );
+  assert.equal(weight({ art: { ...art, weight: "top" } }), "top");
 });

@@ -136,10 +136,6 @@ try {
   await until("channelRail(3).dataset.shown==='0'");
   await e("document.querySelector('[data-id=play3]').click()");
   await until("sent.some(r=>r.change?.op==='play')");
-  assert.equal(
-    await e("sent.find(r=>r.change?.op==='play').change.solo_fader"),
-    true,
-  );
   assert.deepEqual(await e("lifts"), []);
   // Exercise native animationend cleanup too. Finishing the rail glow must
   // leave every staggered spark attached until it finishes.
@@ -152,14 +148,19 @@ try {
   assert.deepEqual(await e("lifts"), [3]);
   assert.equal(await e("finished.filter(name=>name==='faderSpark').length"), 5);
   assert.deepEqual(await e("controlsSent()"), ["play"]);
-  await e("void (snap.midi_targets=['a.fader'],sent.length=0,level(3,0))");
-  await until("channelRail(3).dataset.shown==='0'");
-  await e("document.querySelector('[data-id=play3]').click()");
-  await until("sent.some(r=>r.change?.op==='play')");
-  assert.equal(
-    await e("'solo_fader' in sent.find(r=>r.change?.op==='play').change"),
-    false,
-  );
+
+  // The choice stays in the bar with every fader on a controller, and in a
+  // room, where it moves only your own decks.
+  const raise = `document.querySelector('footer [aria-label="Raise fader"]')`;
+  await e(`void (snap.midi_targets=[..."abcdefgh"].map(d=>d+".fader"),
+    joinRoom(), snap.token++)`);
+  await until(`!${raise}.disabled && ${raise}.ariaPressed==="true"`);
+  for (const width of [1920, 1440, 1100]) {
+    await size(width, 900);
+    await shot("raise-fader-room-" + width);
+  }
+  await size(1920, 1080);
+  await e(`void (snap.midi_targets=[], snap.token++)`);
 
   // Deliver the event immediately before the new snapshot. The glow stays
   // hidden until the real fader and its accessible value are both at 1.

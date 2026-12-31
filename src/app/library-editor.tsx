@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Empty } from "../empty";
 import {
   incoming,
   mayUse,
@@ -107,7 +108,7 @@ function FileEditor({ tracks, tags, snapshot, byId, close, updated }: Props) {
   if (!file)
     return (
       <Pop title="Edit track" close={close}>
-        <p role="status">Opening audio…</p>
+        <Empty state="busy" name="Opening audio…" />
       </Pop>
     );
   const { deck: d, ...details } = file;
