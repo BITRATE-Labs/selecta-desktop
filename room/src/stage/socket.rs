@@ -10,6 +10,7 @@ pub(super) use squeeze::{Squeeze, Unsqueeze};
 use std::{
     io::ErrorKind,
     net::{TcpListener, TcpStream},
+    sync::atomic::AtomicU32,
 };
 use tungstenite::{
     Error, Message, WebSocket,
@@ -79,8 +80,9 @@ pub(super) struct Port {
     squeeze: bool,
     pub local: Ipv4Addr,
     pub remote: Ipv4Addr,
-    /// Pages leave in slices on this lane.
+    /// Pages leave in slices on this lane, and how many microseconds apart.
     paced: bool,
+    gap: Arc<AtomicU32>,
     outbox: Arc<Outbox>,
     outbound: Arc<Event>,
     close: Arc<AtomicBool>,
@@ -122,6 +124,19 @@ impl Port {
         ensure!(kept, "A link is too far behind. Reconnecting");
         Ok(())
     }
+    /// How fast its pages may leave, in bytes a second.
+    pub fn speed(&self, bytes: f64) {
+        let gap = media::SLICE as f64 / bytes.max(1.) * 1e6;
+        self.gap.store(gap as u32, Ordering::Relaxed);
+    }
+    #[cfg(test)]
+    pub fn relay(&mut self) {
+        self.paced = self.bulk;
+    }
+    #[cfg(test)]
+    pub fn gap(&self) -> Arc<AtomicU32> {
+        self.gap.clone()
+    }
     /// The room dropped this track. Its pages need not leave any more.
     pub fn forget(&self, key: Key) {
         self.outbox.forget(key);
@@ -151,12 +166,16 @@ impl Port {
             local: Ipv4Addr::LOCALHOST,
             remote: Ipv4Addr::LOCALHOST,
             paced: false,
+            gap: first_gap(),
             outbox: outbox.clone(),
             outbound: Arc::new(Event::new()?),
             close: Default::default(),
         };
         Ok((port, outbox))
     }
+}
+fn first_gap() -> Arc<AtomicU32> {
+    Arc::new(AtomicU32::new(media::SLICE_GAP.as_micros() as u32))
 }
 pub(super) fn pack(m: &Msg) -> Result<Packet> {
     Packet::new(m)
@@ -253,6 +272,7 @@ fn lane(
         chat_and_pins: false,
         squeeze: false,
         paced: bulk && stream.relayed(),
+        gap: first_gap(),
         outbox: Arc::new(Outbox::new(bulk)),
         close: Default::default(),
     })
@@ -397,6 +417,7 @@ struct Pump {
     pair: u64,
     bulk: bool,
     paced: bool,
+    gap: Arc<AtomicU32>,
     squeeze: bool,
     close: Arc<AtomicBool>,
     outbox: Arc<Outbox>,
@@ -435,6 +456,7 @@ impl Pump {
             pair,
             bulk: port.bulk,
             paced: port.paced,
+            gap: port.gap.clone(),
             squeeze: port.squeeze,
             close: port.close.clone(),
             outbox: port.outbox.clone(),
@@ -576,7 +598,11 @@ impl Pump {
             let Some(slice) = send.slices.pop_front() else {
                 break;
             };
-            send.send_after = (send.send_after + media::SLICE_GAP).max(now);
+            // A copy of the time is small. Pages must not wait for it.
+            let part = slice.payload().len().min(media::SLICE) as f64 / media::SLICE as f64;
+            let gap = f64::from(self.gap.load(Ordering::Relaxed)) * part / 1e6;
+            let gap = Duration::from_secs_f64(gap);
+            send.send_after = (send.send_after + gap).max(now);
             match ws.send(Message::Frame(slice)) {
                 Ok(()) => {}
                 Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {

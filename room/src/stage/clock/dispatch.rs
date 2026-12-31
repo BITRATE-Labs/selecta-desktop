@@ -101,8 +101,12 @@ impl Clock {
                 let ms = ((self.now - t) / 48).min(30_000) as u32;
                 p.person.rtt_ms = ms;
                 p.rtt_usual = Some(p.rtt_usual.map_or(ms, |usual| {
-                    ms.min(usual + ms.saturating_sub(usual).div_ceil(8))
+                    ms.min(usual + ms.saturating_sub(usual).div_ceil(40))
                 }));
+                p.pace.answer(ms, self.now, p.receiving.total.1);
+                if let Some(port) = &p.ports.bulk {
+                    port.speed(p.pace.speed());
+                }
                 return Ok(());
             }
             Msg::Live(_) if p.joining => {
