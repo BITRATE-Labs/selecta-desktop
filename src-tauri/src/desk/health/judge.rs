@@ -48,8 +48,8 @@ fn low_battery(n: &Numbers, on: bool) -> (bool, bool) {
 
 fn low_memory(n: &Numbers, on: bool) -> (bool, bool) {
     (
-        on && n.free_mb.is_some_and(|m| m < MEMORY_LOW),
-        n.free_mb.is_none_or(|m| m > MEMORY_LOW + 300),
+        on && n.free_mb.is_some_and(|m| m < n.memory_low()),
+        n.free_mb.is_none_or(|m| m > n.memory_low() + 300),
     )
 }
 
@@ -67,7 +67,12 @@ impl Memories {
         let count = playing && self.grace == 0;
         self.grace = self.grace.saturating_sub(1);
         let load = if count { b.load } else { 0. };
-        let drop = count && (load >= 1. || b.gap_ms >= SILENT_MS || b.overloads > self.overloads);
+        // Sound the room confirmed in time and this computer left out. After a
+        // silence of the connection it is not the computer's fault.
+        let skipped = n.skipped > self.skipped && n.held.saturating_sub(self.held) < HELD;
+        self.skipped = n.skipped;
+        let drop = count
+            && (load >= 1. || b.gap_ms >= SILENT_MS || b.overloads > self.overloads || skipped);
         self.overloads = b.overloads;
         self.loads.push_back(load);
         self.drops.push_back(drop);
@@ -122,7 +127,7 @@ impl Memories {
     ) -> (bool, bool) {
         let now = self.second;
         // Between sets nobody needs to hear about the battery.
-        let on = playing || n.online;
+        let on = playing || n.online && !n.alone;
         let left = n.minutes.filter(|_| n.recording);
         // Single spikes neither raise the warning nor keep it up.
         let often = |limit| self.loads.iter().filter(|x| **x >= limit).count() >= 3;
@@ -151,12 +156,15 @@ impl Memories {
         self.furthest = self.furthest.max(n.behind_ms);
         if self.played >= LOG_EVERY {
             log.push(format!(
-                    "health: 5 min of play, load usually {:.0}% worst {:.0}%, late in {} s, window late {}, behind {} ms",
+                    "health: 5 min of play, load usually {:.0}% worst {:.0}%, late in {} s, window late {}, behind {} ms, free {} MB, Selecta {} of {} MB in memory",
                     self.sum / self.played as f32 * 100.,
                     self.worst * 100.,
                     self.dropped,
                     self.late,
-                    self.furthest
+                    self.furthest,
+                    n.free_mb.unwrap_or_default(),
+                    n.own_mb[0],
+                    n.own_mb[1]
                 ));
             (self.played, self.sum, self.worst) = (0, 0., 0.);
             (self.dropped, self.late, self.furthest) = (0, 0, 0);

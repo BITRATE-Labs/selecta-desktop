@@ -726,3 +726,39 @@ fn a_deck_at_half_or_double_tempo_lands_where_it_would_have_been() -> Result<()>
     }
     Ok(())
 }
+
+#[test]
+fn autoplay_waits_for_the_first_audio_and_never_joins_what_plays() -> Result<()> {
+    for taken in [false, true] {
+        let mut c = room();
+        let other = select(&mut c, FRIEND, 1, 72)?;
+        publish(&mut c, other, 0..48)?;
+        let key = select_at(&mut c, OWNER, 0, 71, 20 * PAGE)?;
+        publish(&mut c, key, 0..48)?;
+        c.participants
+            .get_mut(&FRIEND)
+            .unwrap()
+            .has
+            .get_mut(&key)
+            .unwrap()[..12]
+            .fill(false);
+        act(&mut c, OWNER, 0, Op::Fader, 0.)?;
+        c.board.decks[0].solo_fader = Some(SoloFader::Waiting);
+        act(&mut c, OWNER, 0, Op::Seek, 0.)?;
+        let mut play = Change::new(0, Op::Play, 0.).on(&c.board.decks[0]);
+        play.play_if_idle = true;
+        play.solo_fader = true;
+        send(&mut c, play)?;
+        assert!(!c.board.decks[0].playing, "its audio is still coming");
+        if taken {
+            act(&mut c, FRIEND, 1, Op::Play, 0.)?;
+        }
+        arrive(&mut c, key);
+        let d = c.board.decks[0];
+        assert_eq!((d.playing, d.fader == 1.), (!taken, !taken));
+        if !taken {
+            assert_eq!(d.pos, 0.);
+        }
+    }
+    Ok(())
+}

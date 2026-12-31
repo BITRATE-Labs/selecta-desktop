@@ -4,8 +4,8 @@
 
 1. Start Selecta. Use the DDJ-FLX10 for MIDI only. Keep **Audio outputs → Devices** on WASAPI with your headphones. Use FLX10 ASIO only if you have tested it on this PC.
 2. Check trims, deck faders and crossfader before pressing Play. Selecta reads the controller’s physical positions on connection. Start with the master low.
-3. For direct streaming, open **Visuals → VRCDN** and check the selected profile, picture and master mix. Check every window capture for private text. Wait until you intend to broadcast before confirming **Go live**. Skip the OBS steps if you only use VRCDN.
-4. If you use OBS, choose **Visuals → OBS → Add to OBS** or **Repair**. For both outputs, check **Also send via Spout** in the VRCDN panel.
+3. For direct streaming, open **Visuals → Stream** and check the selected profile, its services, picture and master mix. Check every window capture for private text. Wait until you intend to broadcast before confirming **Go live**. Skip the OBS steps if you only stream directly.
+4. If you use OBS, choose **Visuals → OBS → Add to OBS** or **Repair**. For both outputs, check **Also send via Spout** in the **Stream** panel.
 5. In **Audio outputs → OBS**, press **Start output**. In OBS, open the scene you stream. Check that **Selecta Sound** is connected and unmuted. Mute every microphone and interface source you are not using. Play one track briefly and check that only one mix reaches the recording.
 6. For a manual OBS web page source, press **Start stage**, select the matching layout and **Copy stage address**. Use one Browser source below. If it’s missing, add it with the copied URL, custom 30 fps and **Shutdown source when not visible** off. The Stage address is separate from the audio address.
 

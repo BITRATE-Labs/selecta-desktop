@@ -9,13 +9,12 @@ import { liveScene } from "./assistant-live-fixture.mjs";
 
 const desk = await openDesk("assistant-live");
 const { e, install, until, shot, size, edge, dispose } = desk;
-const { q, click, send, done, toggle, confirm, boot, open } =
+const { q, click, send, done, toggle, confirm, boot, open, choose } =
   chatControls(desk);
 const live = "[data-id=assistant-live]",
   stop = "[data-id=assistant-live-stop]";
 const clock = "document.querySelector('.askNow')?.textContent";
 const minutes = process.env.SELECTA_LIVE_HOUR === "1" ? 60 : 4;
-const auto = "[data-id=assistant-mode-auto]";
 const on = q(toggle) + ".dataset.live==='true'";
 const wait = async (predicate, ms = 8000) => {
   const end = Date.now() + ms;
@@ -126,9 +125,9 @@ try {
   await checkSuggestions();
   await boot("member=live-test&stage");
   await open();
-  await click("[data-id=assistant-mode-off]");
+  await choose("off");
   assert.equal(await e(q(live) + ".disabled"), true);
-  await click(auto);
+  await choose("auto");
   await click(live);
   await until(on);
   await delay(260);
@@ -296,7 +295,7 @@ try {
   await shot("live-finished");
   await boot("member=live-takeover&stage");
   await open();
-  await click(auto);
+  await choose("auto");
   await e("sim.held=true");
   await send("Run another set", start + ',final("Second set")');
   await until("!!" + q(confirm));
@@ -315,7 +314,7 @@ try {
   await shot("live-takeover");
   await boot("member=live-delayed&stage");
   await open();
-  await click(auto);
+  await choose("auto");
   await e("sim.holdPlan=true;sim.short=1");
   await send(
     "Test a late plan",
@@ -345,19 +344,19 @@ try {
     "snap.room.online=true;snap.view.board.decks[0].playing=true;snap.token++",
   );
   await open();
-  await click(auto);
+  await choose("auto");
   await send(
     "Prepare a fade",
     'tool("schedule",{action:"set",referenceDeck:1,moves:[{deck:1,control:"fader",afterBars:3,bars:5,to:0.3}]}),final("One fade queued")',
   );
   await done("One fade queued");
   await until(on);
-  await click("[data-id=assistant-mode-off]");
+  await choose("off");
   await until("sim.status.state==='cancelled'");
   assert.equal(await e(q(live) + ".disabled"), true);
   await e("sim.advance(30)");
   assert.equal(await e("snap.view.board.decks[0].fader"), 1);
-  await click(auto);
+  await choose("auto");
   await click(live);
   await wait("sim.votes.length===1");
   await wait(clock + "?.includes('Try ')");

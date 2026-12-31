@@ -153,6 +153,13 @@ export function useController(
     navigate.current = (state) => {
       let zoom = view.layout.zoom;
       for (const command of state.navigation ?? []) {
+        // An open menu or dialog on the decks does not hold up the picture.
+        if (command.op.startsWith("visuals.")) {
+          window.dispatchEvent(
+            new CustomEvent("visual-action", { detail: command.op }),
+          );
+          continue;
+        }
         if (!canNavigate(state, blocked)) continue;
         const { op, side } = command,
           api = browser.current;

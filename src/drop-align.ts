@@ -11,6 +11,7 @@ import {
   smartSnap,
 } from "./smart-snap.ts";
 
+import { leadingDecks } from "./silence-rule.ts";
 import type { StartChoice } from "./start-choice.ts";
 
 type Start = StartChoice["start"];
@@ -28,12 +29,10 @@ export function dropLeader(board: Board, side: Side) {
   const master = board.tempo_master;
   if (master != null && master !== side && board.decks[master]?.playing)
     return master;
-  const playing = board.decks.flatMap((d, i) =>
-    i !== side && d.playing && d.length && !d.sync && !busy(d)
-      ? [i as Side]
-      : [],
-  );
-  return playing.find((i) => board.decks[i].fader !== 0) ?? playing[0];
+  const free = (d: Deck, i: number) =>
+    i !== side && d.playing && d.length > 0 && !d.sync && !busy(d);
+  const found = leadingDecks(board, side).findIndex(free);
+  return found < 0 ? undefined : (found as Side);
 }
 
 function primaryDrop(song: Song | undefined, rows: PhraseMarker[]) {
@@ -389,9 +388,7 @@ export function choosePhrase(
       leadIn,
     );
     if (!match) continue;
-    // What nobody hears yet only counts when nothing else fits.
-    const cost =
-      match.cost + (d.fader === 0 ? 1000 : 0) + (i === leader ? 0 : 0.25);
+    const cost = match.cost + (i === leader ? 0 : 0.25);
     if (preferredMatch(best, match, cost)) best = { ...match, cost, side: i };
   }
   return best;

@@ -506,10 +506,12 @@
   height: 100%;
 }
 .monitor {
+  --rhythm: clamp(3px, 1.8cqh, 9px);
   background: #12171f;
-  padding: 6px 5px 5px;
+  padding: var(--rhythm) 5px;
 }
 .monitor .smallLabel {
+  line-height: 1;
   text-align: center;
   color: #c5cfda;
   letter-spacing: 1px;
@@ -527,7 +529,7 @@
   gap: 7px;
 }
 .masterScale .vu {
-  width: 17px;
+  width: clamp(18px, 29cqw, 36px);
 }
 /* Each half spans 12 dB. Both fills start at unity. */
 .masterScale .lift {
@@ -543,20 +545,15 @@
   background: var(--accent);
   transform-origin: center bottom;
 }
-.master > output.boosting,
-.master > output b {
+.masterReadout.boosting,
+.masterReadout b {
   color: var(--accent);
-}
-.master > output.boosting {
-  font-weight: 700;
-  font-size: min(3cqw, 1.12rem);
-  white-space: nowrap;
 }
 .masterScale .decibels {
   position: relative;
   width: 2.05em;
-  font: min(1rem, 3.15cqw, 16px)/1 var(--mono);
-  color: var(--muted);
+  font: clamp(9px, 1rem, 14px)/1 var(--mono);
+  color: #a9b6c5;
 }
 .masterScale .decibels i {
   position: absolute;
@@ -588,20 +585,27 @@
     display: none;
   }
 }
-.master > output {
-  /* Peak, boost and reduction use different font sizes. Their line box
-     must stay the same height so the meter never moves with the music. */
+.masterReadout {
+  /* One line whatever it says, so the meter never moves with the music. */
   contain: size layout;
-  flex: 0 0 1.4rem;
-  width: 100%;
+  flex: none;
+  height: 1em;
   text-align: center;
-  font: 1.1rem/1.4rem var(--mono);
-  color: #c8d4e0;
+  white-space: nowrap;
+  font: 600 clamp(9px, 1.15rem, 15px)/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: #dde6f0;
+}
+/* One distance between all parts of this column. */
+.monitor,
+.master,
+.headphones {
+  gap: var(--rhythm);
 }
 .headphones {
   border-top: 1px solid #363d46;
   flex: none;
-  padding-top: 5px;
+  padding-top: var(--rhythm);
 }
 .headphones .vu {
   margin-inline: 4px;
@@ -670,9 +674,6 @@
   .channel .pfl {
     height: 19px;
   }
-  .master > output {
-    font-size: 1rem;
-  }
 }
 @container mixer (max-height:290px) {
   .mixerColumns {
@@ -680,12 +681,6 @@
   }
   .masterScale .decibels i:not(:first-child, :last-child) {
     display: none;
-  }
-  .headphones {
-    padding-top: 2px;
-  }
-  .monitor {
-    padding-block: 3px;
   }
   .monitor .pfl {
     height: 18px;
@@ -717,8 +712,7 @@
 }
 main:not(.values) .dial output,
 main:not(.values) .rail output,
-main:not(.values) .channel .chHeading output,
-main:not(.values) .master > output:not(.bad, .reducing, .boosting) {
+main:not(.values) .channel .chHeading output {
   visibility: hidden;
 }
 main:not(.values) .dial .dialTitle {
