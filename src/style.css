@@ -638,27 +638,67 @@ header nav {
   background: var(--accent);
   border-color: var(--accent);
 }
-.performanceClock,
-.setTimes {
+.performanceClock {
   display: flex;
   align-items: center;
   flex: none;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   gap: 8px;
-}
-.setTimes {
-  line-height: 1.1;
   color: var(--muted);
   font-size: 12px;
 }
-.setTimes [role="timer"] {
+.setTake {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   color: var(--accent);
   font-size: 14px;
   font-weight: 650;
 }
-.performanceClock[data-armed="true"] [role="timer"] {
-  font-size: 12px;
+.setTake[data-state] {
+  background: #4d202a;
+  color: #ffd6db;
+  border-color: #8e3a4f;
+}
+.setTake[data-state="armed"] {
+  background: #2a1a20;
+  color: #d9a5ae;
+  border-color: #6b3341;
+}
+.setTake[data-state]:hover {
+  background: #63293a;
+  border-color: #b04a62;
+}
+.setTake i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid #ff4d5e;
+}
+.setTake[data-state="on"] i {
+  background: #ff4d5e;
+}
+.takeCard {
+  width: 17em;
+}
+.takeCard dl {
+  margin: 0 0 0.6em;
+}
+.takeCard dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+}
+.takeCard dt {
+  color: var(--muted);
+}
+.takeCard dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.takeCard .vu {
+  height: 6px;
 }
 .performanceClock button.bare {
   padding-inline: 5px;
@@ -1068,14 +1108,35 @@ footer .state {
 }
 footer .guide.bare {
   color: #ffda8c;
+  font-variant-numeric: tabular-nums;
+}
+footer.browsing .guide.bare {
+  min-width: 13em;
 }
 /* Keep the whole pair and mic state readable ahead of optional labels. */
 footer[data-without~="help"] > .shortcutGuide span,
 footer[data-without~="monitor"] .monitorPicker span,
 footer[data-without~="monitor"] .speakerLevel [data-id="speaker-mute"] > span,
+footer[data-without~="install"] .installStatus span,
+footer[data-without~="load"] .loadMeter > span,
+footer[data-without~="room"] .roomStatus > span,
+footer[data-without~="size"]
+  .interfaceZoom
+  :is([data-id="size-down"], [data-id="size-up"]),
 footer[data-without~="mark"] > [data-id="mark-mix"] span,
 footer[data-without~="library"] .librarySwitch span {
   display: none;
+}
+/* Room for the longest text, so nothing beside it moves when it changes. */
+.steadyLabel {
+  display: inline-grid;
+  justify-items: start;
+}
+.steadyLabel::after {
+  content: attr(data-widest);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 footer .librarySwitch {
   flex: none;
@@ -1113,47 +1174,53 @@ footer .interfaceZoom button.bare:not([data-id="size-reset"]) {
 footer .interfaceZoom [data-id="size-reset"] {
   min-width: calc(4ch + 9px);
 }
+/* The lines sit halfway between what they part. */
+footer:not([data-without~="gaps"]) :is(.interfaceZoom, .installStatus.bare) {
+  margin-left: -5px;
+  padding-left: 9px;
+}
 footer[data-without~="gaps"] {
   gap: 6px;
 }
 footer[data-without~="gaps"] .pair {
   padding-left: 5px;
 }
-footer[data-without~="audio"] > .audioDetail:not(.bad) {
-  font-size: 0;
-  gap: 0;
+/* The last step before a name of an action goes. */
+footer[data-without~="tight"] {
+  --footer-button-padding: 5px;
+  gap: 5px;
+  padding-inline: 3px;
+  font-size: min(1.15rem, 16px);
+}
+footer[data-without~="tight"]
+  :is(.installStatus.bare, .zoom, [data-id="mark-mix"]) {
+  font-size: inherit;
+}
+footer[data-without~="tight"] .speakerLevel input[type="range"] {
+  width: clamp(45px, 5vw, 118px);
+}
+footer[data-without~="tight"] > .zoom {
+  padding-left: 3px;
+}
+footer[data-without~="tight"] > .zoom > svg {
+  display: none;
 }
 /* Once all optional labels are gone, let controls wrap before icons overlap. */
-footer[data-without~="padding"] {
-  --footer-button-padding: 5px;
+footer[data-without~="wrap"] {
   flex-wrap: wrap;
   justify-content: flex-end;
   height: auto;
   min-height: max(25px, 2.1rem);
   gap: 2px 4px;
-  padding: 2px 3px;
-  font-size: min(1.15rem, 16px);
+  padding-block: 2px;
 }
-footer[data-without~="padding"] > :is(button.bare:not(.bad), .state) {
+footer[data-without~="wrap"] > :is(button.bare:not(.bad), .state) {
   flex-shrink: 0;
 }
-footer[data-without~="padding"] > [data-id="mark-mix"] {
+footer[data-without~="wrap"] > [data-id="mark-mix"] {
   min-width: 20px;
 }
-footer[data-without~="padding"]
-  :is(.installStatus.bare, .zoom, [data-id="mark-mix"]) {
-  font-size: inherit;
-}
-footer[data-without~="padding"] .speakerLevel input[type="range"] {
-  width: clamp(45px, 5vw, 118px);
-}
-footer[data-without~="padding"] > .zoom {
-  padding-left: 3px;
-}
-footer[data-without~="padding"] > .zoom > svg {
-  display: none;
-}
-footer[data-without~="padding"] > .footerDisplay {
+footer[data-without~="wrap"] > .footerDisplay {
   margin-inline-start: auto;
 }
 .recordStopped {
@@ -1209,28 +1276,14 @@ footer[data-without~="padding"] > .footerDisplay {
 body:has(.undoToast) :is(.toast:not(.undoToast), .roomToast) {
   margin-bottom: 3.9em;
 }
-@media (max-width: 1120px) {
-  footer > .shortcutGuide span {
-    display: none;
-  }
-  footer {
-    gap: 5px;
-  }
-}
-/* Half of a small screen: signs, and a hint with the word. */
+/* Half of a small screen. */
 @media (max-width: 900px) {
-  footer.browsing[data-without~="padding"] {
+  footer.browsing[data-without~="wrap"] {
     justify-content: space-between;
   }
   /* Keep the status and speaker controls together on the second line. */
-  footer.browsing[data-without~="padding"] > .stemSlot {
+  footer.browsing[data-without~="wrap"] > .stemSlot {
     flex-basis: 20%;
-  }
-  footer > :is(.librarySwitch, [data-id="mark-mix"]) span {
-    display: none;
-  }
-  footer > .audioDetail:not(.bad) {
-    font-size: 0;
   }
 }
 @media (max-height: 750px) {

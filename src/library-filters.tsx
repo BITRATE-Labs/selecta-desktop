@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { complain } from "./api";
+import { complain, show } from "./api";
 import { Icon } from "./icons";
 import {
   qualities,
@@ -211,6 +211,8 @@ function useFilterControls(view: PaneView) {
     if (view.tracks.playlistKey) view.tracks.pin(undefined);
     update({
       search: "",
+      selected: "",
+      occurrence: undefined,
       ...(source === "recommended"
         ? {
             setFilter: "all" as const,
@@ -221,6 +223,10 @@ function useFilterControls(view: PaneView) {
       ...clearBrowseFilters,
       pct: "6",
     });
+    // Start again at the top, after the list has kept its place.
+    requestAnimationFrame(() =>
+      document.getElementById("tracks-" + number)?.scrollTo(0, 0),
+    );
   };
   const master = (field: "key" | "tempo", expanded = false) => (
     <MasterFilter
@@ -256,24 +262,32 @@ function addPlaying(view: PaneView) {
   const { playlist, remote } = view.source;
   const { addingPlaying, playingTracks, setAddingPlaying } = view.tracks;
   if (!playingTracks) return null;
-  const label = "Add tracks on master to this playlist";
+  const { tracks, done } = playingTracks;
+  const name = playlist?.name ?? "the shared playlist";
+  const label = done
+    ? "Playing tracks are in " + name
+    : tracks.length
+      ? "Add tracks on Master to " + name
+      : "No track to add on Master";
   return (
     <button
       type="button"
       className="bare"
       data-id="add-playing"
       aria-label={label}
-      data-hint={remote ? "Add tracks on master to the shared playlist" : label}
-      disabled={addingPlaying || !playingTracks.length}
+      data-hint={label}
+      data-done={done || undefined}
+      disabled={addingPlaying || !(done || tracks.length)}
       onClick={() => {
+        if (done) return show("Already in " + name);
         setAddingPlaying(true);
         const add = remote
-          ? contribute(remote, playingTracks)
-          : addTracks(playlist!, playingTracks, "skip");
+          ? contribute(remote, tracks)
+          : addTracks(playlist!, tracks, "skip");
         void add.catch(complain).finally(() => setAddingPlaying(false));
       }}
     >
-      <Icon name="addPlaying" size={17} />
+      <Icon name={done ? "addedPlaying" : "addPlaying"} size={17} />
     </button>
   );
 }
@@ -708,15 +722,16 @@ function resetResults(view: PaneView, controls: FilterControls) {
   const { number } = view.props;
   const { filteredOut } = view.tracks;
   const clearSearch = !controls.enabled && !!view.settings.p.search;
-  const countId =
-    view.source.source === "recommended" ? undefined : "filtered-out-" + number;
+  const recommended = view.source.source === "recommended";
+  // Nothing to bring back: the bar still has the button.
+  if (!controls.canClear || !(filteredOut || recommended)) return null;
+  const countId = recommended ? undefined : "filtered-out-" + number;
   return (
     <div className="resetResults">
       <button
-        className={filteredOut ? "bare" : "bare muted"}
+        className="bare"
         data-id={"reset-results-" + number}
         aria-describedby={countId}
-        disabled={!controls.canClear}
         onClick={controls.clearFilters}
       >
         <Icon name={clearSearch ? "close" : "clearFilter"} size={15} />
@@ -749,7 +764,7 @@ export function usePaneFilters(view: PaneView, syncButton: ReactNode) {
           >
             {checking && rows.length > 0 && (
               <span
-                className="libraryBusy"
+                className="busyRing"
                 role="status"
                 aria-label="Loading tracks"
               />

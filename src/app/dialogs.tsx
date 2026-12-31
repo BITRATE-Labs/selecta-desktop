@@ -141,6 +141,7 @@ export function HelpDialogs({
       {modal === "headset" && <Headset close={close} />}
       {modal === "updates" && (
         <AboutSelecta
+          s={s}
           close={close}
           notes={() => show("whats-new")}
           diagnostics={() => show("diagnostics")}

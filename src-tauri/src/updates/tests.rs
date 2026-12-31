@@ -101,9 +101,15 @@ fn release_probe_reports_only_the_compiled_build_and_channel() {
     let report: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let channel =
         production().map(|(url, key)| json!({"feed": url.as_str(), "key": hex::encode(key)}));
+    let features = &report["features"];
+    assert_eq!(features["updates"], channel.is_some());
+    for name in ["ask", "discord", "usage"] {
+        assert!(features[name].is_boolean(), "{name}");
+    }
     assert_eq!(
         report,
-        json!({"build": Build::default(), "channel": channel, "kind": crate::flags::kind()})
+        json!({"build": Build::default(), "channel": channel, "kind": crate::flags::kind(),
+            "features": features})
     );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     assert!(report_channel(dir.path()).is_err());

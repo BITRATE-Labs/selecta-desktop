@@ -608,10 +608,7 @@ function Pair({
               key={m.at + "/" + m.targetAt}
               aria-pressed={m.at === at && m.targetAt === targetAt}
               data-hint={
-                "Reference " +
-                clock(m.at, true) +
-                " · Candidate " +
-                clock(m.targetAt, true)
+                "Reference " + clock(m.at) + " · Candidate " + clock(m.targetAt)
               }
               onClick={() => {
                 pick(m.at);

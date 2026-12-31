@@ -16,7 +16,7 @@ const fixture =
 {
  snap.room.online=true;
  const prior=window.__TAURI_INTERNALS__.invoke;
- const me={member:"self", configured:true, vault:true,lab:false,stays:true,scopes:["vault:read","vault:write","library:read","playlists:read","playlists:write"]};
+ const me={member:"self", configured:true, vault:true,lab:false,scopes:["vault:read","vault:write","library:read","playlists:read","playlists:write"]};
  const shelf=Array.from({length:1593},(_,i)=>({entry:"e"+i,id:(i+10000).toString(16).padStart(64,"0"),file:"f"+i,credit:i===0?{title:"Sample 0000 (Extended Mix)",artist:"Test Artist",musicalKey:"8A",bpm:174,durationMs:185000}:undefined,name:"Test Artist - Sample "+String(i).padStart(4,"0")+" (Extended Mix).wav",size:1000241+i,here:false}));
  const seen=window.vaultCalls=[];
  const plan=window.plan={whole:false,paused:false,playlists:[],uploads:[],downloads:[]};
@@ -34,6 +34,7 @@ const fixture =
     Object.assign(me,{member:undefined,configured:false,vault:false});return structuredClone(me);
    }
    if(r.cmd==="selecta"&&["account","session"].includes(r.op))return structuredClone(me);
+   if(r.cmd==="selecta"&&r.op==="list")return {page:[],isDone:true,continueCursor:""};
    if(r.cmd!=="selecta_vault")return prior(cmd,args);
    seen.push(r);
    switch(r.op){
@@ -46,6 +47,12 @@ const fixture =
      case "list":
        if(window.holdListing)await new Promise(y=>window.finishListing=()=>y());
        return {complete:true,folders:[{name:"Synthetic",owner:null,entries:structuredClone(shelf)}]};
+     case "keep":return {...idle,skipped:[
+       {id:"a",name:"Test Artist / Whole night",reason:"long"},
+       {id:"b",name:"Test Artist / Second night",reason:"long"},
+       {id:"c",name:"Test Artist / Jingle",reason:"format"},
+       {id:"d",name:"Test Artist / Odd file",reason:"refused",note:"This FLAC file is damaged"},
+     ]};
      case "status":case "progress":case "stop":return idle;
      case "fetch":{
        const row=shelf.find(t=>t.entry===r.entry);
@@ -53,7 +60,7 @@ const fixture =
        keep(row);
        return {id:row.id,private:false};
      }
-     case "get":r.entries.forEach(k=>keep(shelf.find(t=>t.entry===k)));return idle;
+     case "get":r.entries.forEach(k=>keep(shelf.find(t=>t.entry===k)));return {...idle,transfers:r.entries.map(key=>({key,step:"done",up:false,name:"",size:1,done:1,note:""}))};
      default:throw new Error("Unexpected Vault request "+r.op);
    }
  };
@@ -197,6 +204,7 @@ try {
   await id("vault-pause-sync");
   await until("plan.paused&&vaultCalls.some(r=>r.op==='stop')");
   await id("selecta-disconnect");
+  await id("confirm-selecta-disconnect");
   await until("!document.querySelector('[data-id=selecta-disconnect]')");
   await e("window.finishListing();true");
   await delay(300);
@@ -215,6 +223,28 @@ try {
   await until("document.querySelector('[data-id=vault-whole]')?.checked");
   assert.ok(await e("!plan.whole&&!vaultCalls.some(r=>r.op==='keep')"));
   await shot("vault-review");
+  await id("vault-long");
+  await shot("vault-long");
+  await id("vault-save-sync");
+  await until("plan.whole&&plan.long===true");
+  // Files left out are no problem. Their names are one click away.
+  await until(
+    "document.querySelector('.vaultPolicy [role=status]')?.textContent==='Up to date'",
+  );
+  assert.deepEqual(
+    await e(
+      "[...document.querySelectorAll('.vaultPolicy [data-skip] summary')].map(n=>n.textContent)",
+    ),
+    [
+      "Not a WAV, AIFF, FLAC or MP3 file: 1",
+      "Over 20 minutes: 2",
+      "This FLAC file is damaged: 1",
+    ],
+  );
+  await e(
+    "(()=>{const n=document.querySelector('[data-skip=long]');n.open=true;n.scrollIntoView({block:'center'})})()",
+  );
+  await shot("vault-skipped");
   assert.deepEqual(
     edge.logs.filter((l) => /Exception|TypeError/.test(l)),
     [],

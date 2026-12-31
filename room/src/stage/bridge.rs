@@ -66,6 +66,8 @@ pub(super) struct State {
     #[serde(default)]
     pub visits: VecDeque<Visit>,
     #[serde(default)]
+    pub chat: VecDeque<annotations::Said>,
+    #[serde(default)]
     pub split_decks: Option<BTreeMap<Actor, Vec<usize>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck_limits: Option<DeckLimits>,

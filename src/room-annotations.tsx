@@ -7,7 +7,14 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { roleName, type Deck, type Room, type RoomPointer } from "./api";
+import {
+  roleName,
+  type Deck,
+  type Room,
+  type RoomGroup,
+  type RoomPointer,
+} from "./api";
+import { swatchInk, type Hex } from "./color-value";
 import { controlId } from "./room-link";
 import { Icon } from "./icons";
 import { ChatEmoji } from "./chat-emoji";
@@ -24,6 +31,7 @@ import { deckTone } from "./reaction-picker";
 import { djColor } from "./room-identity";
 import { Ink } from "./room-drawing";
 import { MarkControls } from "./room-mark-controls";
+import { StrokeMenu } from "./room-stroke-menu";
 import { useSetting } from "./settings-store";
 import "./room-annotations.css";
 
@@ -44,13 +52,17 @@ function Pin({
   children,
   style,
   className,
-  drawing = false,
+  drawing,
+  plain = drawing !== undefined,
 }: {
   places: Places;
   children: ReactNode;
   style?: CSSProperties;
   className: string;
-  drawing?: boolean;
+  /** The mark's id. */
+  drawing?: number;
+  /** Without the box of a message. */
+  plain?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const address = JSON.stringify(places);
@@ -70,6 +82,7 @@ function Pin({
       }
       root.style.left = x + "px";
       root.style.top = y + "px";
+      root.dataset.edge = String(x > innerWidth - 170);
       if (!box) return;
       const w = box.offsetWidth,
         h = box.offsetHeight;
@@ -131,10 +144,15 @@ function Pin({
       window.removeEventListener("resize", queue);
       window.removeEventListener("scroll", scroll, true);
     };
-  }, [address, drawing]);
+  }, [address]);
   return (
-    <div ref={ref} style={style} className={"roomPin " + className}>
-      {drawing ? children : <div className="pinBody">{children}</div>}
+    <div
+      ref={ref}
+      style={style}
+      className={"roomPin " + className}
+      data-ink={drawing}
+    >
+      {plain ? children : <div className="pinBody">{children}</div>}
     </div>
   );
 }
@@ -332,6 +350,48 @@ function DeckReactions({ decks }: Pick<Props, "decks">) {
   );
 }
 
+// Two rings and a name, in the color of the DJ who points.
+export function PingPin({
+  places,
+  color,
+  name,
+}: {
+  places: Places;
+  color: Hex;
+  name: string;
+}) {
+  const ink = swatchInk(color);
+  return (
+    <Pin
+      plain
+      className="pingPin"
+      places={places}
+      style={{ "--tone": color, "--tone-ink": ink } as CSSProperties}
+    >
+      <svg aria-hidden="true">
+        {[0, 1].map((ring) => (
+          <g key={ring}>
+            <circle stroke={ink} />
+            <circle stroke={color} />
+          </g>
+        ))}
+      </svg>
+      <bdi>{name}</bdi>
+    </Pin>
+  );
+}
+
+function Pings({ group }: { group: RoomGroup }) {
+  return group.pings?.map(({ id, role, places }) => (
+    <PingPin
+      key={id}
+      places={places}
+      color={djColor(group.people.find((p) => p.role === role) ?? { role })}
+      name={roleName(role, group)}
+    />
+  ));
+}
+
 export function RoomMessages({ room, decks }: Props) {
   const show = useSetting("room.showAnnotations");
   const hidden = useSetting("room.hideReactions");
@@ -339,21 +399,24 @@ export function RoomMessages({ room, decks }: Props) {
   if (!room.online || !g || g.ended) return null;
   const me = g.people.find((p) => p.role === room.role);
   if (!me?.live) return null;
+  const marks =
+    show && g.settings?.annotations && me.access !== "listener"
+      ? g.annotations
+      : undefined;
   return createPortal(
-    <div
-      className="roomMessages"
-      role="status"
-      aria-live="polite"
-      aria-relevant="additions"
-      data-agent-secret
-    >
-      {!hidden && g.settings?.reactions && g.settings.deck_reactions && (
-        <DeckReactions decks={decks} />
-      )}
-      {show &&
-        g.settings?.annotations &&
-        me.access !== "listener" &&
-        g.annotations?.map((mark) => {
+    <>
+      <div
+        className="roomMessages"
+        role="status"
+        aria-live="polite"
+        aria-relevant="additions"
+        data-agent-secret
+      >
+        {!hidden && g.settings?.reactions && g.settings.deck_reactions && (
+          <DeckReactions decks={decks} />
+        )}
+        {marks && <Pings group={g} />}
+        {marks?.map((mark) => {
           const { id, role, message } = mark;
           const who = roleName(role, g);
           const color = djColor(
@@ -365,7 +428,7 @@ export function RoomMessages({ room, decks }: Props) {
           if (message.kind === "drawing") {
             return (
               <Pin
-                drawing
+                drawing={id}
                 key={id}
                 className={
                   "inkPin" + shared + (message.pinned ? " pinnedInk" : "")
@@ -407,7 +470,11 @@ export function RoomMessages({ room, decks }: Props) {
             </Pin>
           );
         })}
-    </div>,
+      </div>
+      {marks && g.settings?.chat_and_pins && (
+        <StrokeMenu marks={marks} me={me} />
+      )}
+    </>,
     document.body,
   );
 }

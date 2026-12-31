@@ -1,4 +1,4 @@
-//! Explicit synthetic public sandbox check. Only GETs. This module never
+//! Explicit synthetic pair check. Only GETs. This module never
 //! calls the browser action, even with a live test fixture.
 use super::*;
 
@@ -22,7 +22,7 @@ fn check_pair(modes: [&Mode; 2], spec: &Value) -> Result<Value> {
                 .iter()
                 .all(|a| a["id"].as_str().is_some_and(id)
                     && a["slug"].as_str().is_some_and(valid_slug)),
-        "Supply one disposable sandbox event, set and two different synthetic performers"
+        "Supply one disposable event, set and two different synthetic performers"
     );
     let mut cards = [false; 2];
     let mut matched = None;
@@ -85,15 +85,6 @@ fn check_pair(modes: [&Mode; 2], spec: &Value) -> Result<Value> {
 }
 
 #[test]
-#[ignore = "Only with a designated disposable pair of public synthetic profiles in the VRDex sandbox"]
-fn public_sandbox_pair() -> Result<()> {
-    ensure!(SITE == "https://sandbox.vrdex.net", "Test site only");
-    let spec: Value = serde_json::from_str(&std::env::var("SELECTA_DESKTOP_VRDEX_TEST_PAIR")?)?;
-    check_pair([&Mode::Online; 2], &spec)?;
-    Ok(())
-}
-
-#[test]
 fn pair_finds_the_same_timed_row_after_the_event_leaves_upcoming() -> Result<()> {
     let dir = tempfile::tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("../work"))?;
     let a =
@@ -128,7 +119,7 @@ fn pair_finds_the_same_timed_row_after_the_event_leaves_upcoming() -> Result<()>
         let proof = check_pair([&modes[0], &modes[1]], &spec)?;
         assert_eq!(
             proof["link"],
-            "https://sandbox.vrdex.net/glow/events/club-night#set-shared"
+            "https://vrdex.net/glow/events/club-night#set-shared"
         );
         assert_eq!(proof["start"], at);
     }

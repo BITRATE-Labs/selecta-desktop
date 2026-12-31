@@ -62,9 +62,28 @@ pub(crate) fn report_channel(dir: &Path) -> Result<()> {
     let report = fs::File::create_new(dir.join("update-channel.json"))?;
     serde_json::to_writer(
         report,
-        &json!({"build": Build::default(), "channel": channel, "kind": crate::flags::kind()}),
+        &json!({
+            "build": Build::default(), "kind": crate::flags::kind(), "features": {
+                "ask": bundled(|name, _| name.starts_with("/assets/panel-")),
+                "discord": crate::desk::discord_built_in(),
+                "usage": crate::analytics::built_in(),
+                "updates": channel.is_some(),
+            }, "channel": channel,
+        }),
     )?;
     Ok(())
+}
+
+/// Looks through the window's own files, as they are inside this program.
+pub(crate) fn bundled(found: impl Fn(&str, &[u8]) -> bool) -> bool {
+    let context = crate::context();
+    let assets = context.assets();
+    assets.iter().any(|(name, _)| {
+        name.ends_with(".js")
+            && assets
+                .get(&name.as_ref().into())
+                .is_some_and(|text| found(&name, &text))
+    })
 }
 
 enum Feed {

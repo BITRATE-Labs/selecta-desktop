@@ -8,7 +8,10 @@
   padding: 0 2px;
   border: 0;
   border-radius: 4px;
-  min-height: clamp(26px, 7.5cqh, 34px);
+  /* The box is for the pointer. Its text keeps the column’s distances. */
+  --title: clamp(20px, 5.6cqh, 26px);
+  height: var(--title);
+  margin-block: calc((12px - var(--title)) / 2);
   background: transparent;
   box-shadow: none;
   font-weight: 700;
@@ -386,11 +389,8 @@ dialog:has(.outputNav) .outputNav {
   transform-origin: center top;
   transition: transform 0.075s linear;
 }
-.master > output.reducing {
+.masterReadout.reducing {
   color: #ffbd67;
-  font-weight: 700;
-  font-size: min(3cqw, 1.12rem);
-  white-space: nowrap;
 }
 @container route (max-width:79px) {
   .monitor .fxRoute svg {
