@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { send } from "./api";
+import { send, type Snapshot } from "./api";
+import { inEmptyRoom, leaveAndRestart } from "./empty-room";
 import type { MenuItem } from "./menu-actions";
 import { Pop } from "./pop";
 import { settingsSaved } from "./settings-store";
+import { localSession } from "./update-approval";
 import {
   flushProfileStorage,
   profileStorage,
@@ -43,7 +45,7 @@ function choices(book: Directory, pick: (choice: Choice) => void): MenuItem[] {
   ];
 }
 
-export function useProfiles() {
+export function useProfiles(s?: Snapshot) {
   const [book, setBook] = useState<Directory>();
   const [choice, pick] = useState<Choice>();
   const [failed, fail] = useState(false);
@@ -84,6 +86,7 @@ export function useProfiles() {
       <ProfileDialog
         choice={choice}
         source={source}
+        s={s}
         close={close}
         refresh={refresh}
       />
@@ -117,11 +120,13 @@ function operation(choice: Choice, name: string, playlists: boolean) {
 function ProfileDialog({
   choice,
   source,
+  s,
   close,
   refresh,
 }: {
   choice: Choice;
   source: Profile;
+  s?: Snapshot;
   close: () => void;
   refresh: () => Promise<void>;
 }) {
@@ -157,10 +162,15 @@ function ProfileDialog({
     try {
       await settingsSaved();
       flushProfileStorage();
-      await send("profiles", {
-        ...operation(choice, name.trim(), playlists),
-        ...(desktop && { tracks: trackStorage(localStorage) }),
-      });
+      const start = () =>
+        send("profiles", {
+          ...operation(choice, name.trim(), playlists),
+          ...(desktop && { tracks: trackStorage(localStorage) }),
+        });
+      // Music and a recording keep their own refusal.
+      if (desktop && s && inEmptyRoom(s.room) && !localSession(s))
+        await leaveAndRestart(start);
+      else await start();
     } catch (e) {
       blocked(e instanceof Error ? e.message : String(e));
     }

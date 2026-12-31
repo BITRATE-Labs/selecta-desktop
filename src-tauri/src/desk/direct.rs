@@ -1,4 +1,5 @@
-//! Native-only controls for sending a Stage picture and master audio to VRCDN.
+//! Native-only controls for sending a Stage picture and master audio to
+//! VRCDN, Twitch and other RTMP services.
 mod picture;
 mod profiles;
 use super::*;
@@ -155,8 +156,8 @@ impl Desk {
         if request["automatic"] == true {
             ensure!(book.automatic(id), "Review the selected stream again.");
         }
-        let (profile, key) = book.take(id)?;
-        let (picture, tap) = Picture::new(profile, key);
+        let (profile, targets) = book.take(id)?;
+        let (picture, tap) = Picture::new(profile, targets);
         link.broadcast(&self.root, Some(picture.clone()))?;
         session.live.lock().stream_send = Some(tap);
         *slot = Some(Active {
@@ -186,7 +187,7 @@ fn even_an_explicit_restart_waits_for_a_stream_to_stop() {
         let error = desk
             .command(json!({"cmd":"updates", "action":"restart", "whenIdle":when_idle}))
             .unwrap_err();
-        assert!(error.to_string().contains("VRCDN"), "{error}");
+        assert!(error.to_string().contains("Stop the stream"), "{error}");
         assert!(!desk.updates.restarting());
     }
     desk.broadcast(json!({"action":"stop"})).unwrap();

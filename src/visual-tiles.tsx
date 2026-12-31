@@ -5,6 +5,7 @@ import { paces, type Direction } from "./shader/director";
 import { enabled, scenes } from "./shader/scenes";
 import type { OnScreen } from "./shader/stage";
 import { cueOf, type VisualScene } from "./visual-show";
+import { retired } from "./stage-layout";
 import { pixels } from "./visual-geometry";
 import {
   browserVisualMedia,
@@ -86,7 +87,7 @@ export function LayoutPicture({
   return (
     <span className="vjLook" style={{ aspectRatio: w + "/" + h }}>
       {layout.zones.map((z) => {
-        if (z.content === "badge" || z.bypassed) return null;
+        if (retired(layout, z) || z.bypassed) return null;
         const [x, y, zw, zh] = pixels(z, layout.size);
         const cue = cueOf(z),
           id = z.content === "shader" ? cue!.slice(1) : "show";

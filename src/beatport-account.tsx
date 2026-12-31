@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Empty } from "./empty";
 import { PurchaseFolder, type usePurchases } from "./beatport-purchases";
 import { Icon } from "./icons";
 import {
@@ -381,6 +382,8 @@ export function Downloads({
   });
   const resolved = issues.filter((i) => i.resolved).length;
   const retry = issues.filter((i) => !i.resolved && !i.review).map((i) => i.id);
+  if (!t.active && !t.total && !paused && !waiting.length && !issues.length)
+    return <Empty icon="update" name="No downloads yet" />;
   return (
     <section className="bpDownloads">
       <div className="bpLine">
@@ -391,13 +394,11 @@ export function Downloads({
               : t.checking
                 ? "Checking audio"
                 : "Downloading"
-            : !t.total
-              ? "No downloads yet"
-              : paused
-                ? "Queue paused"
-                : done < t.total
-                  ? "Queue stopped"
-                  : "Queue finished"}
+            : paused
+              ? "Queue paused"
+              : done < t.total
+                ? "Queue stopped"
+                : "Queue finished"}
         </h3>
         {t.active && (
           <button

@@ -89,17 +89,17 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 assert.equal(getVrdexProfile(), null);
-assert.equal(showVrdexPictures(), false);
+assert.equal(showVrdexPictures(), true);
 storeVrdexProfile(person);
 assert.deepEqual(getVrdexProfile(), ref);
 assert.deepEqual([...local.values()].map(JSON.parse), [ref]);
+storeVrdexPictures(false);
+assert.equal(showVrdexPictures(), false);
+storeVrdexProfile(null);
+assert.equal(getVrdexProfile(), null);
 assert.equal(showVrdexPictures(), false);
 storeVrdexPictures(true);
 assert.equal(showVrdexPictures(), true);
-storeVrdexProfile(null);
-assert.equal(getVrdexProfile(), null);
-assert.equal(showVrdexPictures(), true);
-storeVrdexPictures(false);
 assert.equal(local.size, 0);
 assert.throws(() => storeVrdexProfile({ id: "../", slug: "wrong" }));
 assert.equal(local.size, 0);
@@ -113,7 +113,7 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 assert.equal(getVrdexProfile(), null);
-assert.equal(showVrdexPictures(), false);
+assert.equal(showVrdexPictures(), true);
 delete globalThis.localStorage;
 
 const parse = (patch) => parseVrdexEvent({ ...event, ...patch }, eventInput);

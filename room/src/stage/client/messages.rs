@@ -246,7 +246,7 @@ impl Client {
                 self.status.lock().group.as_mut().unwrap().visits = entries;
             }
             Msg::Library(from, body) => self.library_mail.lock().receive(from, body),
-            Msg::LibraryRequest(from, side, id, _) => {
+            Msg::LibraryRequest(from, side, id, ..) => {
                 self.library_mail.lock().request(from, side, id)
             }
             Msg::Reacted(role, kind) | Msg::ReactedOn(role, kind, _) => {
@@ -266,6 +266,11 @@ impl Client {
             Msg::Annotated(role, message) => {
                 if let Some(group) = self.status.lock().group.as_mut() {
                     group.receive_annotation(self.now(), self.role, role, message);
+                }
+            }
+            Msg::Said(role, message, text) => {
+                if let Some(group) = self.status.lock().group.as_mut() {
+                    group.receive_chat(self.role, role, message, text);
                 }
             }
             Msg::Pointers(frame) => {

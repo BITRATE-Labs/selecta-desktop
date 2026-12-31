@@ -1,3 +1,4 @@
+import { accountProfile } from "./vrdex-data";
 import { createPortal } from "react-dom";
 import { Pop } from "./pop";
 import { DeckAllocation } from "./room-deck-options";
@@ -371,7 +372,7 @@ export function StartupRoom({
       startup: true,
       attempt: id,
       name: dj,
-      profile: null,
+      profile: accountProfile(),
       invite: "",
       bringTracks: false,
       replaceDecks: s.view.board.decks.map(() => null),
