@@ -2,6 +2,7 @@ import { activeTags } from "../src/mix-marks.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buttonSnap,
   doubling,
   landmarks,
   smartSnap,
@@ -32,7 +33,7 @@ test("a usable drop pair beats a nearer unrelated marker, not a distant jump", (
   ];
   assert.deepEqual(snap(a, b).index, [1, 1]);
   b[1].at = 100;
-  assert.deepEqual(snap(a, b).index, [0, 0]);
+  assert.deepEqual(snap(a, b).index, [1, 0]);
 });
 test("nearby matching names and hot slots can each win", () => {
   for (const match of [{ label: "vocal" }, { slot: 0 }]) {
@@ -119,16 +120,35 @@ test("only one other playing deck can anchor a moving master", () => {
   assert.equal(snapLeader(decks, 0, 0), undefined);
 });
 
-test("nearby manual cues outrank automatic matches on either deck", () => {
+test("a pair of saved cues outranks phrases, and a single one keeps to them", () => {
   const auto = { at: 15, role: "drop" };
   for (const pad of [{ key: "memory" }, { key: "hot", slot: 0 }]) {
     const choices = [auto, { at: 15.5, ...pad }];
-    assert.deepEqual(snap([auto], choices).index, [0, 1]);
-    assert.deepEqual(snap(choices, [auto]).index, [1, 0]);
+    assert.deepEqual(snap([auto], choices).index, [0, 0]);
+    assert.deepEqual(snap(choices, [auto]).index, [0, 0]);
     assert.deepEqual(snap(choices, choices).index, [1, 1]);
     choices[1].at = 100;
     assert.deepEqual(snap(choices, choices).index, [0, 0]);
   }
+});
+
+test("a whole phrase on one deck wins over a deck past its last section", () => {
+  const every = (n) =>
+    Array.from({ length: n }, (_, i) => ({ at: i * 64, role: "phrase" }));
+  const decks = [100, 548, 10].map((pos, i) => ({
+    ...deck(pos, i !== 2),
+    id: String(i),
+    length: 640,
+    marks: { bpm: 60, grid: 0, cue: 0 },
+    pitch: 0,
+    fader: 1,
+  }));
+  const marks = [every(10), [...every(9), { at: 588 }], every(10)];
+  const pick = () => buttonSnap(decks, 0, 2, (i) => marks[i], 1);
+  assert.deepEqual([pick().side, pick().destination], [0, 36]);
+  // With nothing better, the leftover cue still counts.
+  marks[0] = [];
+  assert.deepEqual([pick().side, pick().destination], [1, 24]);
 });
 
 test("synced Smart Snap corrects either side of the beat without moving the saved cues", () => {

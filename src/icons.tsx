@@ -2,6 +2,8 @@
 import { memo } from "react";
 import { cuePaths } from "./cue-art";
 const paths = {
+  checklist:
+    "M2.5 6l2 2L8 4M2.5 13l2 2L8 11M2.5 20l2 2L8 18M12 6h9.5M12 13h9.5M12 20h9.5",
   compass:
     "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM16.5 7.5l-2.8 6.2-6.2 2.8 2.8-6.2Z",
   pencil: "M4 15.8 16.8 3l4.2 4.2L8.2 20 3 21ZM14 6l4 4",
@@ -23,6 +25,7 @@ const paths = {
   headset: "M4 7h16l2 3v7l-2 1h-4l-3-3h-2l-3 3H4l-2-1v-7ZM7 7V5h10v2",
   clock: "M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M12 6.5v6l4 2.5",
   smile: "M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M9 9v1m6-1v1m-7 4q4 5 8 0",
+  ping: "M14 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0M18 12a6 6 0 1 1-12 0a6 6 0 1 1 12 0M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0",
   shield:
     "M12 2.5 3.8 6v5.2c0 5.4 3.8 8.4 8.2 10.3 4.4-1.9 8.2-4.9 8.2-10.3V6ZM8.5 11.8l2.5 2.5 4.8-5.1",
   crown: "M2 6.5 7.8 11 12 3l4.2 8L22 6.5l-2.5 10H4.5ZM5 20h14",
@@ -66,6 +69,7 @@ const paths = {
   jump: "M4 6L11 12L4 18M13 6L20 12L13 18",
   arrow: "M9 5L16 12L9 19",
   addPlaying: "M3 4L13 10L3 16Z M17 11V21 M12 16H22",
+  addedPlaying: "M3 4L13 10L3 16Z M12 17L15.5 20.5L22 13",
   plus: "M4 12H20M12 4V20",
   tag: "M3 3H12L22 13L13 22L3 12Z M8 6.6A1.4 1.4 0 1 0 8 9.4A1.4 1.4 0 1 0 8 6.6Z",
   addFlag: "M4 21V3H19L15 8L19 13H4M13 19H21M17 15V23",

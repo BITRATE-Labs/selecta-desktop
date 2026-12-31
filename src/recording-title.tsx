@@ -33,21 +33,19 @@ export function displayTitle(take: Recording) {
 
 export function RecordingTitle({ take }: { take: Recording }) {
   const [title, update] = useState(() => takeTitle(take));
-  const [draft, edit] = useState<string>();
+  const [editing, edit] = useState(false);
   const date = timeLabel(take.name, take.info.started);
-  function save() {
-    const next = draft?.trim() ?? "";
-    try {
-      if (next) localStorage.setItem(key(take), next);
-      else localStorage.removeItem(key(take));
-      update(next);
-      notifyRecordingChange();
-      edit(undefined);
-    } catch {
-      complain("Couldn’t save the recording name.");
-    }
-  }
-  return draft === undefined ? (
+  if (editing)
+    return (
+      <TitleInput
+        take={take}
+        done={() => {
+          update(takeTitle(take));
+          edit(false);
+        }}
+      />
+    );
+  return (
     <span className="recordingTitle">
       <span data-hint-clip dir="auto">
         {title || date}
@@ -57,20 +55,42 @@ export function RecordingTitle({ take }: { take: Recording }) {
         data-id={"rename-" + take.name}
         aria-label="Rename recording"
         data-hint="Rename recording"
-        onClick={() => edit(title)}
+        onClick={() => edit(true)}
       >
         <Icon name="pencil" size={14} />
       </button>
       {title && <small>{date}</small>}
     </span>
-  ) : (
+  );
+}
+
+export function TitleInput({
+  take,
+  done,
+}: {
+  take: Recording;
+  done: () => void;
+}) {
+  const [draft, edit] = useState(() => takeTitle(take));
+  function save() {
+    const next = draft.trim();
+    try {
+      if (next) localStorage.setItem(key(take), next);
+      else localStorage.removeItem(key(take));
+      notifyRecordingChange();
+      done();
+    } catch {
+      complain("Couldn’t save the recording name.");
+    }
+  }
+  return (
     <span className="recordingTitle">
       <input
         aria-label="Recording name"
         autoFocus
         maxLength={128}
         value={draft}
-        placeholder={date}
+        placeholder={timeLabel(take.name, take.info.started)}
         onChange={(e) => edit(e.target.value)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
@@ -78,14 +98,14 @@ export function RecordingTitle({ take }: { take: Recording }) {
             event.preventDefault();
             event.stopPropagation();
             if (event.key === "Enter") save();
-            else edit(undefined);
+            else done();
           }
         }}
       />
       <button type="button" className="primary" onClick={save}>
         Save
       </button>
-      <button type="button" onClick={() => edit(undefined)}>
+      <button type="button" onClick={done}>
         Cancel
       </button>
     </span>

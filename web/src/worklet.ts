@@ -13,6 +13,7 @@ type Options = {
   processorOptions: {
     module: WebAssembly.Module;
     seed: Uint8Array;
+    asker: Uint8Array;
     code: Uint8Array;
     name: Uint8Array;
     check: boolean;
@@ -31,10 +32,11 @@ class Listen extends AudioWorkletProcessor {
   private endpoint: Uint8Array = new Uint8Array();
   constructor(options: Options) {
     super();
-    const { module, seed, code, name, check, replayAll } =
+    const { module, seed, asker, code, name, check, replayAll } =
       options.processorOptions;
     this.check = check;
     this.ear = new Ear(module, seed);
+    this.ear.asker(asker);
     const open = this.ear.open(code, name, sampleRate);
     if (replayAll) this.ear.replayAll();
     if (open.ok) this.endpoint = open.text;

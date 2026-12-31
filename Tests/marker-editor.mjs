@@ -169,9 +169,12 @@ async function inspectOverview(read, until, agentView) {
   const hint = 'q(".deckHint[role=tooltip]")';
   const before = await read("requests.length");
   await point(42);
-  await until(hint + '?.textContent.includes("A private line")');
-  assert.match(await read(hint + ".textContent"), /^Place/);
-  assert.equal(await read(hint + '.hasAttribute("data-agent-secret")'), true);
+  await until(
+    hint +
+      "?.textContent.match(/^Place[^]*A private line/) && " +
+      hint +
+      '.hasAttribute("data-agent-secret")',
+  );
   const controls = await agentView("ui");
   assert.match(controls, /deck\.1\.grid/);
   assert.doesNotMatch(controls, /A private line|CueSecret/);
@@ -246,38 +249,45 @@ async function checkAlignedCue({ id, click, button, until, read, shot }) {
   const beat = 60 * 48000,
     raw = beat + 2208;
   const row = 'by("show-near").closest(".editorEntry")';
+  const imported = 'by("keep-original-near")?.closest(".markerRow")';
   const live = 'q(".editorEntries > .editorEntry [data-cue=near]")';
   await until(live);
   assert.deepEqual(await read("window.beatPairs"), [[raw, beat]]);
   assert.equal(await read(row + ".dataset.frame"), String(beat));
   assert.deepEqual(
     await read(
-      `["time",".cueListen",".editorShow",".cueKeep"].map(s=>${row}.querySelectorAll(s).length)`,
+      `["time",".cueListen",".editorShow"].map(s=>${row}.querySelectorAll(s).length)`,
     ),
-    [1, 1, 2, 0],
+    [1, 1, 2],
   );
   await id("show-near");
-  await until('q(".originalMemory time")?.textContent==="01:00.046"');
+  await until(imported + '?.querySelector("time").textContent==="01:00.046"');
   await until(
     row +
-      '.getBoundingClientRect().bottom <= q(".editorActions").getBoundingClientRect().top + 1',
+      '.getBoundingClientRect().bottom <= q(".editorEntries").getBoundingClientRect().bottom + 1',
   );
   await shot("marker-aligned");
-  await id("grid-later");
-  assert.equal(await read(row + ".dataset.frame"), String(beat + 240));
-  assert.deepEqual(await read("window.beatPairs"), [[raw, beat]]);
-  await id("grid-earlier");
-  assert.equal(await read(row + ".dataset.frame"), String(beat));
-  await click('q(".markerMemory input")');
+  for (const [way, frame] of [
+    ["later", beat + 240],
+    ["earlier", beat],
+  ]) {
+    await id("editor-grid");
+    await id("grid-" + way);
+    await id("editor-markers");
+    assert.equal(await read(row + ".dataset.frame"), String(frame));
+    assert.deepEqual(await read("window.beatPairs"), [[raw, beat]]);
+  }
+  await id("show-near");
+  await id("marker-more");
+  await id("remove-memory-near");
   await id("confirm-remove-marker");
   await until("!" + live);
   await button("Undo");
   await until('by("keep-original-near") && window.beatPairs.length===1');
   await click(row + '.querySelector(".cueListen")');
   assert.equal(await read("window.auditionAt"), beat);
-  await click('q(".originalMemory .cueListen")');
+  await click(imported + '.querySelector(".cueListen")');
   assert.equal(await read("window.auditionAt"), raw);
-  assert.equal(await read('by("store-cue").innerText.trim()'), "Note here");
   await id("keep-original-near");
   const [copy, hide] = await read("last().puts");
   assert.deepEqual(
@@ -318,8 +328,7 @@ async function checkAlignedCue({ id, click, button, until, read, shot }) {
   await until(live + " && window.beatPairs.length===1");
   assert.equal(await read("last().puts[0].now.hidden"), false);
   assert.equal(await read(row + ".dataset.frame"), String(beat));
-  await click(row + '.querySelector("[data-phase]")');
-  await click('q(".markerMemory input")');
+  await id("remove-memory-near");
   await id("confirm-remove-marker");
   assert.deepEqual(await read("last().puts.map(p=>[p.key,p.now.hidden])"), [
     ["near", true],
@@ -389,10 +398,7 @@ try {
   async function privateNotes() {
     for (const route of ["ui", "dialog"]) {
       const content = await agentView(route);
-      assert.match(
-        content,
-        route === "ui" ? /deck\.1\.phrases/ : /Downbeat here/,
-      );
+      assert.match(content, route === "ui" ? /deck\.1\.phrases/ : /Preview/);
       assert.doesNotMatch(
         content,
         /A private line|CueSecret|New draft|Still here/,
@@ -420,11 +426,7 @@ try {
   await id("edit0");
   await pin('.editorDetail [data-marker="cue:spot"] .editorTag');
   await until('input()?.value==="Place"');
-  assert.ok(
-    await read(
-      '!!q(".markerBar") && !!q(".editorTarget") && !!q(".tempoScale") && !q(".cueTabs")',
-    ),
-  );
+  await id("marker-more");
   assert.equal(await read('q("textarea").value'), "A private line");
   assert.equal(await read("sent.length"), 0);
   await shot("marker-place");
@@ -460,6 +462,7 @@ try {
   await read('window.fail=false;q("textarea").blur()');
   await until('!q(".markerNote [role=alert]") && requests.length===2');
   assert.equal(await read("last().puts[0].now.note"), "Still here");
+  await id("type-hot");
   await id("assign-0");
   assert.deepEqual(
     await read("last().puts.map(p=>[p.key,p.now.pad,p.now.memory])"),
@@ -480,10 +483,9 @@ try {
   await privateNotes();
   await id("assign-1");
   assert.deepEqual(await read("last().puts.map(p=>p.now.pad)"), [1, 0]);
-  await click('q(".markerMemory input")');
+  await id("also-memory");
   assert.equal(await read("last().puts[0].now.memory"), true);
-  await click('q(".editorRail [aria-label^=Next]")');
-  await button("End here");
+  await click('q("[aria-label=\\"End later\\"]")');
   await until("last().puts[0].now.end>last().puts[0].now.at");
   await click('q(".markerInk .chooseSwatch")');
   await until('!!q(".chooseColor")');
@@ -503,7 +505,7 @@ try {
     ),
     "",
   );
-  await button("Remove");
+  await id("remove-one");
   await id("confirm-remove-marker");
   assert.equal(await read("last().puts[0].now"), null);
   await button("Undo");
@@ -552,8 +554,7 @@ try {
     ["mem", true],
   ]);
   await button("Undo");
-  await click('q(".editorRail [aria-label^=Next]")');
-  await button("Move here");
+  await click('q("[aria-label=\\"Start later\\"]")');
   assert.deepEqual(
     await read("last().puts.map(p=>[p.now.memory,p.now.pad,p.now.hidden])"),
     [
@@ -566,20 +567,19 @@ try {
   await checkAlignedCue({ id, click, button, until, read, shot });
   await id("phrase-markers");
   await click('q(".phraseRow .editorShow")');
-  await until('q(".markerCard").innerText.includes("Found by Selecta")');
+  await until('q(".markerForm").innerText.includes("Found by Selecta")');
   await shot("marker-phrase");
-  await click('q(".editorRail [aria-label^=Next]")');
-  await button("Move here");
+  await click('q("[aria-label=\\"Start later\\"]")');
   assert.equal(
     await read(
       "last().phrases[0].replacement.bass_at-last().phrases[0].replacement.at",
     ),
     48000,
   );
-  await until('!q(".markerCard").innerText.includes("Found by Selecta")');
+  await until('!q(".markerForm").innerText.includes("Found by Selecta")');
   await button("Undo");
   assert.equal(await read("last().phrases.length"), 0);
-  await click('q(".markerMemory input")');
+  await id("store-cue");
   await until(
     "last().puts?.[0].now.memory && last().puts[0].now.at === 40*48000",
   );
@@ -588,14 +588,14 @@ try {
   await until(joint + '.querySelector("[data-cue]")');
   assert.deepEqual(
     await read(
-      `["time",".cueListen",".editorShow",".cueKeep"].map(s=>${joint}.querySelectorAll(s).length)`,
+      `["time",".cueListen",".editorShow"].map(s=>${joint}.querySelectorAll(s).length)`,
     ),
-    [1, 1, 2, 0],
+    [1, 1, 2],
   );
   await click(joint + '.querySelector("[data-cue]")');
   await until('!!q(".markerTitle input")');
   await click(joint + '.querySelector("[data-phase]")');
-  await until('q(".markerCard").innerText.includes("Found by Selecta")');
+  await until('q(".markerForm").innerText.includes("Found by Selecta")');
   await shot("marker-combined");
   await id("remove-bass-1968000");
   await id("confirm-remove-marker");
@@ -618,7 +618,7 @@ try {
   await button("Undo");
   await until('by("remove-phrase-1920000")');
   await button("Undo");
-  await until('q(".markerCard").innerText.includes("Found by Selecta")');
+  await until('q(".markerForm").innerText.includes("Found by Selecta")');
   await button("All");
   await button("Unlink");
   assert.deepEqual(
@@ -626,25 +626,29 @@ try {
     [2, "one", 37 * 48000],
   );
   await button("Notes");
+  await id("new-marker");
+  await id("type-note");
+  await type("[data-id=marker-name]", "A name");
   await id("store-cue");
-  assert.equal(await read("last().puts[0].now.memory"), false);
-  await type(".markerTitle input", "A name");
-  await key("Enter");
   await until('last().puts[0].now.name==="A name"');
+  assert.equal(await read("last().puts[0].now.memory"), false);
+  await click('q(".editorEntries [data-cue^=mine-]")');
   await size(1024, 700);
   await delay(300);
   await shot("marker-small");
   assert.deepEqual(
     await read(
-      '[...document.querySelectorAll(".markerCard,.markerBar,.markerRow,.editorEntries,.editorWorkspace")].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>e.className)',
+      '[...document.querySelectorAll(".markerForm,.markerBar,.markerRow,.editorEntries,.editorWorkspace")].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>e.className)',
     ),
     [],
   );
   // A single bounded history survives grid edits and drops old entries
   // in order. Reopen the covered import after restoring a removed marker.
   for (let i = 0; i < 31; i++) await button(i % 2 ? "Always" : "On hover");
+  await id("editor-grid");
   await id("grid-later");
   await id("grid-earlier");
+  await id("editor-markers");
   for (let i = 0; i < 30; i++) await button("Undo");
   assert.equal(await read('button("Undo").disabled'), true);
   assert.equal(await read("last().puts[0].now.hover"), true);
@@ -667,10 +671,12 @@ try {
     [2, 0],
   );
   await button("Reset");
+  await id("editor-markers");
   await id("show-alt");
   await until(
     'input()?.value==="Other" && q(".cueList").textContent.includes("local cue on pad")',
   );
+  await id("marker-more");
   await id("go-alt");
   assert.deepEqual(await read("[last().action,last().key]"), ["go", "alt"]);
 
@@ -709,7 +715,7 @@ try {
   await until('q(".editorWorkspace")&&by("context-remove-cue")');
   await id("context-remove-cue");
   await id("cancel-remove-marker");
-  await click('q("dialog:modal .modalDismiss")');
+  await id("editor-back");
   await until('!q(".editorWorkspace")');
   assert.equal(await read("requests.length"), count);
   await saveAt(41);

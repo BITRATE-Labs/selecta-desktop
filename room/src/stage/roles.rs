@@ -102,11 +102,58 @@ pub enum Manage {
     },
     /// A named listener asks to join the DJs.
     Request,
-    /// Owner or moderator. Accepting makes the listener a DJ (member).
+    /// The listener no longer asks.
+    Withdraw,
+    /// Owner, moderator or leader. Accepting makes the listener a DJ (member).
+    /// Never also works on a listener who isn't asking.
     Answer {
         target: Actor,
         accept: bool,
+        #[serde(default)]
+        never: bool,
     },
+    /// An app's answer to `Msg::AskAs`. No person sends it.
+    Handle {
+        id: Id,
+    },
+    /// Owner only: whom their rooms never let ask, from their own computer.
+    Nevers {
+        list: Nevers,
+    },
+    /// Owner only: this one may ask again.
+    Forgive {
+        id: Id,
+    },
+}
+
+/// Somebody who may not ask to play in the rooms of one owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Never {
+    pub id: Id,
+    pub name: String,
+    pub at_ms: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Nevers {
+    /// Random, made by the owner's computer for this list alone.
+    pub scope: Id,
+    pub people: Vec<Never>,
+}
+
+/// Nobody but this app. A handle is made from it for one owner's rooms.
+static ASKER: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+/// Keep the same key over restarts to be the same person to a room's owner.
+pub fn ask_as(key: [u8; 32]) {
+    let _ = ASKER.set(key);
+}
+/// Two owners cannot tell from it that they met the same app.
+pub(super) fn handle(scope: Id) -> Id {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::new()
+        .chain_update(b"selecta-room/asker/v1\0")
+        .chain_update(ASKER.get_or_init(random))
+        .chain_update(scope.0);
+    Id(hash.finalize().into())
 }
 
 /// Only fixed-size sRGB colors cross the wire. A missing palette uses the

@@ -3,6 +3,7 @@ import { send, type Snapshot } from "./api";
 import { bindingName } from "./midi-targets";
 import { midiModelLabel } from "./midi-models";
 import { wire } from "./midi-bindings";
+import { withDjs } from "./room-control";
 import { Pop } from "./widgets";
 
 type Review = {
@@ -30,9 +31,8 @@ export function ControllerUpgrade({
   const [review, show] = useState<Review>();
   const [error, warn] = useState("");
   const [busy, wait] = useState(false);
-  const live =
-    (!!s.room && s.room.role !== "solo") ||
-    s.view.board.decks.some((d) => d.playing);
+  const shared = withDjs(s.room);
+  const live = shared || s.view.board.decks.some((d) => d.playing);
   useEffect(() => {
     let current = true;
     void send<{ mapping: { upgrade?: Review } }>("midi")
@@ -106,7 +106,12 @@ export function ControllerUpgrade({
               </table>
             </div>
           )}
-          {live && <p>Pause playback and leave the room to switch bindings.</p>}
+          {live && (
+            <p>
+              Pause playback{shared && " and leave the room"} to switch
+              bindings.
+            </p>
+          )}
           <div className="row">
             <button onClick={close} disabled={busy}>
               Later
@@ -144,7 +149,7 @@ export function ControllerOffer({ s, ready }: { s: Snapshot; ready: boolean }) {
     !!ticket &&
     ready &&
     !s.review &&
-    (!s.room || s.room.role === "solo") &&
+    !withDjs(s.room) &&
     !s.controller_aside &&
     !s.view.board.decks.some((d) => d.playing);
   useEffect(() => {

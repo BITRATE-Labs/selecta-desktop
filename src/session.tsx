@@ -4,17 +4,17 @@ import { Activity, RoomHeader } from "./room-activity";
 import { JoinDecks } from "./room-deck-options";
 import { SaveStartupRoom } from "./startup-room";
 import { guestPreview, initialRoomVolume } from "./guest-preview";
-import { mayCloseRoom } from "./room-control";
+import { mayCloseRoom, withPeople } from "./room-control";
 import {
-  desktopInvite,
   djLink,
   deskInvite,
   roomLink,
   type RoomSurface,
   pastedCode,
   publicCode,
-  resolvePublic,
 } from "./room-link";
+import { IncomingRoom, resolveInvite } from "./incoming-room";
+import { chooseLinks, hasApp } from "./link-choice";
 import { roomDefaults, rememberRoom } from "./room-preferences";
 import { useState, useEffect, useRef } from "react";
 import { type Library, type Snapshot, type Room, send, issue } from "./api";
@@ -26,7 +26,6 @@ import { djName, nameLimit } from "./shell-rules";
 import {
   joinedWith,
   request as askToPlay,
-  listPublicRooms,
   startWith,
   type Listing,
 } from "./public-rooms";
@@ -55,6 +54,7 @@ function Invite({ room }: { room: Room }) {
   const [surface, chooseSurface] = useState<RoomSurface>("watch");
   const [manual, show] = useState("");
   const [failedCopy, copyFailed] = useState(false);
+  const [inviting, inviteDj] = useState(false);
   async function share(value: string) {
     copyFailed(false);
     try {
@@ -177,12 +177,21 @@ function Invite({ room }: { room: Room }) {
         </button>
       )}
       {invitation &&
-        button(
-          "Copy private DJ invite",
-          invitation,
-          "copy-dj-link",
-          "Anyone with this link can join as a DJ without approval.",
-        )}
+        (inviting ? (
+          <div className="djInvite" role="group" aria-label="DJ invite">
+            <span>Whoever opens it can play your decks</span>
+            {button("Copy DJ invite", invitation, "copy-dj-link")}
+          </div>
+        ) : (
+          <button
+            className="inviteButton"
+            data-id="invite-dj"
+            disabled={!room.online}
+            onClick={() => inviteDj(true)}
+          >
+            Invite a DJ…
+          </button>
+        ))}
       {failedCopy && (
         <span role="alert">Allow clipboard access to copy the DJ link.</span>
       )}
@@ -201,19 +210,6 @@ function Invite({ room }: { room: Room }) {
       )}
     </div>
   );
-}
-async function resolveInvite(code: string) {
-  const input = pastedCode(code).trim();
-  const short = /^[a-z0-9]{6}$/i.test(input);
-  if (!short && !/^[a-f0-9]{64}$/.test(input)) return input;
-  const match = resolvePublic(
-    await listPublicRooms(short ? input.toUpperCase() : undefined),
-    input,
-  );
-  if (!match || !match.invite.startsWith("listen/"))
-    throw Error("Room unavailable. Check the code or ask for a new link.");
-  if (match.problem) throw Error(match.problem);
-  return match.invite;
 }
 function InvitePreview({
   code,
@@ -332,15 +328,13 @@ function InvitePreview({
           } else watch();
         }}
       >
-        {watching && (
+        {openDecks && (
           <p className="watchAsGuest">
-            {openDecks
-              ? offer
-                ? "Enter your DJ name to ask for a deck."
-                : room
-                  ? "Requests are closed. You can still watch the set."
-                  : "Connecting to Open Decks…"
-              : "Watch the decks and hear the set as a listener."}
+            {offer
+              ? "Enter your DJ name to ask for a deck."
+              : room
+                ? "Requests are closed. You can still watch the set."
+                : "Connecting to Open Decks…"}
           </p>
         )}
         <label>
@@ -399,10 +393,21 @@ function InvitePreview({
             Leave
           </button>
         )}
-        {!watching && desktopInvite(code) && (
-          <a className="openDesktop" href={desktopInvite(code)}>
-            Open in Selecta for Windows
-          </a>
+        {hasApp(navigator) && (
+          <button
+            type="button"
+            className="bare"
+            data-id="open-app"
+            onClick={() => {
+              // The link's own page asks for the app, away from this room.
+              chooseLinks("app");
+              location.assign(
+                (watching ? (openDecks ? "/j/" : "/") : "/#") + code,
+              );
+            }}
+          >
+            Open in Selecta
+          </button>
         )}
         {!watching && (
           <a href="/download" target="_blank" rel="noreferrer">
@@ -507,9 +512,12 @@ export function RoomSetup({
     if (joining && r.online && r.group) close();
   }, [joining, r.online, r.group, close]);
   const tracks = !!pending?.decks.some(Boolean);
-  const partial = r.group?.decks.some(
-    (d) => d && d.source === r.role && (!d.pages || d.prepared < d.pages),
-  );
+  const company = withPeople(r);
+  const partial =
+    company &&
+    r.group?.decks.some(
+      (d) => d && d.source === r.role && (!d.pages || d.prepared < d.pages),
+    );
   async function enter(
     cmd: string,
     code = invite,
@@ -600,8 +608,10 @@ export function RoomSetup({
       working(false);
     }
   }
-  if (direct && browserOnly)
-    return <InvitePreview code={direct} s={s} close={close} />;
+  if (direct) {
+    const Incoming = browserOnly ? InvitePreview : IncomingRoom;
+    return <Incoming code={direct} s={s} close={close} />;
+  }
   return (
     <Pop
       title="B2B room"
@@ -921,7 +931,7 @@ export function RoomSetup({
             </div>
           ) : (
             <div className="roomButtons actionBar">
-              {!confirmLeave && canClose && (
+              {!confirmLeave && canClose && company && (
                 <button
                   className="bare roomDanger"
                   data-id="close-room"

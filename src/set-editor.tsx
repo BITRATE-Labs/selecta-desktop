@@ -88,6 +88,7 @@ export function SetEditor({
       const next = {
         ...draft,
         automatic: false,
+        set: draft.mode === "Performance",
         verified:
           draft.start === initial.start && draft.end === initial.end
             ? draft.verified
