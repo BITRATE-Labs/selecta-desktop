@@ -6,7 +6,7 @@ Open **All keys** and pick a pair such as **4A / 7B** to find F minor and F majo
 
 In each library pane, the buttons beside Key and BPM follow the master independently. Choose **A & B**, **A only** or **B only** while following the key. Entering your own BPM or picking a key stops that filter from following. Click the active button again to clear it.
 
-**New playlist** opens the playlist in the same pane after you name it. The play icon with a plus beside the sidebar button appends playing tracks in deck order, including muted decks. It skips duplicates and tracks unavailable on this computer.
+**New playlist** opens the playlist in the same pane after you name it. The play icon with a plus beside the sidebar button appends the tracks on Master in deck order. It skips duplicates and tracks unavailable on this computer, and shows a check mark when the playlist has them all.
 
 In rooms, a dashed marker on a playing deck shows a jump waiting for audio. It needs another click after two seconds. See [room buffering](Rooms.md) for controls and exceptions.
 
@@ -47,7 +47,7 @@ Silence takes almost no space on the drive. A copy of the WAV on another drive c
 
 After an interruption, open **Recordings** to recover the last checkpoint. Selecta saves one about every two seconds. Recordings with replay data also recover phrase markers and edits through that point, including delayed bass hits. A WAV alone contains audio only.
 
-Press the gold **Flag** to save a moment without interrupting your mix. Flags use this recording’s clock. Find them on the review timeline and under **Notes**. You can remove a flag without losing your note or favorite. For recordings with a WAV, click a flag in **Recordings** to trim around that moment.
+Press the gold **Flag** to save a moment without interrupting your mix. Flags use this recording’s clock. Find them on the review timeline and under **Notes**. You can remove a flag without losing your note or favorite. For recordings with a WAV, open its **⋯** menu in **Recordings** and choose a flag to trim around that moment.
 
 **Session → Switch to performance mode** keeps the flag and hides live clipping. Switch back to practice mode to edit while recording. Your choice is saved locally. Both modes leave your audio settings and saved recordings available.
 
@@ -111,7 +111,7 @@ Open **Profiles** to switch setups. **New profile…** starts with the welcome s
 - Press **Ctrl+,** or open **File → Settings** or **Layout → All settings**. The same keys close Settings. The header shows playing decks, master peak and recording time. Type in **Search** (Ctrl+F) to find any setting, including layout switches. Press Escape to close the current dialog or **Back to mix** to return. **General** holds text size, key notation and updates. Turn **Ask before closing** back on there if you dismissed it. **Start in the tray with Windows** and **Keep in the tray when I close** are there too, both off by default. See [Keep Selecta in the tray](#keep-selecta-in-the-tray). Everything a normal set doesn't need is under **Advanced**. The room clock warning still appears when quitting would stop the mix for other DJs. **Decks** controls how tracks load.
 - **Recording** shows space for the next recording. You can change the format or folder at any time. Changes apply to your next recording, and the open one stays where it is.
 - Choose a display preset in the toolbar or **View** menu. **Keyboard & Mouse** keeps your existing layouts and adds volume buttons below each channel fader. They set that channel to 100% or 0% immediately. **Controller** shows the active pad mode and all eight pads on each deck. It hides the on-screen pitch faders. **Practice** shows shortcut hints, phrase markers and countdowns. Opening a recording temporarily switches to **Review** and closing it restores your previous preset. Each preset remembers its own Stacked, Split and Browse views.
-- **Right-click** a section to customize it, or open **Layout**. Swap rows or sides, arrange the channels in numerical order, choose deck colors, change waveform detail, switch between knobs and sliders, or hide controls. **Split** puts moving waveforms inside each deck. **Browse** makes room for more tracks. Each view saves its own settings. **Reset** restores the current view. In Stacked view, drag the bar between the decks and the library to make the decks taller or shorter. The waveform stack keeps its height. Drag the bar under the waveforms to size them separately. Double-click a bar to reset it. Use the lock next to **Layout** to protect every split and playlist width.
+- **Right-click** a section to customize it, or open **Layout**. On a deck's title bar, choose **Deck layout…**. Swap rows or sides, arrange the channels in numerical order, choose deck colors, change waveform detail, switch between knobs and sliders, or hide controls. **Split** puts moving waveforms inside each deck. **Browse** makes room for more tracks. Each view saves its own settings. **Reset** restores the current view. In Stacked view, drag the bar between the decks and the library to make the decks taller or shorter. The waveform stack keeps its height. Drag the bar under the waveforms to size them separately. Double-click a bar to reset it. Use the lock next to **Layout** to protect every split and playlist width.
 
 ### Rearrange your workspace
 
@@ -218,6 +218,10 @@ Open **Vault** in the library to browse all your Vault tracks, just the ones in 
 
 Choose **Sync to Vault** to follow several playlists or your whole library. The first-launch prompt offers the same choice. Confirm the scope before uploads start. New eligible tracks and playlist changes then sync in the background. Private music and playlists, cues, notes and grids stay local. Deleting a local file keeps its Vault copy. **Pause** suspends automatic work. A running recording alone does not stop a transfer.
 
+Sync leaves out tracks over 20 minutes, such as recordings of whole sets. Tick **Tracks over 20 minutes** under **Choose what to sync…** to include them. **Keep in my vault** always takes the track you pick, up to 4 GB. Open the lines under the sync status to see which files stayed out and why.
+
+Up to four files move at the same time. While a deck plays or a room is open, new ones start one by one. A file over 64 MB goes up in parts. **Pause**, **Stop** or a lost connection keeps the finished parts for a day, and the next upload goes on from there.
+
 For a supported Vault copy, choose **Check release…** to review the search terms on the website. Check the version and credits against the linked sources. A similar title alone cannot identify a particular mix. Only save corrections you have checked.
 
 **Sync** updates playlists you’ve chosen and brings your website playlists to this computer. It can upload new tracks added to a linked playlist and get missing files from your Vault. If someone edits the playlist during the sync, review the changes and sync again. Linked music libraries can supply a playlist but Selecta won’t rewrite the original.
@@ -267,26 +271,26 @@ A private playlist stays private while Selecta can't read it, and so do the trac
 
 What comes over from each app:
 
-| | Rekordbox | Serato | VirtualDJ |
-| --- | --- | --- | --- |
-| Playlists and folders, in your order | Yes | Yes, as crates | Yes |
-| Smart or filter lists | The songs Rekordbox saved | The songs Serato last saved | No, counted as skipped |
-| Played sets | No | Yes, under **History** | Dated lists in **VirtualDJ history** |
-| Title, artist, album, genre, key, comments | Yes | Yes | Yes |
-| Stars | Yes | Serato 4 and 5 only | Yes |
-| Play count and date added | Yes | Yes | Yes |
-| Last played | No | No | Yes |
-| Song color | No | Yes | Yes, saved user color |
-| Hot cues | Pads 1–8 | Pads 1–8 | Pads 1–16 |
-| Cue names | Yes | Yes | Yes |
-| Cue colors | No | The nearest of eight | Yes, saved colors |
-| Memory cues | Yes | Serato has none | Yes |
-| Saved loops | Yes | Yes | Yes |
-| Beat grid | One steady tempo | One steady tempo | One steady tempo |
-| Songs on several drives | Yes | Yes | Yes |
-| Streaming songs | Listed. A Beatport song can use your own copy | Listed, can’t be played | Listed, can’t be played |
-| Volume settings | No | No | No |
-| Changes sent back | Never | Never | Never |
+|                                            | Rekordbox                                     | Serato                      | VirtualDJ                            |
+| ------------------------------------------ | --------------------------------------------- | --------------------------- | ------------------------------------ |
+| Playlists and folders, in your order       | Yes                                           | Yes, as crates              | Yes                                  |
+| Smart or filter lists                      | The songs Rekordbox saved                     | The songs Serato last saved | No, counted as skipped               |
+| Played sets                                | No                                            | Yes, under **History**      | Dated lists in **VirtualDJ history** |
+| Title, artist, album, genre, key, comments | Yes                                           | Yes                         | Yes                                  |
+| Stars                                      | Yes                                           | Serato 4 and 5 only         | Yes                                  |
+| Play count and date added                  | Yes                                           | Yes                         | Yes                                  |
+| Last played                                | No                                            | No                          | Yes                                  |
+| Song color                                 | No                                            | Yes                         | Yes, saved user color                |
+| Hot cues                                   | Pads 1–8                                      | Pads 1–8                    | Pads 1–16                            |
+| Cue names                                  | Yes                                           | Yes                         | Yes                                  |
+| Cue colors                                 | No                                            | The nearest of eight        | Yes, saved colors                    |
+| Memory cues                                | Yes                                           | Serato has none             | Yes                                  |
+| Saved loops                                | Yes                                           | Yes                         | Yes                                  |
+| Beat grid                                  | One steady tempo                              | One steady tempo            | One steady tempo                     |
+| Songs on several drives                    | Yes                                           | Yes                         | Yes                                  |
+| Streaming songs                            | Listed. A Beatport song can use your own copy | Listed, can’t be played     | Listed, can’t be played              |
+| Volume settings                            | No                                            | No                          | No                                   |
+| Changes sent back                          | Never                                         | Never                       | Never                                |
 
 Serato support was checked with public sample files from real libraries and with test libraries. VirtualDJ support was checked with test libraries and small, populated databases. Neither has been checked yet with a DJ’s full library, so look over a few crates, cues and grids before a set.
 
@@ -345,16 +349,16 @@ The tempo fader starts at **±6%**. Use the menu above it for **±10%**, **±12%
 
 Hold **Shift** as you begin to drag for finer tempo steps. Double-click the rail to center it. Each channel’s headphone button sits beside its number. The channel meter works with the fader closed. The bar shows average level over roughly 80 ms and the line follows peaks. Channel meters run from −45 to +8 dBFS. The orange peak line includes the extra peaks that can occur when Selecta decodes a mastered track. The line turns red at +5.5 dBFS, and the average bar enters red above −0.5 dBFS. These colors only affect the display. The center meter shows the actual master output with the same held peak line, red at full scale. See [keeping the mix in time](Performance.md) for device rates and rehearsal checks.
 
-| Action | Deck 1 | Deck 2 | Deck 3 | Deck 4 |
-| --- | --- | --- | --- | --- |
-| Load selected row | 1 | 2 | 3 | 4 |
-| Play or pause | A | L | Shift+A | Shift+L |
-| Hold from cue, release to return | S | K | Shift+S | Shift+K |
-| Headphone cue | D | J | Shift+D | Shift+J |
-| Loop four bars or exit | Q | O | Shift+Q | Shift+O |
-| Jump back / ahead eight bars | E / W | U / I | Shift+E / Shift+W | Shift+U / Shift+I |
-| Close or open the channel | Z | M | Shift+Z | Shift+M |
-| Nudge back / ahead | C / V | B / N | Shift+C / Shift+V | Shift+B / Shift+N |
+| Action                           | Deck 1 | Deck 2 | Deck 3            | Deck 4            |
+| -------------------------------- | ------ | ------ | ----------------- | ----------------- |
+| Load selected row                | 1      | 2      | 3                 | 4                 |
+| Play or pause                    | A      | L      | Shift+A           | Shift+L           |
+| Hold from cue, release to return | S      | K      | Shift+S           | Shift+K           |
+| Headphone cue                    | D      | J      | Shift+D           | Shift+J           |
+| Loop four bars or exit           | Q      | O      | Shift+Q           | Shift+O           |
+| Jump back / ahead eight bars     | E / W  | U / I  | Shift+E / Shift+W | Shift+U / Shift+I |
+| Close or open the channel        | Z      | M      | Shift+Z           | Shift+M           |
+| Nudge back / ahead               | C / V  | B / N  | Shift+C / Shift+V | Shift+B / Shift+N |
 
 Choose **Search** in the top bar or press **Ctrl+K**. On desktop, **Ctrl+F** opens the same search. Use either shortcut again to select the search text. Type a few words, choose a row with the **up and down arrows** and press **Enter**. **Enter** loads the selected track. If you click a track instead, choose a deck, waveform or mixer channel to load it there. You can also drag a track to any of these. Only the current target lights up during a drag. Choose a library pane to append it to an editable playlist or show and select the track. Press **Esc** or right-click to cancel. A playlist result opens in the highlighted pane. **Actions** opens tools such as the sampler or keyboard shortcuts. **Settings** can take you to a page or a specific control. For quick changes such as **Autoplay**, use the switch in the result itself. Typing a search leaves settings alone.
 
@@ -373,16 +377,16 @@ On a controller, press the browse knob on a source or folder to open or close it
 - To show **Cue** above Play, choose **Wide Play and compact Cue** or **Traditional rings** under **Layout → Play and Cue**. Hold it on a paused deck to play from the saved cue. Release to stop and return there. For private preview, close the channel fader and select its headphone button.
 - The **left and right arrows** and controller cue call buttons step through memory cues, hot cues, loops, section starts, phrases, bass hits and notes by default. Use **Settings → Decks** to choose the categories. Positions shared by several markers need only one press.
 - **In** marks the loop start with an amber flag. With a beat grid, **In** and **Out** snap to the nearest beat, with at least one beat between them. Use the loop pads for shorter loops. Use **½** or **2×** to change its length. The middle button exits the loop. Without a grid, on a synced deck or a deck that others follow, **Out** rounds the loop to the nearest pad length that fits in the track (1/16 to 128 beats). Leaving any loop puts a synced deck back on the master's beat.
-- The controller **CUE** button above Play can have two jobs. With **Cue preview**, tap to pause and return to the cue or hold while paused to listen from there. With **Smart Snap**, tap to line up a cue with one on a playing deck. The thin blue line shows where the track would land. Search for **Smart Snap** with **Ctrl+K** to change the button.
+- The controller **CUE** button above Play can have two jobs. With **Cue preview**, tap to pause and return to the cue or hold while paused to listen from there. With **Smart Snap**, tap to line up a cue with one on a playing deck. While any deck is on Master, only the ones people can hear count. The thin blue line shows where the track would land. Search for **Smart Snap** with **Ctrl+K** to change the button.
 - **Live load** beside **Mark mix** starts on and remembers your choice. While the master plays, loading a track can start it immediately in sync. Dragging a track or pressing a deck number keeps the existing fader level, so lower the fader first for a silent entry. A double-click with Smart deck loading lowers the fader to zero only if playback starts automatically. Selecta tries a saved mix first. Otherwise the new drop lands on the coming drop of a playing deck, on the next phrase of a running drop, or on where that drop ends. Choose **At drop** for the normal match or **1 phrase early** to line up the start of the incoming track’s preceding phrase with the playing deck’s phrase. If there is too little music before the drop, Selecta tries the drop itself. The tempo master still sets the speed. Other decks must agree with its tempo and beat phase. A deck with a closed fader only counts when no open deck fits. Without a safe match the track stays paused and a message says why. Hold **Alt** while dropping to load without starting.
 - Press **Align** beside the memory cue arrows on a deck you control, solo or in a room. Likely matches are highlighted. Click an upcoming cue on either waveform to anchor it, then click a cue on another deck. The second deck moves immediately, even if it is the tempo master. The master assignment stays the same. Click another cue on the first deck to change the anchor or press **Escape** to cancel. The second deck plays or pauses to match the first. With Sync on, Align and Smart Snap use the nearest matching beat even if a cue is slightly off. Saved cues stay where you put them. With Sync off on both decks, Align matches the exact cues. Exit loops before aligning. For automatic alignment, press **Smart Snap** above Play (beside Align in other layouts) on the deck you want to move. It compares upcoming cues across playing decks that agree with the master’s tempo and beat phase. A newly loaded track can still use the cue it is parked on.
 - **Master** on a deck chooses the tempo source. The first track with a BPM gets it. Loading a second track leaves it there. If the master is paused, pressing **Play** on the next track can take over even with its fader down. Holding **Cue** to preview a track never takes over. While the master plays, an open channel takes priority over a closed one. The room leader still keeps time for the room.
-- **Sync** follows the master. Both tracks need a beat grid. If one is missing, set a downbeat reference in **Grid & cues** and save. The two tempos can be any distance apart, whatever the tempo fader’s range. A track within 10% of half or double the master’s tempo keeps its own count: 87 BPM under 174 plays at 87, and its beats fall on every second beat of the master. 105 BPM under 174 goes up to 174. To have it follow at half instead, bring it near 87 with the tempo fader before you press Sync. Arm Sync on the master itself if you want that deck to follow when you switch masters. Open the arrow beside Sync to follow a different independent deck. A paused deck stays at its cue. Play on a follower lines it up with the nearest beat of the master, usually moving it by at most half a beat. When starting at zero, a follower can wait for the matching beat so it keeps the start of the track. Restarting at zero releases Sync if the first sample falls off beat. The follower’s tempo fader and range are parked while it follows. They leave the shared BPM alone. Turning Sync off keeps the playing tempo and the fader’s range. The tempo waits until you move the fader to the amber mark. If it lies beyond the range, there is no mark and the fader moves the tempo up or down from where it is. The second fader mark shows the physical controller position. With Catch, move it to the marked tempo or the on-screen fader to take over.
+- **Sync** follows the master. Both tracks need a beat grid. If one is missing, set a downbeat reference in **Grid & cues** and save. The two tempos can be any distance apart, whatever the tempo fader’s range. A track within 10% of half or double the master’s tempo keeps its own count: 87 BPM under 174 plays at 87, and its beats fall on every second beat of the master. 105 BPM under 174 goes up to 174. To have it follow at half instead, bring it near 87 with the tempo fader before you press Sync. Arm Sync on the master itself if you want that deck to follow when you switch masters. Open the arrow beside Sync to follow a different independent deck. A paused deck stays at its cue. Play on a follower lines it up with the nearest beat of the master, usually moving it by at most half a beat. When starting at zero, a follower can wait for the matching beat so it keeps the start of the track. Restarting at zero releases Sync if the first sample falls off beat. The follower’s tempo fader and range are parked while it follows. They leave the shared BPM alone. Turning Sync off keeps the playing tempo and the fader’s range. An amber handle shows the tempo in effect, and the tempo waits until you move the fader there. If it lies beyond the range, the amber handle sits at that end and the fader moves the tempo up or down from where it is. The second fader mark shows the physical controller position. With Catch, move it to the marked tempo or the on-screen fader to take over.
 - A **Hot Cue** on a playing synced deck keeps the beat with the other deck. If there is no room to lead into the cue, the current audio keeps playing until the cue fits the beat. A saved hot loop keeps its original start and end. This leaves the saved cue where you put it. Hold **Shift** to recall a cue on a paused deck without playing.
 - **Move a synced deck by hand** and only that deck leaves the beat. Turn the rim or the top by 3 degrees, hold the top for 150 ms, or press a nudge key. The deck stays where you put it with its tempo still matched. Its Sync button shows a dashed border and blinks on the controller. Press Sync once to drop it back on the beat. A master moved this way stays master and keeps setting the tempo, while the other decks keep the beat they were on. A deck you bring in joins them. Press **Master** on it to make its position the beat for all. When no other synced deck can be heard, the master’s position is the beat. Small rim turns have another 100 ms to add up before the deck snaps back. To release Sync completely on a turn, enable **Turn off Sync when I turn the jog wheel** in **Settings → Decks**. Touch alone does not switch Sync off.
 - **Key Lock** holds pitch while you move the tempo. Large shifts can still change the sound. The **0%** button centers and locks the tempo fader until you release it. A synced follower stays with the master.
 - When you load onto a playing deck, the current track keeps playing until you confirm on the deck. **Load** keeps the fader level. **Mute & load** sets it to zero. Both leave the new track paused. Press **Escape** or wait ten seconds to cancel.
-- In solo mode, **Eject** clears a paused deck immediately. For a playing deck, choose **Stop & eject** or **Cancel**. You can skip confirmation under **Settings → Advanced**. In a room, you can eject a paused deck that you hold. The room must run on a computer with this version or later.
+- Click the album art to **eject**. A paused deck clears immediately. For a playing deck, choose **Stop & eject** or **Cancel**, or hold **Shift** as you click to eject at once. In solo mode you can turn the confirmation off under **Settings → Advanced**. In a room, you can eject a deck that you hold.
 - Under **Settings → Decks**, choose **Sync on load** and **Key lock on load** independently. **Remember each deck** keeps the last switches, pad page and crossfader side for each deck. The next session still opens with empty decks and no master.
 - **Nudge** keys move 4% of a beat per press. The tempo stays the same.
 
@@ -394,13 +398,13 @@ Hold still over a control for help. Pressing it dismisses the hint. Use **Layout
 
 With **Settings → Privacy → Agent control** on **Full**, an agent on this computer can also import a playlist file, edit your playlists, start and finish a recording, eject a deck, answer an open dialog, turn the OBS audio feed on or off and quit Selecta. It must confirm before anything is deleted or cut off. [See every command](Agent-control.md).
 
-## Stream to VRCDN
+## Go live
 
-In **Visuals → VRCDN**, save a named profile with your stream key, picture and video quality. Select the profile, check your live picture and master mix, then choose **Go live…** to review and confirm. Choose **Stop VRCDN** to end the stream.
+In **Visuals → Stream**, save a named profile with a service, your stream key, picture and video quality. A profile can send to VRCDN, Twitch, YouTube, Kick and your own server at the same time. Select the profile, check your live picture and master mix, then choose **Go live…** to review and confirm. Choose **Stop** to end the stream.
 
 Switching from Practice to **Performance** with a stream profile selected can open **Go live?**. Check the preview and choose **Go live** or **Stay offline**. Only check **Always go live with this profile when I switch to Performance** if you want future switches to start the stream without asking. Change the profile’s **Performance** option to **Ask before going live** or **Stay offline** to cancel automatic starts. Opening Selecta in Performance mode does not start a stream.
 
-**Also send via Spout** lets OBS receive the picture at the same time. You can also use OBS on its own. See [Stage](Stage.md#stream-to-vrcdn) for audio routing, rates and stream health.
+**Also send via Spout** lets OBS receive the picture at the same time. You can also use OBS on its own. See [Stage](Stage.md#go-live) for keys, audio routing, rates and stream health.
 
 ## OBS layers
 
@@ -412,6 +416,10 @@ In the visual layout editor, use **Add layer** on a single-screen layout. **Logo
 
 Click **Mark mix** while tracks are playing. Selecta links the last cue on every playing deck, or the start if there is no earlier cue. The confirmation counts tracks on and off master. Load the tracks together to see matching diamonds. **◆** means the track was on master. **◇** means it was playing off master, for example with its channel fader down. A quiet passage still counts as on master. Hover over a diamond to check. Both kinds of marks work for cue recall. Only tracks on master together count as a pair in Recommended. Smart Snap favors nearby cues you marked together. You can also click near an earlier match in the deck overview to jump back into that mix. Shift-click to seek freely. Cue names and colors stay intact. Marks stay on this device. A new mark captures the position, channel fader, trim, EQ, filter, active stems, crossfader and master level at the click. Recalling a cue leaves the mixer controls where they are.
 
+After you mark a mix, the button changes to a gold star, **Favorite mix**. Press it again to favorite the mix you just marked. The star stays until one of the playing tracks reaches its next cue, and for at least three seconds. After that it still belongs to the mix you marked, even if the phrase has moved on. A favorite fills the star for a moment. Press once more to take it back. The mark stays.
+
+A favorite is a gold star on the waveform instead of a diamond, hollow if the track was off master. It comes before other marked mixes in **Recommended**. **Favorite mixes** in the library lists the tracks of every favorite, newest first, with both positions and the day. Use the star there to remove one. In Ask, try “Which mixes did I favorite?” or “Favorite my last marked mix.”
+
 Right-click one or more tracks and choose **Review tags**. Check the proposed title and artist against the original. Selecta uses repeated credits, filenames and existing metadata. It can suggest Jump Up, Liquid, Dancefloor or Neurofunk when the tags support it. Add your own genres separated by semicolons.
 
 Choose **Analyze waveform** to estimate energy from 1 to 5 for the current track. Adjust the rating by ear or leave it unrated. **Save & next** accepts one track at a time. **Skip** leaves it alone. Reopen **Review tags** and choose **Restore original** to remove saved edits. These changes stay in Selecta on this device. Clearing local app or browser data removes them. Use **Filters** to find tracks by energy or genre.
@@ -422,7 +430,9 @@ To find music for a whole playlist, open its menu and choose **Recommend tracks*
 
 **Recommended** favors combinations you marked and considers the selected track’s key, tempo, artist and genre. Hover over a title to see why it came up. If two tracks have each worked with at least two of the same partners, Selecta gives that pairing a smaller boost. Marking the same pair repeatedly counts once.
 
-Use **Filters** to narrow the list by genre, date, key or tempo. Use **Clear filters** to reset the search and filters in that pane, including any playlist chosen for recommendations. The × beside a search or playlist clears just that choice.
+Use **Filters** to narrow the list by genre, date, key or tempo. Use **Clear filters** to reset the search and filters in that pane, including any playlist chosen for recommendations, and go back to the top of the list. The × beside a search or playlist clears just that choice.
+
+Right-click anywhere on a deck's title bar, or its title on the wide waveform, for everything you can do with that deck and its track: eject, clone, edit the grid and cues, load it elsewhere, tag it or add it to a playlist. The menu key does the same from a button on the bar.
 
 To save a track, right-click its deck title, choose **Add to playlists**, then search or pin a playlist. Choose the **Selecta** icon to jump to your playlists. **All tracks** shows one copy of matching recordings. The original files and playlist entries stay where they are.
 
@@ -444,9 +454,9 @@ Open **Audio → Master EQ & gain** or click **Master** in the mixer. The master
 
 Auto gain starts with a 250 ms **Attack**, 2 dB/s **Recovery** and a 5 second **Quiet hold**. Quiet hold keeps the level down through a breakdown so the returning beat hits the limiter less. In **Advanced**, adjust each control separately or double-click a slider to restore its default.
 
-New profiles use **3 bands**, 4 dB of headroom and up to 1 dB of lift. The compressor responds to bass, mids and highs separately. There’s no makeup gain by default. Existing profiles keep their settings. To try the new sound, stop playback and choose **Use new defaults** in **Help → What’s new**.
+New profiles use **3 bands**, 4 dB of headroom and up to 2 dB of lift. The compressor responds to bass, mids and highs separately. There’s no makeup gain by default. Existing profiles keep their settings. To try the new sound, stop playback and choose **Use new defaults** in **Help → What’s new**.
 
-**Boost limit** starts at 1 dB. **Upward compression** and Auto gain share that allowance. Set it to 0 dB to prevent automatic boosts while Auto gain is active. In **3 bands** mode, the table shows lift, compression and limiting for each band. See [how the meters work](Performance.md).
+**Boost limit** starts at 2 dB. **Upward compression** and Auto gain share that allowance. Set it to 0 dB to prevent automatic boosts while Auto gain is active. In **3 bands** mode, the table shows lift, compression and limiting for each band. See [how the meters work](Performance.md).
 
 **Peak limiter** and **Soft clip** start on with a −1.5 dBFS sample ceiling. Turning off Auto gain leaves peak limiting on. Bypassing the limiter requires confirmation and pauses Auto gain. Encoding or resampling can produce higher peaks.
 
@@ -456,16 +466,18 @@ Master processing changes the recorded master and the mix everyone hears in a ro
 
 From top to bottom, each channel has a bronze **Trim** knob, three dark EQ knobs (**H** high, **M** mid, **L** low) and a silver **Color** knob (**FX**). Each pair shares one set of labels. Point at any knob or tab to it to read the full name and setting. Under **Layout** > **Mixer** > **Channel labels**, pick **Between channels**, **On hover or focus** or **Every channel**. The same choices work for sliders.
 
+**Match track loudness** in **Settings → Decks** is on by default. Each track gets its own gain ahead of Trim when it loads, so a track alone at full fader reaches Master about as loud as any other. Quiet tracks gain up to 6 dB. The **Trim** hint shows the correction, for example **Loudness +1.5 dB**. The gain stays the same until the deck gets another track. Files and waveforms do not change. In a room, the DJ who loads the track decides.
+
 Open **FX** beside the crossfader. Hover over an effect or use the arrow keys to see what turning the knob in each direction does. Click or press Enter to select it. Escape closes the picker without changing the sound. The selection applies to every channel FX knob. Turn only the channels you want to hear. Center passes the original sound. Double-click a knob to center it, or select **Off** to bypass them all. During a shared set the selector waits for a friend to center any active Color control on their playing decks.
 
-| FX | Left of center | Right of center |
-| --- | --- | --- |
-| Filter | Keep lows | Keep highs |
-| Space | Dark room | Bright room |
-| Dub Echo | Dark, dotted repeats | Brighter half-beat repeats |
-| Crush | Fewer bits | Lower sample rate |
-| Pitch | Down as much as an octave | Up as much as an octave |
-| Noise | Dark noise | Bright noise |
+| FX       | Left of center            | Right of center            |
+| -------- | ------------------------- | -------------------------- |
+| Filter   | Keep lows                 | Keep highs                 |
+| Space    | Dark room                 | Bright room                |
+| Dub Echo | Dark, dotted repeats      | Brighter half-beat repeats |
+| Crush    | Fewer bits                | Lower sample rate          |
+| Pitch    | Down as much as an octave | Up as much as an octave    |
+| Noise    | Dark noise                | Bright noise               |
 
 The effect follows the EQ. You can preview it privately with the fader closed. **Pitch** changes the sound while the beat counter continues at the same speed. See **Layout** > **Mixer** to switch to sliders, hide controls or keep readouts visible.
 
@@ -487,7 +499,6 @@ Choose a destination under **Move a part to**, then choose the part. Check the r
 
 For a local [OBS Media Source](Performance.md#send-the-master-to-obs-on-this-pc), open **Audio → OBS**. Headphone cue stays private.
 
-
 ### Run visuals during a set
 
 When a layout needs new effects, **Preparing visuals** shows how many are ready. You can keep using the decks while they load. The progress indicator stays out of the video feed.
@@ -504,14 +515,13 @@ In Stacked view, use the switch beside **Mark mix**. **Bars** shows the master s
 
 In the Stacked view, open **Monitors** in the bottom bar. Set **Master** and **Live visuals** to **Left**, **Right** or **Off** independently. When both are on the same side, choose **Side by side**, **Master above** or **Live visuals above**. Unlock the layout and drag a divider to resize a monitor. The picture keeps its aspect ratio.
 
-In **Visuals**, choose **Full frame** and preview **Stream**. Waveforms, track names and DJ names follow up to two audible decks. Private tracks stay off the overlay. In a publicly listed room, enable **Show listener link** to display the short address. Use **Take** to send the layout to the audience. In **Layout**, click the eye beside a layer to hide it without deleting it. Use the switcher to preview transitions and glitches and choose the ones the Director can use.
+In **Visuals**, choose **Full frame** and preview **Stream**. Waveforms and track names follow up to four audible decks. [A tile for each DJ](Stage.md#who-is-on-stage) shows the name or the VRDex logo. Private tracks stay off the overlay. In a publicly listed room, enable **Show listener link** to display the short address. Use **Take** to send the layout to the audience. In **Layout**, click the eye beside a layer to hide it without deleting it. Use the switcher to preview transitions and glitches and choose the ones the Director can use.
 
 The **Live visuals** monitor shows the Selecta picture before OBS adds its own sources. With **Spout** it is the same picture OBS gets. Window capture can slow the interface and is omitted from the monitor to avoid capturing itself.
 
 Selecta connects by itself whenever OBS is open. It reads the port and password from OBS’s own settings each time and keeps no copy. For a portable OBS, or one started with another password, enter them in **Visuals → OBS**. Selecta remembers those until it closes. OBS has to run on this computer. The first connection turns the outputs you added to that scene collection back on. After an upgrade Selecta updates its picture in OBS by itself if OBS is idle.
 
 If Windows blocks a saved port for the picture or sound, Selecta picks a new one. On the first connection it updates matching Selecta sources while OBS is idle. If OBS is streaming or recording, choose **Repair** in **Visuals → OBS** when you finish. For sources you added manually or renamed, copy the new address from **Audio → OBS → Advanced**.
-
 
 In **Audio > WASAPI**, the master uses channels 1 + 2. With one stereo pair, practice on the master. The footer says **Set up cue**. For private cue, choose a spare stereo pair on a multichannel device or a second independent endpoint with a distinct name. Output changes apply immediately and can briefly interrupt sound. Test at low level. Under **Phones**, **Master** adds the master to the blend, **Mix** moves from cue to master, and **Level** sets headphone volume. A reported disconnect closes the affected route. If reconnection fails, choose **Retry outputs**. External drivers and virtual mixers can still combine signals.
 
@@ -545,11 +555,13 @@ A room owner can ask desktop DJs whether they want to share their library. Each 
 Choose **History** in a library pane to see two lists.
 
 - **Sessions** includes each track you load, even if you only cue it in headphones. Load it again and it appears again. The current session updates as you play. Selecta can also recover loads from older replays.
-- **Sets** shows tracklists you’ve confirmed. Choose a set to see its tracks in performance order. You can do this while another set is playing.
+- **Sets** shows the recordings you keep as sets with a confirmed tracklist. Choose a set to see its tracks in performance order. You can do this while another set is playing.
 
 **End set** saves the recording and returns to Practice. When streaming, use the **×** next to the live indicator and confirm **Stop streaming**. The decks keep playing. With automatic recording on, the next music on Master starts another recording. Choose **Review now** or **Later**. Turn this prompt back on under **Settings → Recording**.
 
-**Recordings** opens on Sets. Find tests and rehearsals under **Practice**, or choose **All**. Use the pencil to rename a recording. Choose **Mark as set** to keep it in Sets. Click **Set** to move it back to Practice. Neither changes the audio. Selecta suggests long mixes with at least four tracks and 12 minutes of music. It leaves them in Practice until you choose.
+**Recordings** lists every recording by day, with its name or its first tracks, the number of tracks and the length. **Room** means you played it in a room. Click a recording to review it. The **⋯** button or a right-click opens the rest: rename, clip, a clip at each flag, SoundCloud and the folder in File Explorer. The arrow keys move through the list and Enter opens a recording.
+
+Click the circle in the **Set** column to keep a recording under **Sets**. Click it again to take it out. Neither changes the audio. A mix with at least four tracks and 12 minutes of nearly continuous music becomes a set by itself in Performance. In Practice Selecta only offers it, with a dashed circle. Older recordings start without a mark.
 
 In **Review**, check the tracks and their times. Click a track to go to that part of the recording. Choose **Show omitted** to include short appearances, then **Confirm tracklist** or **Save as set**. You can revise the list later. SoundCloud is optional.
 
@@ -575,7 +587,7 @@ In **Review → Trim**, scrub to each boundary and choose **Set start here** or 
 
 **Review → Edit set** saves a range on this computer. The original take, flags and notes stay intact. **Use suggested** trims to audible deck activity. By default, an opening or closing section up to 30 seconds long is skipped if at least 10 seconds of silence separate it from a longer set. Adjust these limits under **Trim settings**. Check the waveform for mic intros, quiet passages and continuous outro music. Export the range as a separate WAV in **Clips**. Audio-only recordings still use **Clip**.
 
-Switch between **Practice** and **Performance** in the desktop toolbar. In **Settings → General → Mode on startup**, choose **Practice**, **Performance** or **Remember last mode**. Open **Recordings** to see recording time, finish the take or change its label later. Choose a format with Replay to revisit the deck controls and mix the set again. See [Sessions and sets](#sessions-and-sets) for the tracklist rules.
+Switch between **Practice** and **Performance** in the desktop toolbar. In **Settings → General → Mode on startup**, choose **Practice**, **Performance** or **Remember last mode**. Open **Recordings** to see recording time, finish the take or mark it as a set later. Choose a format with Replay to revisit the deck controls and mix the set again. See [Sessions and sets](#sessions-and-sets) for the tracklist rules.
 
 **Play all** starts your paused decks at their current levels in Practice or Performance. In **Practice**, **Stop all** and **Unload all** stand beside the switch. The first stops every deck and sampler pad. The second stops and ejects every deck without asking. In a room both leave the other DJs’ decks alone.
 
@@ -599,7 +611,7 @@ Use **Favorite here** at as many moments as you like. Reopening the recording go
 
 ## When something goes wrong
 
-Selecta keeps a log in **Data/Logs** (installed copies: `%LOCALAPPDATA%\Selecta\Data\Logs`; portable copies: the **Data** folder next to `Selecta.exe`). **Help → Open logs folder** opens it. **selecta.log** records the version, audio output changes and failures, MIDI controllers coming and going, room connections and reconnects, what the [room clock](Rooms.md#when-a-room-goes-wrong) saw, update checks, tracks that failed to load and the messages Selecta showed you. Room messages that can name a person are written only by the room clock, by role. Each file stops at about 2 MB and the two previous files are kept. If Selecta stops unexpectedly, it also saves a **crash-*.txt** file there and mentions it the next time it opens.
+Selecta keeps a log in **Data/Logs** (installed copies: `%LOCALAPPDATA%\Selecta\Data\Logs`; portable copies: the **Data** folder next to `Selecta.exe`). **Help → Open logs folder** opens it. **selecta.log** records the version, audio output changes and failures, MIDI controllers coming and going, room connections and reconnects, what the [room clock](Rooms.md#when-a-room-goes-wrong) saw, update checks, tracks that failed to load and the messages Selecta showed you. Room messages that can name a person are written only by the room clock, by role. Each file stops at about 2 MB and the two previous files are kept. If Selecta stops unexpectedly, it also saves a **crash-\*.txt** file there and mentions it the next time it opens.
 
 Before anything is written, music paths become `<path>`, your Windows user folder becomes `%USERPROFILE%`, tracks appear only as a short ID and room codes, keys and tokens become `<redacted>`. The log may name your audio driver or controller.
 

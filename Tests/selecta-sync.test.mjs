@@ -49,7 +49,7 @@ export { refreshFriends } from "../src/friend-client";
     },
   ],
 });
-const { sync, useSync, vault, refreshFriends } = await import(
+const { sync, useSync, hideProgress, vault, refreshFriends } = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
 );
@@ -145,7 +145,6 @@ function computer(web, songs) {
       };
     },
     "selecta_vault/keep": ({ ids }) => {
-      const failed = ids.filter((id) => refused.has(id));
       for (const id of ids) {
         assert.ok(here.has(id) && !catalog.private_tracks.includes(id));
         if (refused.has(id)) continue;
@@ -155,16 +154,20 @@ function computer(web, songs) {
       look();
       return {
         ...idle,
-        transfers: failed.map((id) => ({
+        transfers: ids.map((id) => ({
+          key: id,
           name: letters([id]) + ".wav",
-          step: "failed",
-          note: refused.get(id),
+          step: refused.has(id) ? "failed" : "done",
+          note: refused.get(id) ?? "",
         })),
       };
     },
     "selecta_vault/get": ({ entries }) => {
       for (const entry of entries) add(entry.at(-1));
-      return idle;
+      return {
+        ...idle,
+        transfers: entries.map((key) => ({ key, name: key, step: "done" })),
+      };
     },
     "selecta/list": () => ({
       page: [...web.crates.values()].map(shown),
@@ -403,12 +406,12 @@ test("Sync goes on with chosen playlists after an interruption", async () => {
   home.make("k1", "First", "ab");
   home.make("k2", "Second", "bc");
   home.make("k3", "Not chosen", "a");
-  const list = home.answers["selecta_vault/list"];
+  const lists = home.answers["selecta/list"];
   const send = home.answers.selecta_send;
   // The connection goes after the first playlist.
   home.answers.selecta_send = (v) => {
     if (v.name === "First") return send(v);
-    home.answers["selecta_vault/list"] = () => {
+    home.answers["selecta/list"] = () => {
       throw "The service did not respond.";
     };
     throw "The service did not respond.";
@@ -416,7 +419,7 @@ test("Sync goes on with chosen playlists after an interruption", async () => {
   await home.sync(["k1", "k2"], ["The service did not respond."]);
   assert.deepEqual(there(web), ["ab"]);
   home.answers.selecta_send = send;
-  home.answers["selecta_vault/list"] = list;
+  home.answers["selecta/list"] = lists;
   assert.equal(await home.sync(), "1 playlist updated on Selecta");
   assert.deepEqual(there(web), ["ab", "bc"]);
   assert.equal(await home.sync(), "Up to date");
@@ -426,14 +429,13 @@ test("a playlist chosen during a sync goes with it", async () => {
   const web = website();
   const home = computer(web, "abc");
   home.make("k1", "First", "ab");
-  const send = home.answers.selecta_send;
-  home.answers.selecta_send = (v) => {
+  const keep = home.answers["selecta_vault/keep"];
+  home.answers["selecta_vault/keep"] = (v) => {
     // Someone right-clicks the next one, which is new as well.
-    if (v.name === "First") {
-      home.make("k2", "Second", "bc");
-      void sync(() => {}, ["k2"]);
-    }
-    return send(v);
+    home.answers["selecta_vault/keep"] = keep;
+    home.make("k2", "Second", "bc");
+    void sync(() => {}, ["k2"]);
+    return keep(v);
   };
   assert.equal(await home.sync(["k1"]), "2 playlists updated on Selecta");
   assert.deepEqual(there(web), ["ab", "bc"]);
@@ -441,12 +443,15 @@ test("a playlist chosen during a sync goes with it", async () => {
 
 test("a file that wasn’t kept is named after the last playlist", async () => {
   const web = website();
-  const home = computer(web, "abc");
+  const home = computer(web, "abcd");
   home.make("k1", "First", "ab");
   home.make("k2", "Second", "c");
   home.refused.set(sha("a"), "This file changed on disk");
-  await home.sync(["k1", "k2"], ["This file changed on disk: a.wav"]);
+  await home.sync(["k1", "k2"], ["a.wav: This file changed on disk"]);
   assert.deepEqual(there(web), ["b", "c"]);
+  home.refused.set(sha("d"), "This file changed on disk");
+  home.make("k3", "Third", "ad");
+  await home.sync(["k3"], ["2 files: This file changed on disk"]);
   home.refused.clear();
   await home.sync();
   assert.deepEqual(there(web), ["ab", "c"]);
@@ -480,7 +485,11 @@ test("following playlists never publishes to a different account or recreates a 
     /account changed/,
   );
   assert.equal(web.vault.size, 0);
-  await pc.sync(["k1", "k2"], [], follow);
+  // Whoever started it has just listed the Vault.
+  const look = pc.answers["selecta_vault/list"];
+  delete pc.answers["selecta_vault/list"];
+  await pc.sync(["k1", "k2"], [], { ...follow, folders: [] });
+  pc.answers["selecta_vault/list"] = look;
   assert.deepEqual(there(web), ["ab", "ca"]);
   assert.equal(web.vault.size, 3);
   web.crates.clear();
@@ -519,10 +528,17 @@ test("declining playlist edits stops Sync before a single file leaves", async ()
   });
   await pc.sync(
     ["locked"],
-    ["To sync, sign in again and allow library, Vault and playlist access."],
+    ["To sync, open Selecta and allow library, Vault and playlist access."],
   );
   assert.equal(web.vault.size, 0);
   assert.equal(web.crates.size, 0);
+  // The same refusal shows again after its message was closed.
+  hideProgress(false);
+  await pc.sync(
+    ["locked"],
+    ["To sync, open Selecta and allow library, Vault and playlist access."],
+  );
+  assert.equal(globalThis.said().hidden, undefined);
 });
 
 test("a pending selection belongs only to the account that queued it", async () => {
@@ -676,6 +692,61 @@ test("a temporary pause survives recording review but never follows a different 
   assert.deepEqual(pc.writes, []);
   assert.equal(vault.useVault().sessionPaused, false);
   assert.deepEqual(holds, [true, false, true]);
+});
+
+test("a dismissed track also leaves the files waiting to download", async (t) => {
+  const pc = computer(website(), "a");
+  const session = pc.answers["selecta/session"]();
+  const plan = {
+    paused: true,
+    whole: false,
+    uploads: [],
+    downloads: ["kept", "gone"],
+    playlists: [],
+  };
+  const edits = [];
+  pc.answers["selecta_vault/plan"] = ({ edit }) => {
+    if (edit) {
+      edits.push(edit);
+      plan.downloads = plan.downloads.filter(
+        (entry) => !edit.downloaded.includes(entry),
+      );
+    }
+    return plan;
+  };
+  const row = (entry, letter) => ({
+    entry,
+    name: letter + ".wav",
+    size: 1,
+    id: sha(letter),
+    file: "file-" + letter,
+    share: "share-" + entry,
+  });
+  pc.answers["selecta_vault/list"] = () => ({
+    complete: true,
+    folders: [
+      {
+        name: "Shared tracks",
+        owner: "Friend",
+        entries: [row("kept", "b"), row("gone", "c"), row("unasked", "d")],
+      },
+    ],
+  });
+  pc.answers["selecta/friend_track_dismiss"] = () => ({ removed: true });
+  await pc.sync();
+  t.after(() => vault.vaultAccount({ configured: false, lab: true }));
+  vault.vaultAccount({
+    ...session,
+    configured: true,
+    vault: true,
+    member: "dismissing",
+  });
+  await vault.refreshVault();
+  await vault.dismissShare("share-unasked");
+  assert.deepEqual(edits, []);
+  await vault.dismissShare("share-gone");
+  assert.deepEqual(edits, [{ downloaded: ["gone"] }]);
+  assert.deepEqual(vault.useVault().plan.downloads, ["kept"]);
 });
 
 const desks = process.env.SELECTA_DESKS;

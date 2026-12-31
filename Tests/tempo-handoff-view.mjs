@@ -60,7 +60,7 @@ try {
   }
   await e("testDecks[1].range=100;snap.token++");
   await until(
-    "!railOf(1).dataset.outside && !!railOf(1).querySelector('.pickup')",
+    "!railOf(1).dataset.outside && !!railOf(1).querySelector('.effectiveCap')",
   );
   assert.equal(
     await e("tempoOf(1).querySelector('strong').textContent"),
@@ -77,7 +77,7 @@ try {
   await e(
     "Object.assign(testDecks[0],{held_bpm:null,sync:false});snap.token++",
   );
-  await until("!railOf(0).querySelector('.pickup')");
+  await until("!railOf(0).querySelector('.effectiveCap')");
   await e(
     "Object.assign(testDecks[0],{held_bpm:174,no_tempo:true});snap.token++",
   );

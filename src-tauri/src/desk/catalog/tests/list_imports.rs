@@ -62,6 +62,10 @@ fn playlist_drop_saves_compact_collection_with_order_and_metadata() -> Result<()
     assert_eq!(delta["placement"]["ids"], json!([first, next]));
     assert_eq!(delta["placement"]["key"], created["created"]);
     assert!(desk.playlist_delta(version - 2).is_none());
+    // The window has this version already. Only the account's part is sent.
+    let known = desk.known_collection(version).unwrap();
+    assert!(known["account"].is_object() && known.to_string().len() < 512);
+    assert!(desk.known_collection(version - 1).is_none());
     desk.data
         .lock()
         .catalog

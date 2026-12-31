@@ -439,7 +439,10 @@ export const knownBpm = (b: Board, i: Side) =>
 export const timeLabel = (name: string, started?: number | null) =>
   name === "example"
     ? "Example · Orchard × Wire"
-    : new Date(started || Number(name.split("-")[1])).toLocaleString();
+    : new Date(started || Number(name.split("-")[1])).toLocaleString([], {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
 export { songMap } from "./library-data";
 
 // Build the search terms once per filter change. Already sorted lists

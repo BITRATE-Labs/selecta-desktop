@@ -51,6 +51,7 @@ export function* mixDiamonds(
         radius,
         color: tag.color,
         offMaster: tag.offMaster,
+        favorite: tag.favorite,
         mix: tag.mix,
         at: tag.at,
       };
@@ -62,6 +63,7 @@ export type MixMark = {
   at: number;
   color: string;
   offMaster?: true;
+  favorite?: true;
   mix: MixSnapshot;
 };
 
@@ -84,7 +86,9 @@ export function mixHint(
     if (Math.abs(dot.x - x) + Math.abs(dot.y - y) <= dot.radius + 1)
       return {
         at: dot.at,
-        hint: dot.offMaster ? "Mix mark · Off master" : "Mix mark · On master",
+        hint:
+          (dot.favorite ? "Favorite mix" : "Mix mark") +
+          (dot.offMaster ? " · Off master" : " · On master"),
         ...(dot.mix &&
         Number.isFinite(dot.mix.pos) &&
         Number.isInteger(dot.mix.side)
@@ -93,6 +97,7 @@ export function mixHint(
                 at: dot.at,
                 color: dot.color,
                 offMaster: dot.offMaster,
+                favorite: dot.favorite,
                 mix: dot.mix,
               },
             }
@@ -135,12 +140,7 @@ export function sectionHint(
   p: PhraseMarker & { section?: string; phase?: Phase },
 ) {
   const edge = boundaryName(p.phase);
-  return (
-    (edge ? edge + " · " : "") +
-    (p.section ?? p.kind) +
-    " · " +
-    (p.origin === "estimated" ? "estimated by counting beats" : p.origin)
-  );
+  return (edge ? edge + " · " : "") + (p.section ?? p.kind);
 }
 
 // Only estimates yield to nearby flags. Never hide a correction or a delayed bass hit.

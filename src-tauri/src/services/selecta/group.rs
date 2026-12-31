@@ -2,7 +2,6 @@
 //! A personal playlist, provider reference or room invite grants no bytes.
 use super::*;
 use selecta_engine::{Entry, scan};
-use std::io;
 use tempfile::NamedTempFile;
 
 // Compare the occurrence, not just revision or audioSha. Two files can have
@@ -49,7 +48,7 @@ impl Services {
         let bytes = usize::try_from(v["sizeBytes"].as_u64().context("Missing track size")?)?;
         ensure!(
             (1..=vault::MAX_TRACK).contains(&bytes),
-            "Choose a track up to 1 GiB"
+            "Choose a track up to 4 GiB"
         );
         let (session, rev) = self.selecta.connected()?;
         let current = || self.selecta.state.lock().rev == rev;
@@ -75,31 +74,24 @@ impl Services {
         let extension = access.check(&pin, bytes)?;
         ensure!(current(), "Transfer stopped");
         fs::create_dir_all(dir)?;
-        let mut cipher = tempfile::tempfile_in(dir)?;
-        let mut sink = vault::Flow {
-            file: &mut cipher,
-            step: &|_| current(),
-        };
-        match (&self.mode, session.as_ref()) {
+        let mut partial = Partial::default();
+        let mut fixed;
+        let cipher = match (&self.mode, session.as_ref()) {
             (Mode::Lab(folder), Connection::Fixture) => {
-                let mut f = fs::File::open(folder.join("ciphertext.bin"))?;
+                let f = fs::File::open(folder.join("ciphertext.bin"))?;
                 ensure!(f.metadata()?.len() == bytes as u64, "Incomplete test file");
-                io::copy(&mut f, &mut sink)?;
+                fixed = f;
+                &mut fixed
             }
             (Mode::Online, Connection::Member(_)) => {
-                let url = access.storage(&self.selecta.site.cloud)?;
                 // The storage request carries its own grant. The member key is
                 // only ever sent to the explicitly connected service.
-                let status = crate::https::request(&url, None, None, bytes, &mut sink)?;
-                ensure!(
-                    status == 200,
-                    "The audio download was interrupted or expired"
-                );
+                partial.download(&self.selecta.site, &access, dir, &|_| current())?
             }
             _ => bail!("Transfer unavailable"),
-        }
-        let file = access.open(&mut cipher, dir, pin, bytes, &current)?;
-        drop(cipher);
+        };
+        let file = access.open(cipher, dir, pin, bytes, &current)?;
+        drop(partial);
         let mut song = scan(file.path())?;
         ensure!(song.id.0 == pin, "Wrong audio file");
         for (field, key) in [(&mut song.title, "title"), (&mut song.artist, "artist")] {
