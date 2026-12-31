@@ -131,10 +131,11 @@ impl MasterBus {
     /// analytical renders and tests which explicitly request a bare mixer.
     pub fn performance() -> Self {
         Self {
-            // A full-scale band at unity trim reaches the bottom of the
-            // compressor's 6 dB knee, regardless of the number of decks.
+            // One track matched in loudness stays under the compressor's 6 dB
+            // knee. Overlapping tracks reach into it before the limiter. See
+            // the master-lab example before changing any of these.
             compressor: true,
-            threshold: -1.,
+            threshold: -6.,
             ratio: 4.,
             attack_ms: 1.5,
             headroom: 4.,
@@ -150,9 +151,10 @@ impl MasterBus {
         Self {
             multiband: true,
             upward: true,
-            rider_max: 1.,
-            lift_threshold: -36.,
-            lift_max: 1.,
+            // The bands of a drop lie above this, those of a breakdown below.
+            rider_max: 2.,
+            lift_threshold: -22.,
+            lift_max: 2.,
             lift_ratio: 1.5,
             lift_attack_ms: 300.,
             lift_release_ms: 4.,

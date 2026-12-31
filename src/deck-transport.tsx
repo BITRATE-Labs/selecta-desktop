@@ -1,5 +1,5 @@
 import { deckKey, withKey } from "./shortcuts";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { cssSide, slide } from "./api";
 import { hint } from "./deck-hints";
 import type { DeckState } from "./deck-state";
@@ -60,51 +60,64 @@ function cueButton(state: DeckState) {
   );
 }
 
-function playButton(state: DeckState) {
+// A synced or quantized deck can wait for its beat. An ordinary start is over
+// before this. A room needs longer for its answer.
+function useWaiting(awaited: boolean, shared: boolean) {
+  const [waiting, wait] = useState(false);
+  useEffect(() => {
+    if (!awaited) return;
+    const timer = window.setTimeout(() => wait(true), shared ? 350 : 200);
+    return () => {
+      window.clearTimeout(timer);
+      wait(false);
+    };
+  }, [awaited, shared]);
+  return awaited && waiting;
+}
+
+function PlayButton({ state }: { state: DeckState }) {
   const {
-    props: { i, layout },
-    d,
+    props: { s, i, layout },
     name,
-    go,
     noStart,
-    pending,
-    running,
+    lit,
+    awaited,
+    pressPlay,
     interruption,
   } = state;
+  const shared = !!s.room && s.room.role !== "solo";
+  const waiting = useWaiting(awaited, shared);
   const key = deckKey(i, "Play");
+  const label = lit ? "Pause" : "Play";
   return (
     <button
       data-midi={cssSide(i) + ".play"}
       data-id={"play" + i}
-      className={"playRing play " + (running ? "lit" : "")}
-      data-hint={
-        interruption ??
-        withKey((d.playing ? "Pause" : "Play") + " " + name, key)
-      }
-      aria-label={(interruption ?? (d.playing ? "Pause" : "Play")) + " " + name}
-      disabled={noStart || pending}
+      className={"playRing play " + (lit ? "lit" : "")}
+      data-waiting={waiting || undefined}
+      data-hint={interruption ?? withKey(label + " " + name, key)}
+      aria-label={(interruption ?? label) + " " + name}
+      disabled={noStart}
       onPointerDown={(event) => {
-        if (!noStart && !pending && event.isPrimary && event.button === 0)
-          go(d.playing ? "pause" : "play");
+        if (!noStart && event.isPrimary && event.button === 0) pressPlay();
       }}
       onClick={(event) => {
         // Keyboard and accessible activation have no preceding pointer press.
-        if (!noStart && !pending && event.detail === 0)
-          go(d.playing ? "pause" : "play");
+        if (!noStart && event.detail === 0) pressPlay();
       }}
     >
       <PlayPulse state={state} />
       <Icon
-        name={interruption ? "clock" : "play"}
-        fill={!interruption}
+        name={interruption || waiting ? "clock" : "play"}
+        fill={!interruption && !waiting}
         size={24}
       />
-      {running && (
+      {lit && !waiting && (
         <span className="pauseHint" aria-hidden="true">
           <Icon name="pause" fill size={24} />
         </span>
       )}
-      <span className="sr">{interruption ?? (running ? "Pause" : "Play")}</span>
+      <span className="sr">{interruption ?? label}</span>
       {layout.keys && key && <kbd>{key}</kbd>}
     </button>
   );
@@ -251,7 +264,7 @@ export function deckInstruments(state: DeckState, marks: ReactNode) {
             />
           )}
           {cueButton(state)}
-          {playButton(state)}
+          <PlayButton state={state} />
         </div>
         <TimingTools
           s={s}
@@ -323,7 +336,7 @@ export function tempoRail(state: DeckState) {
       <Fader
         name={following ? "Parked" : "Tempo"}
         parked={!!following}
-        pickup={!outside && changed ? pitch : undefined}
+        pickup={changed ? pitch : undefined}
         readout={delta}
         hint={warning ? warning + " · " + direction : undefined}
         onReset={() => go("reset_pitch")}

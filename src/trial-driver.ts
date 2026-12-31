@@ -56,6 +56,14 @@ export function input(el: HTMLInputElement, value: string) {
   )!.set!.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
+export function chooseKey(value: string) {
+  const el = document.querySelector<HTMLSelectElement>('select[name="key"]')!;
+  Object.getOwnPropertyDescriptor(
+    HTMLSelectElement.prototype,
+    "value",
+  )!.set!.call(el, value);
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
 export const lib = () => send<Library>("library");
 export const takes = () => send<Take[]>("takes");
 export const out = (side: Side, n: number) =>

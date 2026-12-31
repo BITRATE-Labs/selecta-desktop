@@ -237,9 +237,8 @@ function useEstimate(
   }, [side, id, rev, length, bpm, drop, identity, hasOverrides, shared]);
   const estimate = result?.key === identity ? result.estimate : undefined;
   useEffect(() => {
-    if (song && estimate?.phrases && !shared)
-      rememberDrops(song, estimate.phrases);
-  }, [estimate, song, shared]);
+    if (song && estimate?.phrases) rememberDrops(song, estimate.phrases);
+  }, [estimate, song]);
   return estimate;
 }
 

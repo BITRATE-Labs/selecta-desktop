@@ -1,3 +1,4 @@
+import { Empty } from "./empty";
 import { PaneDestination } from "./track-placement";
 import { PlaylistMatch } from "./playlist-target";
 import { AbsentTracks } from "./track-visibility";
@@ -118,67 +119,53 @@ function discoveryBar(view: PaneView) {
   );
 }
 
-function computerStatus(machine: NonNullable<PaneView["source"]["machine"]>) {
-  if (machine.list?.problem)
-    return machine.list.problem.replace(/^Error: /, "");
-  if (!machine.list || machine.list.reading) return "Reading the list…";
-  return machine.tracks.length ? "No matches" : "Empty";
-}
-
 function sharedStatus({
   source: { remote, machine },
   settings: { pick },
 }: PaneView) {
-  if (remote)
+  const gone = machine ? machine.gone : !remote;
+  if (gone)
     return (
-      <div className="emptyLibrary" role="status">
-        {remote.loading
-          ? "Loading…"
-          : remote.tracks.length
-            ? "No matches"
-            : "Empty"}
-      </div>
+      <Empty icon="stopSharing" name="No longer shared">
+        <button onClick={() => pick("all")}>All tracks</button>
+      </Empty>
     );
-  if (machine && !machine.gone)
-    return (
-      <div className="emptyLibrary" role="status">
-        {computerStatus(machine)}
-      </div>
-    );
-  return (
-    <div className="emptyLibrary" role="status">
-      No longer shared{" "}
-      <button className="bare" onClick={() => pick("all")}>
-        Show all tracks
-      </button>
-    </div>
-  );
+  const problem = machine?.list?.problem;
+  if (problem)
+    return <Empty state="failed" name={problem.replace(/^Error: /, "")} />;
+  if (machine ? !machine.list || machine.list.reading : remote?.loading)
+    return <Empty state="busy" name="Loading tracks…" />;
+  return (machine ?? remote)?.tracks.length ? <NoMatches /> : undefined;
 }
 
+const NoMatches = () => <Empty icon="search" name="No matches" />;
+
 function playlistStatus(
-  { source: { playlist, source }, props: { lib, music, xml } }: PaneView,
+  {
+    source: { playlist, source },
+    props: { lib, music, xml, libraries },
+  }: PaneView,
   syncButton: ReactNode,
 ) {
-  if (playlist?.unread)
-    return (
-      <div className="emptyLibrary" role="status">
-        Not read yet
-      </div>
-    );
+  if (playlist?.unread) return <Empty icon="playlist" name="Not read yet" />;
   if (playlist?.warning && !playlist.ids.length)
     return (
-      <div className="emptyLibrary" role="status">
-        {playlist.warning}
-        {syncButton}
-        {!syncButton &&
+      <Empty
+        icon="playlist"
+        name={playlist.warning}
+        note={
+          !syncButton &&
           source.startsWith("bp-rekordbox-") &&
-          " Open it in Rekordbox to fill the cache."}
-      </div>
+          "Open it in Rekordbox to fill the cache."
+        }
+      >
+        {syncButton}
+      </Empty>
     );
   if (lib.songs.length !== 0) return undefined;
   if (browserMusic.selectaFiles)
     return (
-      <div className="emptyLibrary musicSources">
+      <Empty icon="song" name="No music yet">
         {browserMusic.selectaService && browserMusic.selectaVaultAvailable && (
           <button
             data-id="library-cloud"
@@ -187,7 +174,7 @@ function playlistStatus(
             <Icon name="cloud" /> Selecta Cloud
           </button>
         )}
-        <button onClick={browserMusic.selectaFiles}>
+        <button className="primary" onClick={browserMusic.selectaFiles}>
           <Icon name="folder" /> Add music files
         </button>
         {browserMusic.selectaService && (
@@ -199,56 +186,53 @@ function playlistStatus(
           </button>
         )}
         {browserMusic.selectaComputer && (
-          <button onClick={browserMusic.selectaComputer}>My computer</button>
+          <button onClick={browserMusic.selectaComputer}>
+            <Icon name="computer" /> My computer
+          </button>
         )}
-        {browserMusic.selectaVaultAvailable && (
-          <small>
-            Sign in to Selecta to open your Vault, or add files from this
-            device.
-          </small>
-        )}
-      </div>
+      </Empty>
     );
   if (lib.discovery?.personal)
     return (
-      <div className="emptyLibrary" role="status">
-        <button className="bare" onClick={music}>
+      <Empty icon="song" name="No music yet">
+        <button className="primary" onClick={music}>
           <Icon name="folder" /> Add music folder
         </button>
-        <button className="bare" onClick={xml}>
-          Rekordbox…
+        <button onClick={xml}>
+          <Icon name="linkedList" /> Rekordbox…
         </button>
-      </div>
+        <button onClick={libraries}>
+          <Icon name="library" /> Other libraries…
+        </button>
+      </Empty>
     );
 }
 
 function emptyHidden(view: PaneView) {
   return (
-    <div className="emptyLibrary" role="status">
-      {view.source.recovery?.absent.length
-        ? "Hidden tracks are offline"
-        : "No hidden tracks"}
-      <button className="bare" onClick={() => view.settings.pick("all")}>
-        Show all tracks
-      </button>
-    </div>
+    <Empty
+      icon="hide"
+      name={
+        view.source.recovery?.absent.length
+          ? "Hidden tracks are offline"
+          : "No hidden tracks"
+      }
+    >
+      <button onClick={() => view.settings.pick("all")}>All tracks</button>
+    </Empty>
   );
 }
 
 function emptyRecommendations({
   tracks: { seed, suggestions, sourceRows, setFilter },
 }: PaneView) {
-  if (!seed) return <p>Choose another playlist or follow Master</p>;
+  if (!seed) return <Empty icon="smartSnap" name="No playlist chosen" />;
   if (suggestions?.pending)
-    return (
-      <div className="emptyLibrary" role="status">
-        <span className="libraryBusy" aria-hidden="true" />
-        Finding tracks…
-      </div>
-    );
-  if (!suggestions?.seedCount) return <p>No visible tracks in this playlist</p>;
-  if (sourceRows.length || setFilter !== "all") return <p>No matches</p>;
-  return <p>No other tracks match this playlist</p>;
+    return <Empty state="busy" name="Finding tracks…" />;
+  if (!suggestions?.seedCount)
+    return <Empty icon="playlist" name="No visible tracks in this playlist" />;
+  if (sourceRows.length || setFilter !== "all") return <NoMatches />;
+  return <Empty icon="smartSnap" name="No other tracks match this playlist" />;
 }
 
 function emptyHistory({
@@ -257,10 +241,10 @@ function emptyHistory({
   target,
   sourceRows,
 }: PaneView["tracks"]) {
-  if (missingScope) return <p>Source unavailable</p>;
+  if (missingScope) return <Empty state="failed" name="Source unavailable" />;
   if (requiresDeck(setFilter) && !target.anchors.length)
-    return <p>Load a track or clear the history filter</p>;
-  if (setFilter !== "all" && !sourceRows.length) return <p>No matches</p>;
+    return <Empty icon="disc" name="No track loaded" />;
+  if (setFilter !== "all" && !sourceRows.length) return <NoMatches />;
 }
 
 function emptyMessage(view: PaneView, syncButton: ReactNode) {
@@ -269,21 +253,26 @@ function emptyMessage(view: PaneView, syncButton: ReactNode) {
   const { sorting, sourceRows } = view.tracks;
   if (checking || sorting)
     return (
-      <div className="emptyLibrary" role="status">
-        <span className="libraryBusy" aria-hidden="true" />
-        {checking ? "Loading tracks…" : "Sorting tracks…"}
-      </div>
+      <Empty
+        state="busy"
+        name={checking ? "Loading tracks…" : "Sorting tracks…"}
+      />
     );
   if (view.source.vault) return <VaultEmpty />;
   if (source === "hidden" && !sourceRows.length) return emptyHidden(view);
   if (source === "favorites" && !sourceRows.length)
     return (
-      <div className="emptyLibrary">
-        {view.source.favorites.size
-          ? "No favorites available"
-          : "No favorites yet"}
-      </div>
+      <Empty
+        icon="star"
+        name={
+          view.source.favorites.size
+            ? "No favorites available"
+            : "No favorites yet"
+        }
+      />
     );
+  if (source === "mixes" && !sourceRows.length)
+    return <div className="emptyLibrary">No favorite mixes yet</div>;
   if (view.tracks.suggestions) return emptyRecommendations(view);
   const history = emptyHistory(view.tracks);
   if (history) return history;
@@ -323,7 +312,7 @@ function trackRows(view: PaneView, syncButton: ReactNode, reset: ReactNode) {
       sorting={sorting}
       emptyMessage={
         emptyMessage(view, syncButton) ??
-        (view.tracks.sourceRows.length ? <p>No matches</p> : undefined)
+        (view.tracks.sourceRows.length ? <NoMatches /> : undefined)
       }
       afterRows={reset}
       rows={rows}

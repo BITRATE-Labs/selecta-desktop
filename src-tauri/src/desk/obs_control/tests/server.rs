@@ -270,7 +270,12 @@ impl Tab {
         use std::io::Read;
         let mut reply = String::new();
         let path = format!("seen?page=00000000000000aa&picture=scene&take=1&{rest}");
-        let _ = Self::ask(&self.base, &path).read_to_string(&mut reply);
+        let mut socket = Self::ask(&self.base, &path);
+        // Every other test may be running too.
+        socket
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let _ = socket.read_to_string(&mut reply);
         assert!(reply.contains("204"), "{reply}");
     }
 }

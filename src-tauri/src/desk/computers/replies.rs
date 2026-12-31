@@ -191,7 +191,13 @@ impl Reader {
         let mut bytes = clip.peaks.as_flattened().to_vec();
         bytes.extend(clip.swings.as_flattened());
         let (frames, bins) = (clip.frames(), clip.peaks.len());
-        Ok((Reply::Open { frames, bins }, bytes))
+        let loudness = clip.find_loudness(None);
+        let reply = Reply::Open {
+            frames,
+            bins,
+            loudness,
+        };
+        Ok((reply, bytes))
     }
     fn read_page(&mut self, desk: &Desk, transfer: &str, page: usize) -> Result<(Reply, Vec<u8>)> {
         let clip = self.transfer(desk, transfer)?.clip(desk)?;
