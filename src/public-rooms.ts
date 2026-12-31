@@ -70,8 +70,16 @@ export const sendAnnotation = (message: RoomAnnotation) =>
   issue("annotate", { message });
 export const sendCut = (deck: DeckTarget) =>
   void sendAnnotation({ kind: "cut", deck });
-export const sendPing = (places: RoomPointer["places"]) =>
-  void sendAnnotation({ kind: "ping", places });
+type Places = RoomPointer["places"];
+const ownPings = new Set<(places: Places) => void>();
+export function onOwnPing(show: (places: Places) => void) {
+  ownPings.add(show);
+  return () => void ownPings.delete(show);
+}
+export function sendPing(places: Places) {
+  ownPings.forEach((show) => show(places));
+  if (feed.live) void sendAnnotation({ kind: "ping", places });
+}
 
 // Something a listener did that needs a deck: a track or a deck's name, and
 // what the room's next DJ will do with it.

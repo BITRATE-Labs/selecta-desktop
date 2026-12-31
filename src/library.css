@@ -1659,6 +1659,9 @@ dialog:has(.duplicateTracks) {
 .libraryMenu .trackOptions button.bare[data-load] {
   color: var(--color);
 }
+.trackOptions kbd {
+  margin-left: auto;
+}
 .trackOptions > .reactionBar {
   padding-bottom: 7px;
 }

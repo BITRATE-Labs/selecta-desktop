@@ -76,6 +76,7 @@ try {
     const own = await at(".deck.a .trackInfo h2");
     assert.deepEqual(own.slice(0, 7), [...names, "Orchard Wire"]);
     for (const row of [
+      "Ping Alt + click",
       "I’ll cut deck 1",
       "Eject",
       "Grid, cues & loops…",
@@ -199,13 +200,7 @@ try {
   const smiley = await e(
     `[...document.querySelectorAll("#room-reactions button")].map(b=>b.getAttribute("aria-label")??b.childNodes[1].textContent.trim())`,
   );
-  assert.deepEqual(smiley, [
-    ...names,
-    "Annotate",
-    "Ping",
-    "Draw",
-    "Pin drawing",
-  ]);
+  assert.deepEqual(smiley, [...names, "Annotate", "Draw", "Pin drawing"]);
   assert.equal(
     await e('document.querySelectorAll("[data-id=dj-chat]").length'),
     1,

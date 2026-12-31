@@ -135,7 +135,6 @@ export function ReactionPicker({
   desk,
   send,
   annotate,
-  ping,
   draw,
   tools,
   chat,
@@ -145,7 +144,6 @@ export function ReactionPicker({
   desk?: boolean;
   send?: ReactTo;
   annotate?: () => void;
-  ping?: () => void;
   draw?: () => void;
   tools?: (close: () => void) => ReactNode;
   chat?: (open: boolean, unread: boolean, close: () => void) => ReactNode;
@@ -240,23 +238,6 @@ export function ReactionPicker({
                 </svg>
                 Annotate <kbd>Alt + hold</kbd>
               </button>
-              {ping && (
-                <button
-                  type="button"
-                  data-id="ping"
-                  onClick={() => {
-                    close();
-                    ping();
-                  }}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx="12" cy="12" r="2" />
-                    <circle cx="12" cy="12" r="6" />
-                    <circle cx="12" cy="12" r="10" />
-                  </svg>
-                  Ping <kbd>Alt + click</kbd>
-                </button>
-              )}
               {draw && (
                 <button
                   type="button"

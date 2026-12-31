@@ -466,9 +466,7 @@ function UpdateDetails({ state, streaming }: UpdateView) {
       <span>{(update.bytes / 1e6).toFixed(1)} MB</span>
       {update.notes && <p>{update.notes}</p>}
       {!update.compatible && <OldRooms />}
-      {streaming && !state.pending && (
-        <p>Stop the stream before updating.</p>
-      )}
+      {streaming && !state.pending && <p>Stop the stream before updating.</p>}
     </div>
   );
 }

@@ -17,6 +17,7 @@ import { useRoomView } from "./deck-presentation";
 import { deckState, type DeckState, type StripProps } from "./deck-state";
 import { Icon } from "./icons";
 import { Flyout } from "./library-menus";
+import { PingRow } from "./ping";
 import { sendCut, sendReaction, useRoomFeed } from "./public-rooms";
 import { ReactionBar } from "./reaction-picker";
 import type { Song } from "./api";
@@ -121,6 +122,7 @@ export function DeckMenu({
     ),
     deckAction: (
       <div className="deckRows">
+        <PingRow at={at} close={close} />
         {heard && settings.annotations && access !== "listener" && (
           <Row
             id="react-cut"

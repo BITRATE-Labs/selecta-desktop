@@ -40,7 +40,7 @@ try {
       const r=a?.req;
       if(r?.cmd!=="discord_activity")return run(cmd,a);
       if(r.preferences){preferences=r.preferences;activityChanges.push(preferences);}
-      return {available:true,preferences,status:"idle"};
+      return {available:true,preferences,status:window.discord??"idle",shown:window.shown??null};
     };
   }`,
   );
@@ -49,8 +49,19 @@ try {
   await settings();
   assert.deepEqual(await e("activityChanges"), []);
   assert.equal(await e(modes + "[1].ariaPressed"), "true");
+  const status = row + '.querySelector("[role=status]")?.innerText';
+  assert.equal(await e(status), "Connecting…");
+  await e('window.discord="live";window.shown=[]');
+  await until(status + '==="On Discord: Selecta"');
+  await e('window.shown=["DJing in Test room","Duo · Tune","Join room"]');
   await choose(2);
+  await until(
+    status +
+      '==="On Discord: Selecta · DJing in Test room · Duo · Tune · Join room"',
+  );
   await shot("public-room");
+  await e('window.discord="offline";window.shown=null');
+  await until(status + '==="Discord unavailable"');
   await choose(1);
   await choose(0);
   assert.deepEqual(await e("activityChanges"), [
