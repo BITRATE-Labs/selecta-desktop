@@ -109,6 +109,7 @@ impl Mixer {
                 d.parts = parts::ALL;
                 d.part_eq = false;
                 d.pad_fx = 0;
+                d.match_gain = None;
             }
             self.route(i, d, if on { parts::ALL } else { fx_parts });
         }
@@ -249,7 +250,7 @@ impl Mixer {
                 &self.clips[i],
                 routing.rates[i],
                 &mut self.readers[i],
-                fx_parts,
+                (b.heard_parts(i, &self.clips[i]), fx_parts),
                 b.follower_loop(i).unwrap_or(false),
             )
         };

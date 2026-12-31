@@ -10,14 +10,48 @@ export type Status = {
   lab: boolean;
   vault: boolean;
   scopes?: string[];
+  /** Permissions this sign-in could still get. */
+  more?: string[];
   /** Kept on this computer until someone signs out. */
   stays: boolean;
   pending: { code: string } | null;
   name?: string | null;
   member?: string | null;
   revoked?: boolean;
+  /** The connected VRDex account. Absent until the service has answered. */
+  vrdex?: unknown;
 };
 const poll = 2000;
+/** Read the account every two seconds, and at once when the browser sends the
+ * member back, until an answer settles it. Returns how to stop. */
+export function pollAccount(
+  read: () => Promise<Status>,
+  settled: (next: Status) => boolean,
+) {
+  let timer = window.setTimeout(ask, poll);
+  let stopped = false;
+  let checking = false;
+  function ask() {
+    if (checking || stopped) return;
+    checking = true;
+    clearTimeout(timer);
+    void read()
+      .then((next) => stopped || settled(next))
+      .catch(() => false)
+      .then((over) => {
+        checking = false;
+        if (over) stop();
+        else if (!stopped) timer = window.setTimeout(ask, poll);
+      });
+  }
+  function stop() {
+    stopped = true;
+    clearTimeout(timer);
+    window.removeEventListener("selecta-account-return", ask);
+  }
+  window.addEventListener("selecta-account-return", ask);
+  return stop;
+}
 export function SelectaSignIn({
   state,
   update,
@@ -37,36 +71,22 @@ export function SelectaSignIn({
   const code = state.pending?.code;
   useEffect(() => {
     if (!code) return;
-    let timer: number;
     let mounted = true;
-    let checking = false;
-    const ask = () => {
-      if (checking || !mounted) return;
-      checking = true;
-      clearTimeout(timer);
-      send<Status>("selecta", { op: "poll" })
-        .catch(async (e) => {
+    const stop = pollAccount(
+      () =>
+        send<Status>("selecta", { op: "poll" }).catch((e) => {
           if (mounted) warn(String(e));
           return send<Status>("selecta", { op: "session" });
-        })
-        .then((next) => {
-          if (!mounted) return;
-          if (next.pending) timer = window.setTimeout(ask, poll);
-          else update(next);
-        })
-        .catch(() => {
-          if (mounted) timer = window.setTimeout(ask, poll);
-        })
-        .finally(() => {
-          checking = false;
-        });
-    };
-    timer = window.setTimeout(ask, poll);
-    window.addEventListener("selecta-account-return", ask);
+        }),
+      (next) => {
+        if (next.pending) return false;
+        update(next);
+        return true;
+      },
+    );
     return () => {
       mounted = false;
-      clearTimeout(timer);
-      window.removeEventListener("selecta-account-return", ask);
+      stop();
     };
     // The parent's callbacks change on every render. Restarting for them
     // would postpone each question.

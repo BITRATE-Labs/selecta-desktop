@@ -1,3 +1,4 @@
+import { SignOut } from "./sign-out";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { periodicCheck } from "./activity";
 import { createPortal } from "react-dom";
@@ -262,15 +263,14 @@ function Directory({
               {changing ? "Cancel" : "Edit name"}
             </button>
           )}
-          <button
-            className="bare"
-            onClick={() => {
+          <SignOut
+            id="friends-sign-out"
+            name={me.handle ? "@" + me.handle : undefined}
+            signOut={() => {
               setAvailable(false);
               void perform(signOut);
             }}
-          >
-            Sign out
-          </button>
+          />
         </div>
         {offline && <p role="alert">Friends offline. Retrying…</p>}
         {changing ? (

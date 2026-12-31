@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import { canImportFiles } from "./explorer";
 import { deckTarget } from "./track-placement";
 import { cssSide, incoming, waveDeck } from "./api";
@@ -11,6 +11,7 @@ import { deckInstruments, tempoRail } from "./deck-transport";
 import { Icon } from "./icons";
 import type { Layout, Update } from "./layout";
 import { MarkJumps } from "./mark-call";
+import { onPress, pressOn } from "./play-press";
 import { changeScale } from "./visible-audio";
 import { Wave } from "./waves";
 
@@ -197,6 +198,7 @@ export function Strip(props: StripProps) {
   const presentation = useDeckPresentation(i);
   const density = useRoomView();
   const folded = !!(density.folded & (1 << i));
+  useSyncExternalStore(onPress, () => pressOn(i));
   const state = deckState(props);
   const { name, locked, jog, error, noWave } = state;
   const target = deckTarget(props, locked, "deck");
@@ -210,6 +212,7 @@ export function Strip(props: StripProps) {
       data-jog={jog}
       data-compact={folded || undefined}
       data-locked={locked || undefined}
+      data-loading={(!state.empty && !state.ready && !error) || undefined}
       data-point={"deck" + i}
       aria-label={"Deck " + name + (locked ? ", locked" : "")}
       {...target.handlers}

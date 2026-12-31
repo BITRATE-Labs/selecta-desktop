@@ -51,6 +51,7 @@ export type Packet = {
   listenerCode?: string;
   listenerJoin?: boolean;
   multipleDjs?: boolean;
+  djs?: import("./dj-tile").StageDj[];
   shows?: Partial<Record<"simple" | "orbit", Show | null>>;
   at: number;
   review?: boolean;

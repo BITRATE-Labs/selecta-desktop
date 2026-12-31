@@ -320,11 +320,6 @@ header[data-without~="words"] {
   & .voiceTalk svg {
     display: none;
   }
-  & .setTimes {
-    flex-direction: column;
-    gap: 1px;
-    font-size: 11px;
-  }
   & .vjStopWindow {
     max-width: calc(6.4em + 16px);
     padding-block: 0;
@@ -379,7 +374,7 @@ header[data-without~="clip"] .liveClip,
 header[data-without~="panels"] nav [data-panel],
 header[data-without~="visuals"] .vjQuick,
 header[data-without~="modes"] :is(.recordModes, .practiceTools, .presetPicker),
-header[data-without~="clock"] .performanceClock,
+header[data-without~="clock"] .performanceClock > :not(.setTake),
 header[data-without~="clock"] .captionLookup {
   display: none;
 }
@@ -450,6 +445,15 @@ header[data-without~="icons"] {
   }
   & .agentActive {
     display: none;
+  }
+  & .setTake {
+    padding-inline: 3px;
+    gap: 3px;
+    font-size: 11px;
+  }
+  & .setTake i {
+    width: 7px;
+    height: 7px;
   }
   & .playRequest,
   & button.updateButton[data-id] {

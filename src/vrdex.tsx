@@ -13,6 +13,7 @@ import {
   parseVrdexPerson,
   playbackAvailability,
   playerUrl,
+  watchDjProfile,
   type PlayerLink,
   type VrdexKind,
   type VrdexPerson,
@@ -20,6 +21,7 @@ import {
   type VrdexEvent,
 } from "./vrdex-data";
 import { VrdexSets } from "./vrdex-sets";
+import { useVrdexAccount, VrdexConnection } from "./vrdex-connect";
 import "./vrdex.css";
 
 export { getVrdexProfile, showVrdexPictures } from "./vrdex-data";
@@ -284,6 +286,8 @@ export function Vrdex({ close }: { close: () => void }) {
   const [pending, busy] = useState(false);
   const [result, preview] = useState<Result>();
   const [saved, remember] = useState<VrdexProfile | null>(getVrdexProfile);
+  useEffect(() => watchDjProfile(() => remember(getVrdexProfile())), []);
+  const account = useVrdexAccount();
   const [pictures, picturePref] = useState(showVrdexPictures);
   const [error, explain] = useState("");
   const request = useRef(0);
@@ -294,6 +298,7 @@ export function Vrdex({ close }: { close: () => void }) {
     [],
   );
   const profile = kind === "person";
+  const connected = account.link?.state === "connected";
   const person = result?.kind === "person" ? result.person : undefined;
   const selected =
     person && saved?.id === person.id && saved.slug === person.slug;
@@ -421,43 +426,53 @@ export function Vrdex({ close }: { close: () => void }) {
     >
       <section className="vrdexBox">
         {kind === "sets" ? (
-          <VrdexSets saved={saved} />
+          <VrdexSets key={saved?.id} saved={saved} />
         ) : (
           <>
-            <form
-              className="vrdexLookup"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void find();
-              }}
-            >
-              <label>
-                {profile ? "Public profile link or handle" : "Event link or ID"}
-                <input
-                  autoComplete="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  data-id="vrdex-input"
-                  maxLength={320}
-                  placeholder={
-                    profile
-                      ? "vrdex.net/your-name"
-                      : "vrdex.net/club/events/event-name"
-                  }
-                  value={text}
-                  onChange={(e) => reset(e.target.value)}
-                />
-              </label>
-              <button
-                className="primary"
-                type="submit"
-                data-id="vrdex-find"
-                disabled={pending || !text.trim()}
+            {profile && account.signedIn && <VrdexConnection />}
+            {/* Without a connection a public link still works. */}
+            {!(profile && account.link) && (
+              <form
+                className="vrdexLookup"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void find();
+                }}
               >
-                <Icon name="search" />
-                {pending ? "Looking…" : profile ? "Find profile" : "Find event"}
-              </button>
-            </form>
+                <label>
+                  {profile
+                    ? "Public profile link or handle"
+                    : "Event link or ID"}
+                  <input
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    data-id="vrdex-input"
+                    maxLength={320}
+                    placeholder={
+                      profile
+                        ? "vrdex.net/your-name"
+                        : "vrdex.net/club/events/event-name"
+                    }
+                    value={text}
+                    onChange={(e) => reset(e.target.value)}
+                  />
+                </label>
+                <button
+                  className="primary"
+                  type="submit"
+                  data-id="vrdex-find"
+                  disabled={pending || !text.trim()}
+                >
+                  <Icon name="search" />
+                  {pending
+                    ? "Looking…"
+                    : profile
+                      ? "Find profile"
+                      : "Find event"}
+                </button>
+              </form>
+            )}
             {error && (
               <p className="bad" data-id="vrdex-error" role="alert">
                 {error}
@@ -500,7 +515,7 @@ export function Vrdex({ close }: { close: () => void }) {
             )}
             {profile && (
               <>
-                {saved && !selected && (
+                {saved && !selected && !connected && (
                   <div className="vrdexSaved" data-id="vrdex-saved">
                     <div>
                       <strong>Selected for rooms</strong>

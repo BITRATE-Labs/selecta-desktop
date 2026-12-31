@@ -16,6 +16,8 @@ pub(in crate::desk) use selecta_desk::grids::Queue;
 const LOAD: u16 = 55;
 /// Each save makes the window read the whole library again.
 const SAVE_EVERY: Duration = Duration::from_secs(10);
+/// The window shows no loudness, so its saves need not make it read anything.
+const SAVE_QUIETLY_EVERY: Duration = Duration::from_secs(300);
 const PAUSE: Duration = Duration::from_millis(500);
 const UNAVAILABLE: &str = "Reanalysis needs a local audio file in your library.";
 
@@ -23,6 +25,7 @@ struct Measurements {
     grid: Option<Measured>,
     // The outer option says whether the key was requested.
     key: Option<Option<&'static str>>,
+    loudness: Option<f32>,
 }
 
 impl Catalog {
@@ -92,8 +95,11 @@ impl Desk {
     pub(super) fn pending_measurements(&self, id: Id) -> Option<(Entry, [bool; 2])> {
         let data = self.data.lock();
         let entry = self.lib.lookup(id).ok()?;
-        let wanted = wanted(&entry, data.catalog.local.get(&id));
-        (wanted.contains(&true) && !data.catalog.linked_row(id)).then_some((entry, wanted))
+        let mut wanted = wanted(&entry, data.catalog.local.get(&id));
+        if data.catalog.linked_row(id) {
+            wanted = [false; 2];
+        }
+        (wanted.contains(&true) || entry.wants_loudness()).then_some((entry, wanted))
     }
 
     /// Still to be analysed, read from the library itself.
@@ -103,9 +109,12 @@ impl Desk {
         let entries = self.lib.entries.read();
         entries
             .values()
-            .filter(|e| wanted(e, catalog.local.get(&e.id)).contains(&true))
+            .filter(|e| {
+                e.wants_loudness()
+                    || wanted(e, catalog.local.get(&e.id)).contains(&true)
+                        && !catalog.linked_row(e.id)
+            })
             .map(|e| e.id)
-            .filter(|id| !catalog.linked_row(*id))
             .collect()
     }
     fn next_analysis(&self, read: &mut Option<u64>) -> (Option<Id>, bool) {
@@ -126,11 +135,21 @@ impl Desk {
             .spawn(move || {
                 let mut read = None;
                 let mut unsaved: Option<Instant> = None;
+                let mut kept = Instant::now();
                 while let Some(desk) = weak.upgrade() {
                     let (next, explicit) = desk.next_analysis(&mut read);
                     if unsaved.is_some_and(|t| next.is_none() || t.elapsed() > SAVE_EVERY) {
                         unsaved = None;
                         desk.save_soon();
+                    }
+                    let every = if next.is_none() {
+                        SAVE_EVERY
+                    } else {
+                        SAVE_QUIETLY_EVERY
+                    };
+                    if kept.elapsed() > every && desk.unsaved.load(Ordering::Acquire) {
+                        kept = Instant::now();
+                        let _ = desk.saver.try_send(());
                     }
                     let changed = next.and_then(|id| desk.analyze(id, preload::headroom));
                     if next.is_some() {
@@ -140,7 +159,7 @@ impl Desk {
                         if explicit {
                             // The DJ is waiting for this result, even with a long backlog.
                             unsaved = None;
-                            desk.save_soon();
+                            changes::asked(|| desk.save_soon());
                         } else {
                             unsaved.get_or_insert_with(Instant::now);
                         }
@@ -185,6 +204,11 @@ impl Desk {
             }
         };
         let measured = self.measure_track(&entry, fields, headroom)?;
+        match &measured {
+            Ok(m) => self.keep_loudness(id, m.loudness),
+            Err(_) if !requested => self.keep_loudness(id, None),
+            Err(_) => {}
+        }
         Some(self.finish_analysis(&entry, fields, requested, measured))
     }
 
@@ -242,6 +266,7 @@ impl Desk {
             anyhow::Ok(Measurements {
                 grid: grid.and_then(|a| range.measured(a)),
                 key,
+                loudness: clip.find_loudness(entry.loudness()),
             })
         });
         (!short.get()).then_some(measured)
@@ -277,9 +302,10 @@ impl Desk {
         }
         drop(jobs);
         if !explicit {
-            let Measurements { grid, key } = measured.unwrap_or(Measurements {
+            let Measurements { grid, key, .. } = measured.unwrap_or(Measurements {
                 grid: None,
                 key: Some(None),
+                loudness: None,
             });
             return self.keep_measured(id, grid.as_ref(), key);
         }
@@ -288,7 +314,7 @@ impl Desk {
                 false,
                 "Could not read the audio. Check the local file and try again.",
             ),
-            Ok(Measurements { grid, key }) => {
+            Ok(Measurements { grid, key, .. }) => {
                 let data = self.data.lock();
                 let mut entries = self.lib.entries.write();
                 match entries.get_mut(&id) {
@@ -301,6 +327,12 @@ impl Desk {
         };
         self.grid_jobs.lock().reanalysis = Some(notice.into());
         changed
+    }
+    pub(super) fn keep_loudness(&self, id: Id, found: Option<f32>) {
+        let mut entries = self.lib.entries.write();
+        if entries.get_mut(&id).is_some_and(|e| e.keep_loudness(found)) {
+            self.unsaved.store(true, Ordering::Release);
+        }
     }
     /// Values the DJ or a linked library set meanwhile win.
     pub(super) fn keep_measured(

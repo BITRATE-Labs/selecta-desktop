@@ -1,3 +1,4 @@
+import { setLogoSource } from "./dj-logo";
 import { installDesktopInput } from "./desktop-input";
 import "./app/styles";
 import { DeskTheme } from "./theme";
@@ -130,7 +131,7 @@ function viewMenu(
       name: "Visuals",
       hidden: !on("stage"),
       separate: true,
-      find: "vj video streaming broadcast obs spout vrcdn",
+      find: "vj video streaming broadcast obs spout vrcdn twitch youtube kick rtmp",
       run: () => window.dispatchEvent(new Event("open-visuals")),
     },
     {
@@ -483,7 +484,13 @@ const menus = {
 };
 export type AppMenus = typeof menus;
 
-if (desktopSetup) installDesktopInput();
+if (desktopSetup) {
+  installDesktopInput();
+  setLogoSource((ref) => {
+    const [slug, id] = ref.split("/");
+    return send<string>("vrdex_picture", { slug, id, logo: true });
+  });
+}
 let settingsWarning = "";
 void loadFeatures().then(async () => {
   testingDefaults(buildKind() === "testing");

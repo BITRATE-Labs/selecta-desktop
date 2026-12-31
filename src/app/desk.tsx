@@ -13,6 +13,9 @@ import { deckOrder, customPositions } from "../deck-order";
 import { DeskProviders } from "../desk-providers";
 import { RoomPointers } from "../pointers";
 import { RoomMessages } from "../room-annotations";
+import { here } from "../crate";
+import { OwnPings, PaneMenu, useCanPing } from "../ping";
+import { strokeMenu } from "../room-stroke-menu";
 import { useAnalysis } from "../use-phrases";
 import { browserMusic } from "../browser-music";
 import {
@@ -21,9 +24,12 @@ import {
   useEffect,
   useCallback,
   useLayoutEffect,
+  type ComponentProps,
 } from "react";
 import {
+  type Side,
   type Song,
+  type Library,
   songMap,
   type Snapshot,
   type Review,
@@ -38,6 +44,7 @@ import { TextScale } from "../display";
 import { useExplorer } from "../explorer";
 import { recoveryDeck } from "../deck-drop";
 import { type Found } from "../settings";
+import { settings as settingRows } from "../settings-registry";
 import { readFolder } from "../source";
 import { MenuBar } from "../menus";
 import { useProfiles } from "../profiles";
@@ -83,8 +90,10 @@ import { mixerCommands } from "./mixer";
 import { ReviewControls, RoomControls, RecordingControls } from "./transport";
 import { DeskSearch, Navigation } from "../desk-navigation";
 import { libraryForVaultChanged } from "../vault-state";
+import { keepLibrary } from "../selecta-sync";
 import { Footer, LibraryBar, Countdown, StatusBar } from "../desk-footer";
-import { deckColumn, StackedWaves, Workspace } from "./performance";
+import { Strip } from "../deck";
+import { deckStrips, StackedWaves, Workspace } from "./performance";
 import { DeckCueHost } from "../deck-cue-menu";
 import { TimelinePane, LibraryPane } from "./browser";
 import { SettingsPanels, RecordingPanels, Notices } from "./settings";
@@ -108,7 +117,7 @@ import {
 import { useLoadChoices, useHistory, useExample } from "./load-state";
 import { useTrackMenu, TrackMenu, DeckBuffers } from "./track-menu";
 import { LibraryEditor } from "./library-editor";
-import { OpenTrack } from "../track-handle";
+import { OpenDeck, OpenTrack } from "../track-handle";
 import { TrackSharing } from "../share-track";
 
 function soloPlayback(s?: Snapshot) {
@@ -145,9 +154,12 @@ export function App({
   settingsWarning: string;
 }) {
   const trackMenu = useTrackMenu();
+  const canPing = useCanPing();
+  const [paneMenu, setPaneMenu] =
+    useState<Pick<ComponentProps<typeof PaneMenu>, "pane" | "at">>();
   const [s, set] = useState<Snapshot>();
   const collection = useLibrary(s);
-  const { lib: collectionLibrary, library } = collection;
+  const { lib: collectionLibrary, rawLibrary, library } = collection;
   const lib = usePlayableLibrary(collectionLibrary, soloPlayback(s));
   const [reference, linkRecording] = useState<Song>();
   const [tagSelection, reviewTags] = useState<Song[]>([]);
@@ -295,9 +307,18 @@ export function App({
     window.addEventListener("vault-library", refresh);
     return () => window.removeEventListener("vault-library", refresh);
   }, [reload]);
+  useEffect(() => keepLibrary(rawLibrary), [rawLibrary]);
+  // The check reads and compares everything. It can wait for the music.
+  const playing = !!s && s.view.board.decks.some((d) => d.playing);
+  const checked = useRef<Library>(undefined);
   useEffect(() => {
-    libraryForVaultChanged();
-  }, [lib]);
+    if (playing || checked.current === lib) return;
+    const timer = window.setTimeout(() => {
+      checked.current = lib;
+      libraryForVaultChanged();
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [lib, playing]);
   const { quiet, usagePending, askUsage } = useLaunch(
     setup,
     s,
@@ -463,7 +484,7 @@ export function App({
     layout.deckOrder === "custom"
       ? channels
       : deckOrder(channels, layout.mirror, layout.flipRows);
-  const deck = deckColumn({
+  const strip = deckStrips({
     s,
     songs,
     layout,
@@ -478,6 +499,9 @@ export function App({
     editPage,
     showTrackMenu: trackMenu.showTrackMenu,
   });
+  const deck = (i: Side) => (
+    <Strip key={(review?.key || "live") + i} {...strip(i)} />
+  );
 
   const menuItems = {
     File: menus.fileMenu(show, openSettings),
@@ -550,7 +574,6 @@ export function App({
           <>
             <RoomControls
               s={s}
-              songs={songs}
               show={show}
               listener={listener}
               canSimplify={canSimplify}
@@ -638,6 +661,8 @@ export function App({
                 tracks={tracks}
                 put={put}
                 openBeatport={openBeatport}
+                strip={strip}
+                arrange={() => preferences("Decks")}
               />
               <main
                 className={deskClasses(
@@ -652,7 +677,14 @@ export function App({
                 data-decks={shownCount}
                 data-development={developmentBuild() || undefined}
                 style={style}
-                onContextMenu={(event) => configurePane(event, preferences)}
+                onContextMenu={(event) =>
+                  strokeMenu(event) ||
+                  configurePane(event, (pane) =>
+                    canPing
+                      ? setPaneMenu({ pane, at: here(event) })
+                      : preferences(pane),
+                  )
+                }
               >
                 <DeckHints />
                 <Workspace
@@ -686,6 +718,11 @@ export function App({
                       />
                       {canEditTracks && (
                         <Assistant
+                          settings={() =>
+                            openSetting(
+                              settingRows.find((x) => x.key === "assistant")!,
+                            )
+                          }
                           s={s}
                           lib={lib}
                           shown={shown}
@@ -870,6 +907,14 @@ export function App({
               </main>
             </SnapLines>
             {joined && <RoomPointers room={joined} />}
+            <OwnPings room={joined} />
+            {paneMenu && (
+              <PaneMenu
+                {...paneMenu}
+                close={() => setPaneMenu(undefined)}
+                arrange={() => preferences(paneMenu.pane)}
+              />
+            )}
             {joined && (
               <RoomMessages room={joined} decks={s.view.board.decks} />
             )}
@@ -901,9 +946,11 @@ export function App({
                 <OpenTrack.Provider
                   value={canEditTracks ? trackMenu.showTrackMenu : null}
                 >
-                  <TrackSharing room={s.room} enabled={canEditTracks}>
-                    <LibraryNotes>{desk}</LibraryNotes>
-                  </TrackSharing>
+                  <OpenDeck.Provider value={trackMenu.showTrackMenu}>
+                    <TrackSharing room={s.room} enabled={canEditTracks}>
+                      <LibraryNotes>{desk}</LibraryNotes>
+                    </TrackSharing>
+                  </OpenDeck.Provider>
                 </OpenTrack.Provider>
               </DeckCueHost>
             </PlacementHost>

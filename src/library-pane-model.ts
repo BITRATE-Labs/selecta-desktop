@@ -28,6 +28,7 @@ import { OpenBeatport, useFollowPlaylist, useReadFirst } from "./beatport";
 import { useMusicPriority } from "./music-folders";
 import type { Folds, WalkSources } from "./source-window";
 import { historyKey, useHistorySource } from "./history-library";
+import { useMixSource } from "./mix-list";
 import { exactId, selectedEpoch } from "./rekordbox";
 import { doubles } from "./demo-library";
 import type { Sort, Point } from "./crate";
@@ -196,7 +197,7 @@ function usePaneSettings({
   const pick = useCallback(
     (source: string) =>
       update({
-        ...((source === "hidden" || source === "favorites") && {
+        ...(["hidden", "favorites", "mixes"].includes(source) && {
           ...clearBrowseFilters,
           search: "",
         }),
@@ -206,6 +207,7 @@ function usePaneSettings({
         sort: {
           by:
             source === "recommended" ||
+            source === "mixes" ||
             source.startsWith("mine-") ||
             historyKey(source) ||
             catalog.byList.has(source) ||
@@ -249,7 +251,9 @@ function hasSource({ lib, catalog }: PanelProps, p: Shelf, computer: boolean) {
     p.source.startsWith("room:") ||
     historyKey(p.source) ||
     catalog.byList.has(p.source) ||
-    ["all", "local", "recommended", "favorites", "hidden"].includes(p.source) ||
+    ["all", "local", "recommended", "favorites", "mixes", "hidden"].includes(
+      p.source,
+    ) ||
     (p.source === "beatport" && !!lib.beatport?.tracks.length) ||
     (p.source === "demo" && lib.demos.length > 0) ||
     catalog.hasSource(p.source) ||
@@ -322,7 +326,8 @@ function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
     p.source,
   );
   const history = useHistorySource(p.source, catalog.items);
-  const listed = remote ?? machine ?? vault ?? personal ?? history;
+  const mixes = useMixSource(p.source, catalog.items);
+  const listed = remote ?? machine ?? vault ?? personal ?? history ?? mixes;
   const keys = useMemo(
     () => (listed ? keysIn(listed.tracks, camelot) : localKeys),
     [listed, camelot, localKeys],
@@ -904,7 +909,12 @@ export function usePane(props: PanelProps) {
     tracks.rows,
     index,
   );
-  const columns = useColumns(settings.p, tree, source.playlistNotes);
+  const columns = useColumns(
+    settings.p,
+    tree,
+    source.playlistNotes,
+    source.source === "mixes",
+  );
   return { props, settings, source, tracks, menu, index, tree, walk, columns };
 }
 export type PaneView = ReturnType<typeof usePane>;
