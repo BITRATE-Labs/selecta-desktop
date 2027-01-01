@@ -95,6 +95,7 @@ impl Arriving {
             peaks: vec![],
             audio: None,
             grid: None,
+            match_gain: None,
         };
         let page = media::valid(bytes, &spec)?;
         ensure!(page == expected, "The other computer sent the wrong page");
@@ -503,6 +504,45 @@ mod tests {
             (decks[0].pos - decks[1].pos).rem_euclid(2. * PAGE as f64),
             0.
         );
+    }
+
+    #[test]
+    fn a_start_that_waits_for_its_beat_can_be_taken_back() {
+        let whole = Arc::new(noise());
+        let mut desk = Desk::new(|lib| lib.remember(whole.clone()));
+        desk.step(2);
+        let mut copy = Change::select(1, ID, Marks::default(), 0);
+        copy.load.sync = true;
+        copy.has_grid = Some(true);
+        desk.session.request(copy).unwrap();
+        desk.step(2);
+        desk.act(Op::Play, 0.);
+        desk.step(7);
+        let play = desk.session.change(1, Op::Play, 0.);
+        desk.session.request(play).unwrap();
+        desk.step(1);
+        let sounding = |desk: &Desk| desk.session.live.lock().mix.board.decks;
+        assert!(desk.session.planned().decks[1].playing && !sounding(&desk)[1].playing);
+        let d = desk.session.planned().decks[1];
+        let press = DeckPress {
+            action: Transport::Stop { sampler: false },
+            decks: vec![(1, d.id, d.rev)],
+            input: InputSource::Mouse,
+        };
+        desk.session.transport(press).unwrap();
+        desk.step(1);
+        assert!(!desk.session.planned().decks[1].playing, "at once");
+        let before = sounding(&desk)[0].pos;
+        desk.step(100);
+        let decks = sounding(&desk);
+        assert_eq!((decks[1].starts, decks[1].pos), (0, 0.));
+        assert_eq!(decks[0].pos - before, 48000., "the other deck plays on");
+        // And a later press starts it as usual.
+        let play = desk.session.change(1, Op::Play, 0.);
+        desk.session.request(play).unwrap();
+        desk.step(100);
+        let decks = sounding(&desk);
+        assert!(decks[1].playing && decks[1].starts == 1 && decks[1].follows(1));
     }
 
     #[test]

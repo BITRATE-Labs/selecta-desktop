@@ -1,7 +1,7 @@
 //! Simulated room time from publication, excluding decode, UI and rendering.
 //! FRIEND's requests or receipts take 80 ms. OWNER is local to the clock.
 use super::*;
-use selecta_engine::mix::Alignment;
+use selecta_engine::mix::{Alignment, InputSource, OverviewSnap};
 
 const CUE: usize = 8 * PAGE;
 const ENTRY: usize = 36 * PAGE;
@@ -229,6 +229,76 @@ fn align(c: &mut Clock) -> Result<()> {
             card: None,
         },
     )
+}
+
+#[test]
+fn a_click_on_a_place_works_when_the_load_starts_the_deck_first() -> Result<()> {
+    let (mut c, _) = rolling()?;
+    let key = select(&mut c, OWNER, 1, 91)?;
+    publish(&mut c, key, 0..48)?;
+    act(&mut c, OWNER, 1, Op::Sync, 2.)?;
+    let stopped = c.board.decks[1];
+    let playing = c.board.decks[0];
+    let go = |c: &mut Clock, at: usize, click: bool, input: InputSource| {
+        let mut m = Change::new(1, Op::AlignPoint, at as f64).on(&stopped);
+        m.align = Some(Alignment {
+            leader: 0,
+            id: playing.id,
+            rev: playing.rev,
+            at: TO_DROP as f64,
+        });
+        m.input = input;
+        m.mute_on_load = !click;
+        m.overview_snap = click.then_some(OverviewSnap::Paused);
+        c.command(
+            OWNER,
+            Msg::Action {
+                ticket: c.participants[&OWNER].ticket + 1,
+                m: Box::new(m),
+                card: None,
+            },
+        )
+    };
+    go(&mut c, TO_DROP + 4 * PAGE, false, InputSource::Unknown)?;
+    assert!(c.board.decks[1].playing && c.board.decks[1].fader == 0.);
+    let before = c.board;
+    // The assistant may only start a deck that is still stopped.
+    assert!(go(&mut c, TO_DROP + 20 * PAGE, true, InputSource::Unknown).is_err());
+    go(&mut c, TO_DROP + 20 * PAGE, true, InputSource::Mouse)?;
+    let d = c.board.decks[1];
+    assert!(d.playing && d.fader == 0. && d.starts == 1);
+    assert_eq!(d.pos, before.decks[1].pos + (16 * PAGE) as f64);
+    // Every version that is in the room can repeat the move.
+    let event = &c.journal.back().unwrap().event;
+    let recorded = event.change.overview_snap;
+    assert_eq!(recorded, Some(OverviewSnap::Playing));
+    Ok(())
+}
+
+#[test]
+fn a_confirmed_load_goes_on_when_the_old_track_ends_first() -> Result<()> {
+    let (mut c, _) = rolling()?;
+    let old = c.board.decks[0];
+    c.advance(old.length as u64)?;
+    assert!(!c.board.decks[0].playing);
+    let id = Id([91; 32]);
+    let mut m = Change::select(0, id, Marks::default(), old.rev + 1);
+    m.replace_before = Some(old.rev);
+    let card = Card {
+        id,
+        frames: 48 * PAGE,
+        ..Card::default()
+    };
+    c.command(
+        OWNER,
+        Msg::Action {
+            ticket: c.participants[&OWNER].ticket + 1,
+            m: Box::new(m),
+            card: Some(Box::new(card)),
+        },
+    )?;
+    assert_eq!(c.board.decks[0].id, id);
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -509,5 +579,46 @@ fn a_superseded_preview_cannot_prepare_the_next_track() -> Result<()> {
     let times = start(&mut c, &mut mail, new)?;
     eprintln!("Switched preview after 40 ms: {times:?}");
     assert_eq!(c.board.decks[1].id, Id([92; 32]));
+    Ok(())
+}
+
+#[test]
+fn a_closed_fader_rises_only_in_a_silent_room_and_every_engine_agrees() -> Result<()> {
+    let mut c = room();
+    for (who, side, stamp) in [(OWNER, 0, 41), (FRIEND, 1, 42)] {
+        let key = select(&mut c, who, side, stamp)?;
+        publish(&mut c, key, 0..12)?;
+    }
+    act(&mut c, FRIEND, 1, Op::Fader, 0.)?;
+    let key = select(&mut c, FRIEND, 1, 43)?;
+    publish(&mut c, key, 0..12)?;
+    let start = |c: &mut Clock| {
+        let mut m = Change::new(1, Op::Play, 0.).on(&c.board.decks[1]);
+        m.solo_fader = true;
+        let ticket = c.participants[&FRIEND].ticket + 1;
+        c.command(
+            FRIEND,
+            Msg::Action {
+                m: Box::new(m),
+                card: None,
+                ticket,
+            },
+        )
+    };
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    start(&mut c)?;
+    assert!(c.board.decks[1].playing && c.board.decks[1].fader == 0.);
+    act(&mut c, FRIEND, 1, Op::Pause, 0.)?;
+    act(&mut c, OWNER, 0, Op::Pause, 0.)?;
+    let mut peer = c.board;
+    start(&mut c)?;
+    assert_eq!(c.board.decks[1].fader, 1.);
+    // The move travels as sent. A peer that replays it gets the same mix.
+    let last = c.journal.back().unwrap().event;
+    peer.apply(
+        last.who,
+        serde_json::from_value(serde_json::to_value(last.change)?)?,
+    )?;
+    assert_eq!(peer, last.board);
     Ok(())
 }

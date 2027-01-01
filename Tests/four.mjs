@@ -5,12 +5,12 @@ import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { logText } from "./take-log.mjs";
 const [crate, dir, actor = "solo"] = process.argv.slice(2);
 const db = (p) => fs.readFileSync(path.join(dir, p));
 const meta = JSON.parse(db("take.json"));
 const lines = (p) =>
-  db(p)
-    .toString()
+  logText(path.join(dir, p))
     .trim()
     .split(/\r?\n/)
     .map((s) => JSON.parse(s));

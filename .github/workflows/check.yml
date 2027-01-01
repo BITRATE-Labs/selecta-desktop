@@ -40,6 +40,12 @@ jobs:
         run: node Tests/deck-constraints-view.mjs
       - name: Check load protection and controller selection
         run: node Tests/replace-load-view.mjs
+      - name: Check that every icon has words or a hint
+        run: node Tests/icon-hints-view.mjs
+      - name: Keep the waveforms readable
+        run: node Tests/wave-size-view.mjs
+      - name: Keep the moving lines off the window's layout
+        run: node Tests/window-work-view.mjs
       - name: Check session history across room changes
         run: node Tests/room-history-view.mjs
       - name: Fetch the approved browser Vault worker

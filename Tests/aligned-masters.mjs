@@ -5,6 +5,7 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { logText } from "./take-log.mjs";
 
 const sampleRate = 48000;
 const bodyFrames = 20 * 60 * sampleRate;
@@ -44,8 +45,7 @@ function take(root, actor) {
     assert.equal(header.toString("ascii", 60, 64), "data");
     const frames = header.readUInt32LE(64) / 8;
     assert.equal(fs.fstatSync(fd).size, 68 + frames * 8);
-    const first = fs
-      .readFileSync(path.join(dir, "moves.jsonl"), "utf8")
+    const first = logText(path.join(dir, "moves.jsonl"))
       .trim()
       .split(/\r?\n/)
       .map((s) => JSON.parse(s))

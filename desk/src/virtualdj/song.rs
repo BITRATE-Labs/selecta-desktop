@@ -123,14 +123,14 @@ fn cue(point: &Fields, runs: &[(f64, f64)], seconds: Option<f64>) -> Option<Cue>
         slot,
         kind: kind.into(),
         art: rgb(get(point, "Color")).and_then(|rgb| {
-            Some(CueStyle {
-                ink: Ink::Custom(crate::Rgb::try_from(format!("#{rgb:06x}")).ok()?),
-                icon: if end.is_some() {
+            Some(CueStyle::new(
+                Ink::Custom(crate::Rgb::try_from(format!("#{rgb:06x}")).ok()?),
+                if end.is_some() {
                     Symbol::Loop
                 } else {
                     Symbol::Mark
                 },
-            })
+            ))
         }),
         ..Default::default()
     })

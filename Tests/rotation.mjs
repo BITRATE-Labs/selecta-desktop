@@ -5,14 +5,18 @@ import path from "node:path";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
 import { createInterface } from "node:readline";
+import { createGunzip } from "node:zlib";
 import { startLines } from "./start-lines.mjs";
+import { logText } from "./take-log.mjs";
 const [crate, take, role, bars, mode = "manual"] = process.argv.slice(2);
 const read = (f) => fs.readFileSync(path.join(take, f));
-const rows = (f) =>
-  createInterface({
-    input: fs.createReadStream(path.join(take, f)),
-    crlfDelay: Infinity,
-  });
+const rows = (f) => {
+  const file = path.join(take, f + ".gz");
+  const input = fs.existsSync(file)
+    ? fs.createReadStream(file).pipe(createGunzip())
+    : fs.createReadStream(path.join(take, f));
+  return createInterface({ input, crlfDelay: Infinity });
+};
 const songs = JSON.parse(fs.readFileSync(path.join(crate, "crate.json")));
 const hz = 48000,
   bar = (hz * 240) / 174;
@@ -45,8 +49,7 @@ const output = new Float32Array(
   (wav.length - start) / 4,
 );
 assert.equal(output.length, meta.frames * 2);
-const events = read("moves.jsonl")
-  .toString()
+const events = logText(path.join(take, "moves.jsonl"))
   .trim()
   .split(/\r?\n/)
   .map((line) => JSON.parse(line));

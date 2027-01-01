@@ -1,5 +1,5 @@
 //! Refresh material is scoped to the Windows user and the client ID.
-//! A portable profile and a rehearsal never persist a grant.
+//! A rehearsal never persists a grant.
 use super::*;
 fn dpapi(input: &[u8], client: &str, seal: bool) -> Result<Zeroizing<Vec<u8>>> {
     let context = format!("selecta-desktop/beatport/v1/{client}");

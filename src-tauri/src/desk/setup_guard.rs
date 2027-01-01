@@ -1,7 +1,6 @@
 //! Switching profiles and updating both close this desk. Check twice since
 //! a controller or remote client can start work after the first request.
 use super::*;
-use crate::updates::Restart;
 use std::time::Duration;
 
 const BUSY: &str = "Selecta is busy. Try again in a moment.";
@@ -13,11 +12,11 @@ impl Desk {
             !self.updates.restarting(),
             "Finish updating Selecta before switching profiles."
         );
-        self.restart_mode(None).map(drop)
+        self.restart_mode(false).map(drop)
     }
 
-    pub(super) fn restart_mode(&self, update: Option<&Restart>) -> Result<MutexGuard<'_, Mode>> {
-        self.check_restart_work()?;
+    pub(super) fn restart_mode(&self, updating: bool) -> Result<MutexGuard<'_, Mode>> {
+        self.check_restart_work(updating)?;
         let mode = self.mode.try_lock_for(WAIT).context(BUSY)?;
         let Mode::Active(session) = &*mode else {
             bail!("Return to the decks first.")
@@ -29,7 +28,7 @@ impl Desk {
         {
             let status = session.status.lock();
             ensure!(
-                status.role == Actor::Solo && (update.is_none() || status.group.is_none()),
+                status.role == Actor::Solo && (!updating || status.group.is_none()),
                 "Leave the room first."
             );
         }
@@ -37,8 +36,8 @@ impl Desk {
         // Use the same lock order as Go live. A failed transport can leave
         // its audio tap in place until the window next reads its status.
         let direct = self.direct.try_lock_for(WAIT).context(BUSY)?;
-        let failed = update.is_none() && direct.as_ref().is_some_and(direct::Active::failed);
-        ensure!(direct.is_none() || failed, "Stop the VRCDN stream first.");
+        let failed = !updating && direct.as_ref().is_some_and(direct::Active::failed);
+        ensure!(direct.is_none() || failed, "Stop the stream first.");
         ensure!(
             !self
                 .stage
@@ -48,7 +47,7 @@ impl Desk {
                 .is_some_and(stage::Link::sending_output),
             "Stop Spout or disconnect the Visuals viewer first."
         );
-        let board = check_audio(&session.live.lock(), failed, update)?;
+        let board = check_audio(&session.live.lock(), failed)?;
         self.check_profile_loads(session, &board)?;
         Ok(mode)
     }
@@ -78,7 +77,7 @@ impl Desk {
         Ok(())
     }
 
-    fn check_restart_work(&self) -> Result<()> {
+    fn check_restart_work(&self, updating: bool) -> Result<()> {
         ensure!(
             !selecta_room::stage::keeping_time_for_others() && !session::previous_clock(&self.root),
             "This computer is keeping a room in time. Wait for the room to end first."
@@ -101,12 +100,20 @@ impl Desk {
             !self.beatport_downloads_pending(),
             "Finish or cancel your Beatport downloads first."
         );
+        // The account syncs in the background. An update closes Selecta as the
+        // DJ would, which stops this work. Saved transfers go on at the next
+        // launch.
+        let transfers = {
+            let vault = self.vault.lock();
+            if updating {
+                vault.unsaved()
+            } else {
+                vault.unfinished()
+            }
+        };
+        ensure!(!transfers, "Finish or cancel your cloud transfers first.");
         ensure!(
-            !self.vault.lock().unfinished(),
-            "Finish or cancel your cloud transfers first."
-        );
-        ensure!(
-            self.account_work.try_write_for(WAIT).is_some(),
+            updating || self.account_work.try_write_for(WAIT).is_some(),
             "Wait for the account request to finish."
         );
         ensure!(
@@ -117,32 +124,22 @@ impl Desk {
     }
 }
 
-fn check_audio(live: &Live, failed_stream: bool, update: Option<&Restart>) -> Result<Board> {
+fn check_audio(live: &Live, failed_stream: bool) -> Result<Board> {
     ensure!(live.master_send.is_none(), "Disconnect OBS audio first.");
     ensure!(
         live.stream_send.is_none() || failed_stream,
-        "Stop the VRCDN stream first."
+        "Stop the stream first."
     );
     // Check the next queued board too. A controller press may be accepted
     // before the audio thread has played its first sample.
     let planned = live.mix.forecast().2;
-    if let Some(intent) = update {
-        ensure!(
-            intent.covers(live),
-            "The session changed. Review the update again."
-        );
-    } else {
-        ensure!(
-            live.recorder.is_none(),
-            "Stop recording before switching profiles."
-        );
-        ensure!(
-            live.idle_for_preview()
-                && planned.sampler.mask == 0
-                && planned.decks.iter().all(|d| !d.playing && !d.jog.moving()),
-            "Stop playback before switching profiles."
-        );
-    }
+    ensure!(live.recorder.is_none(), "Stop the recording first.");
+    ensure!(
+        live.idle_for_preview()
+            && planned.sampler.mask == 0
+            && planned.decks.iter().all(|d| !d.playing && !d.jog.moving()),
+        "Stop the playback first."
+    );
     ensure!(
         live.clip.reader().strong_count() == 0
             && live
@@ -238,19 +235,19 @@ mod tests {
         let (tx, _rx) = crossbeam_channel::bounded(1);
         live.master_send = Some(MasterSend::new(tx, Default::default()));
         assert!(
-            check_audio(&live, false, None)
+            check_audio(&live, false)
                 .unwrap_err()
                 .to_string()
                 .contains("OBS")
         );
         live.stream_send = live.master_send.take().map(Box::new);
         assert!(
-            check_audio(&live, false, None)
+            check_audio(&live, false)
                 .unwrap_err()
                 .to_string()
-                .contains("VRCDN")
+                .contains("Stop the stream")
         );
-        check_audio(&live, true, None).map(drop)
+        check_audio(&live, true).map(drop)
     }
 
     #[test]
@@ -324,6 +321,7 @@ mod tests {
         drop(writer);
         let account = desk.account_work.read();
         blocked(&desk, "account");
+        drop(desk.restart_mode(true)?);
         drop(account);
         desk.native.pending.lock()[2] = Some(19);
         blocked(&desk, "track to load");

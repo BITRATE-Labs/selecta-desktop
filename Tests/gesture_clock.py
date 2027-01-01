@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 from action_clock import difference
+from take_log import log_rows
 
 
 def diagnose(
@@ -48,10 +49,7 @@ def diagnose(
     }
     for role, case in reports.items():
         take = folder / role / "Takes" / case["take"]
-        rows = [
-            json.loads(s)
-            for s in (take / "moves.jsonl").read_text(encoding="utf8").splitlines()
-        ]
+        rows = log_rows(take / "moves.jsonl")
         first = next(
             row["at"]
             for row in rows

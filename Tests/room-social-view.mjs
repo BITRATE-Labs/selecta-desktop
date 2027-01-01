@@ -24,7 +24,7 @@ try {
       `
     {
     const alone=ask.has("solo");
-    const me={member:"self",configured:true,vault:true,lab:false,stays:true,
+    const me={member:"self",configured:true,vault:true,lab:false,
        scopes:["friends:read","friends:write","vault:read","vault:write","library:read"]};
     const offered="a".repeat(48);
     const id="0000000001".padEnd(64,"1");

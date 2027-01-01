@@ -30,7 +30,7 @@ fn az_ports_round_trip_and_never_request_ddj_state() {
         assert_eq!(super::Model::detect(name), None);
     }
     assert_eq!(XdjAz.decks(), 4);
-    assert_eq!(XdjAz.state_request(), None);
+    assert!(XdjAz.state_request().is_empty());
     let model = serde_json::to_string(&XdjAz).unwrap();
     assert_eq!(model, "\"XDJ-AZ\"");
     assert_eq!(serde_json::from_str::<super::Model>(&model).unwrap(), XdjAz);

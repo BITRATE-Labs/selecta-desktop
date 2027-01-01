@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 from pressure import check_load, under_load
 from room_lab import digest, pcm, read, run_desktops, same_audio, source
+from take_log import log_rows
 
 
 def beats(channel, rate):
@@ -84,7 +85,7 @@ def inspect(home, r, side, *, read_master=pcm, read_device=Path.read_bytes):
     assert not (folder / "output-holds.json").exists()
     master = read_master(folder / "master.wav")
     at = read(folder / "room.json")["origin"]
-    events = [json.loads(s) for s in (folder / "moves.jsonl").read_text().splitlines()]
+    events = log_rows(folder / "moves.jsonl")
 
     def event(i, op):
         matches = [

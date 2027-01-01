@@ -30,6 +30,7 @@ import {
 import { drawDeck, drawWaveform, mirrorTracks } from "./stage-decks";
 import { performanceView } from "./stage-show";
 import { drawRoomCode } from "./stream-layout";
+import { drawDjs } from "./dj-board";
 
 /** One deck as the page sees it this frame. */
 export type DeckView = {
@@ -58,6 +59,8 @@ export type DeckView = {
   heard: boolean;
   /** Currently playing through both the channel and master. */
   onAir?: boolean;
+  /** How far its waveform is faded in, 0..1. */
+  lane?: number;
   /** Halo, smoothed 0..1 with a slow release. */
   glow: number;
   /** Post-fader level, smoothed (attack ~60 ms, release ~350 ms). */
@@ -86,12 +89,12 @@ export type Scene = {
   /** Separate GPU history for surfaces drawn in the same browser document. */
   shaderScope?: object;
   performance?: PreviewPerformance;
-  /** Private embedded monitors only. Program keeps full waveform detail. */
-  monitorScale?: number;
   frame?: Anchor;
   t: number;
   /** Decks the app reports; zones past this draw a placeholder. */
   count: number;
+  /** Waveform lanes: the decks the DJ has in view. */
+  lanes?: number;
   deck: (zone: Zone) => DeckView | undefined;
   background?: HTMLCanvasElement;
   /** Leave out the layout's background colour. */
@@ -259,6 +262,7 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
                 w,
                 h,
                 layout,
+                scale,
               ),
         scale,
       );
@@ -290,10 +294,13 @@ function content(
   w: number,
   h: number,
   layout: Layout,
+  scale: number,
 ) {
   switch (zone.content) {
+    case "djs":
+      return drawDjs(ctx, zone, w, h, scale);
     case "starting-soon":
-      return startingSoon(ctx, w, h);
+      return startingSoon(ctx, w, h, zone.text);
     case "last-track":
       return lastTrackTicker(ctx, w, h, s.t, s.lastTrack, zone);
     case "room-code":
