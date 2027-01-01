@@ -151,7 +151,12 @@ function usePicture(id: string, size: CoverRequest["size"], skip = false) {
     };
   }, [target, epoch, size, key, skip, row, edition]);
   if (skip) return null;
-  return image?.key === key ? image.url : covers.peek(params);
+  if (image?.key === key) return image.url;
+  // The browser's small picture is here before the deck's own.
+  return (
+    covers.peek(params) ??
+    (size === "deck" ? covers.peek(request(target, "list")) : undefined)
+  );
 }
 
 export function Cover({ id }: { id: string }) {

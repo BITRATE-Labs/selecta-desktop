@@ -1,4 +1,5 @@
 import { blocked } from "../control-choices";
+import { pressAll } from "../play-press";
 import { useAutoMix } from "../use-auto-mix";
 import {
   sides,
@@ -90,21 +91,22 @@ export function mixerCommands(
         return [];
       return [[side, id, rev]];
     });
-    if (decks.length || sampler)
-      void issue("stop_all", { decks, sampler, unload });
+    if (!decks.length && !sampler) return;
+    const done = issue("stop_all", { decks, sampler, unload });
+    const stopped = decks.map(([side]) => side as Side);
+    pressAll(s, stopped, false, done);
   }
   const playAll =
     s && !s.review && sides.some((i) => paused(s, i))
       ? () => {
-          const decks = sides
-            .filter((i) => paused(s, i))
-            .map((i) => {
-              const d = s.view.board.decks[i];
-              return [i, d.id, d.rev];
-            });
+          const start = sides.filter((i) => paused(s, i));
+          const decks = start.map((i) => {
+            const d = s.view.board.decks[i];
+            return [i, d.id, d.rev];
+          });
           if (!decks.length) return;
           if (autoMix.on) autoMix.toggle();
-          void issue("play_all", { decks });
+          pressAll(s, start, true, issue("play_all", { decks }));
         }
       : undefined;
   return { phone, cue, bass, playAll, stopAll };

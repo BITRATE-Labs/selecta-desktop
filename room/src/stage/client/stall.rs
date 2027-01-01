@@ -173,6 +173,7 @@ impl Room {
                 peaks: media::overview(&clip),
                 audio: None,
                 grid: None,
+                match_gain: None,
             })),
         ));
         for i in 0..clip.frames().div_ceil(PAGE) {
@@ -276,7 +277,11 @@ impl Room {
     fn matches(&mut self) -> Result<()> {
         let mut l = self.c.live.lock();
         let behind = self.host() - l.mix.frame;
-        assert!(behind < 9000, "{behind} frames behind the room");
+        let usual = RTT * 24 + l.clock.as_ref().unwrap().target;
+        assert!(
+            behind < usual + RoomClock::LATE + 960,
+            "{behind} frames behind the room"
+        );
         assert_eq!(l.mix.seq, self.history.len() as u64, "every move applied");
         assert_eq!(l.mix.late, 0);
         let at = l.mix.frame;
@@ -376,12 +381,15 @@ fn moves_and_a_new_track_that_land_in_a_stall_play_at_their_frames() -> Result<(
 fn a_stall_every_second_never_ends_the_connection() -> Result<()> {
     let mut r = Room::new()?;
     for i in 0..20 {
-        r.fader(if i % 2 == 0 { 0.6 } else { 1. });
+        // These are heard now. A larger step in one move is a click itself.
+        r.fader(if i % 2 == 0 { 0.98 } else { 1. });
         r.run(1000, |t| t >= 200, |_| true)?;
     }
     r.run(1500, |_| true, |_| true)?;
-    assert_eq!(r.gaps.len(), 20, "{:?} ms", r.gaps);
-    assert!(r.gaps.iter().all(|ms| *ms < 200) && r.step < CLICK);
+    // The first leaves the music a little later, which covers the others.
+    assert_eq!(r.gaps.len(), 1, "{:?} ms", r.gaps);
+    assert!(r.gaps[0] < 200 && r.step < CLICK);
+    assert_eq!(r.c.live.lock().clock.as_ref().unwrap().recovered, 0);
     r.matches()
 }
 
@@ -396,6 +404,248 @@ fn a_stopped_sound_device_is_caught_up_with() -> Result<()> {
         assert!(r.gaps.is_empty() && r.step < CLICK, "{}", r.step);
         r.matches()?;
     }
+    Ok(())
+}
+
+// On a busy computer a device took no sound for 60 to 260 ms, and the music
+// jumped ahead by as much. It goes on where it was, and is back in time later.
+#[test]
+fn a_short_stop_of_the_sound_device_leaves_no_music_out() -> Result<()> {
+    for ms in [60, 140, 260] {
+        let mut r = Room::new()?;
+        let clock = |r: &Room| {
+            let l = r.c.live.lock();
+            let clock = l.clock.as_ref().unwrap();
+            (clock.recovered, clock.gaps, l.mix.frame, clock.ratio())
+        };
+        let before = clock(&r);
+        r.run(ms + 1500, |_| true, |t| t >= ms)?;
+        let after = clock(&r);
+        assert_eq!((after.0, after.1), (before.0, before.1), "{ms} ms");
+        let missed = (ms + 1500) * 48 - (after.2 - before.2);
+        assert!(missed.abs_diff(ms * 48) <= 480, "{missed} frames later");
+        assert!(after.3 > 1.0001 || ms == 60, "{}", after.3);
+        assert!(r.gaps.is_empty() && r.step < CLICK, "{}", r.step);
+        r.matches()?;
+    }
+    Ok(())
+}
+
+// The clock no longer stops a deck for one late DJ. That DJ's own computer is
+// silent where the sound is missing, and goes on with the room after it.
+#[test]
+fn sound_that_comes_too_late_is_a_gap_and_the_mix_goes_on() -> Result<()> {
+    let mut r = Room::new()?;
+    r.fader(0.);
+    r.track(1, 2, 97.);
+    let late = |w: &(u64, Wire)| match &w.1 {
+        Wire::Page(b) => (8..12).contains(&media::inspect(b).unwrap().1),
+        Wire::Msg(_) => false,
+    };
+    let (held, wire) = std::mem::take(&mut r.wire).into_iter().partition(late);
+    r.wire = wire;
+    r.run(2500, |_| true, |_| true)?;
+    let held: VecDeque<_> = held;
+    assert_eq!(held.len(), 4);
+    r.wire.extend(held.into_iter().map(|w| (r.ms, w.1)));
+    r.run(1500, |_| true, |_| true)?;
+    // From the third second until the pages came, half a second later.
+    assert_eq!(r.gaps.len(), 1, "{:?} ms", r.gaps);
+    println!("gap {:?} ms, step {}", r.gaps, r.step);
+    assert!(r.c.live.lock().mix.board.decks[1].playing);
+    r.matches()
+}
+
+/// A desktop on another network.
+fn far() -> Result<Room> {
+    let mut r = Room::playing()?;
+    r.c.far = true;
+    r.join()?;
+    r.run(1000, |_| true, |_| true)?;
+    r.gaps.clear();
+    r.step = 0.;
+    Ok(r)
+}
+
+// Links that stop at random, a device that does too, and moves, scratches and
+// a hand on the record in between. The mix is always the room's in the end.
+#[test]
+fn a_rough_evening_ends_with_the_rooms_mix() -> Result<()> {
+    use selecta_engine::take::{History, Recorder};
+    let (mut corrected, mut loud) = (0, 0f32);
+    for seed in 1..=6u64 {
+        let mut r = far()?;
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("take");
+        {
+            let mut l = r.c.live.lock();
+            let rec = Recorder::start(root.clone(), true, true, Actor::Dj(2), &l.mix)?;
+            l.recorder = Some(rec);
+        }
+        let mut x = seed * 7919;
+        let mut dice = |n: u64| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (x >> 33) % n
+        };
+        for _ in 0..60 {
+            let at = r.host();
+            r.advance(at);
+            let who = r.board.decks[0].owner.unwrap_or(Actor::Solo);
+            let (op, v) = match dice(9) {
+                0 => (Op::Touch, 1.),
+                1 | 2 => (Op::Wheel, dice(900) as f64 - 450.5),
+                3 => (Op::Touch, 0.),
+                4 => (Op::LetGo, 0.),
+                5 => (Op::Pitch, dice(5) as f64 - 2.),
+                6 => (Op::Low, 0.5 + dice(10) as f64 / 20.),
+                _ => (Op::Fader, 0.7 + dice(10) as f64 / 40.),
+            };
+            let mut m = Change::new(0, op, v).on(&r.board.decks[0]);
+            m.jog_breaks_sync = (op == Op::Wheel).then_some(false);
+            let mut board = r.board;
+            if board.apply(who, m).is_ok() {
+                r.board = board;
+                r.commit(m, at);
+            }
+            let (dead, stopped) = (dice(3) * dice(400), dice(4) / 3 * dice(200));
+            r.run(dead + 20 + dice(200), |t| t >= dead, |t| t >= stopped)?;
+        }
+        r.run(2500, |_| true, |_| true)?;
+        let mut l = r.c.live.lock();
+        assert_eq!(l.mix.seq, r.history.len() as u64, "seed {seed}");
+        let (sure, board) = (l.mix.frame, l.mix.board);
+        let rec = l.recorder.take().unwrap();
+        drop(l);
+        // The replay opens, has every move, and ends where the room did.
+        rec.close()?;
+        let take = History::open(&root)?;
+        let mut player = Mixer::default();
+        for event in take.events {
+            let clips = std::array::from_fn(|i| (i == 0).then(|| r.c.clips[&1].clone()));
+            ahead::advance(&mut player, event.at);
+            player.install(Prepared { event, clips });
+        }
+        ahead::advance(&mut player, take.info.frames);
+        let (last, room) = (player.board.decks[0], board.decks[0]);
+        assert!(
+            (last.pos - room.pos).abs() < 1e-6,
+            "{seed}: {last:?} {room:?}"
+        );
+        assert_eq!((last.fader, last.low), (room.fader, room.low), "{seed}");
+        let mut host = rejoin::Warm::new(r.history.clone(), sure);
+        ensure!(host.step(u64::MAX, &r.c.clips)?);
+        let mut l = r.c.live.lock();
+        l.clock.as_mut().unwrap().through = sure + 9_600;
+        let (mut a, mut b) = ([Output::default(); 96], [Output::default(); 96]);
+        for _ in 0..40 {
+            l.render(&mut a);
+            host.mix.render(&mut b);
+            for (x, y) in a.iter().zip(&b) {
+                assert_eq!(x.master, y.master, "seed {seed}");
+                loud = loud.max(x.master[0].abs());
+            }
+        }
+        drop(l);
+        corrected += r.c.ahead.corrected;
+    }
+    assert!(corrected > 50 && loud > 0.05, "{corrected} {loud}");
+    Ok(())
+}
+
+// The room's messages stop for a while. Its decks play on here too, as they
+// do in the room, and nothing is left out or played twice.
+#[test]
+fn a_far_desk_plays_on_through_a_stalled_link() -> Result<()> {
+    for ms in [200, 500, 2500] {
+        let mut r = far()?;
+        r.run(ms + 1500, |t| t >= ms, |_| true)?;
+        assert!(
+            r.gaps.is_empty() && r.step < CLICK,
+            "{:?} {}",
+            r.gaps,
+            r.step
+        );
+        assert_eq!(r.c.ahead.corrected, 0, "nobody moved anything");
+        assert_eq!(r.c.live.lock().clock.as_ref().unwrap().recovered, 0);
+        r.matches()?;
+    }
+    Ok(())
+}
+
+// Moves and a load come after their frame was played. The mix is the room's
+// again, sample for sample, over one 5 ms fade.
+#[test]
+fn late_moves_are_mixed_where_they_belong() -> Result<()> {
+    let mut r = far()?;
+    for i in 0..10u64 {
+        r.fader(0.9 - i as f32 / 100.);
+        r.run(50, |_| false, |_| true)?;
+    }
+    r.track(1, 2, 97.);
+    r.run(100, |_| false, |_| true)?;
+    // More moves wait in the queue while it corrects.
+    for i in 0..40u64 {
+        r.fader(0.8 + i as f32 / 200.);
+        r.run(5, |_| true, |_| true)?;
+    }
+    r.run(2000, |_| true, |_| true)?;
+    assert!(
+        r.gaps.is_empty() && r.step < CLICK,
+        "{:?} {}",
+        r.gaps,
+        r.step
+    );
+    assert!(
+        (1..=4).contains(&r.c.ahead.corrected),
+        "{}",
+        r.c.ahead.corrected
+    );
+    assert!(r.c.live.lock().mix.board.decks[1].playing);
+    r.matches()
+}
+
+// Every message is late for good. The mix still follows.
+#[test]
+fn a_link_that_stays_late_ends_with_the_rooms_mix() -> Result<()> {
+    let mut r = far()?;
+    for i in 0..60u64 {
+        r.fader(0.93 + (i % 14).abs_diff(7) as f32 / 100.);
+        r.run(100, |t| t == 99, |_| true)?;
+    }
+    r.run(1500, |_| true, |_| true)?;
+    assert!(
+        r.gaps.is_empty() && r.step < CLICK,
+        "{:?} {}",
+        r.gaps,
+        r.step
+    );
+    r.matches()
+}
+
+// A connection that ends after playing on takes up the room's mix again, not
+// the guess.
+#[test]
+fn a_far_desk_rejoins_with_the_exact_mix() -> Result<()> {
+    let mut r = far()?;
+    r.run(300, |_| true, |_| true)?;
+    r.fader(0.6);
+    r.run(800, |_| false, |_| true)?;
+    r.c.closed(Err(anyhow::anyhow!("Connection lost")), &mut 0.);
+    r.c.linked();
+    r.join()?;
+    r.run(500, |_| true, |_| true)?;
+    r.matches()
+}
+
+// Playing on is not for ever. A dead link still ends.
+#[test]
+fn a_far_desk_stops_with_a_dead_link() -> Result<()> {
+    let mut r = far()?;
+    let e = r.run(10_000, |_| false, |_| true).unwrap_err();
+    let kind = e.downcast_ref::<InterruptionKind>();
+    assert_eq!(kind, Some(&InterruptionKind::ClockPaused));
+    assert!(r.c.closed(Err(e), &mut 0.).is_some(), "rejoins");
+    assert!(r.c.ahead.frame().is_none());
     Ok(())
 }
 
@@ -449,7 +699,7 @@ fn trouble_that_goes_on_is_logged_while_it_lasts_and_on_leaving() -> Result<()> 
     let mut lines = 0;
     for _ in 0..25 {
         let open = r.c.stall.before;
-        r.run(1000, |t| t >= 200, |_| true)?;
+        r.run(1000, |t| t >= 600, |_| true)?;
         lines += u32::from(r.c.stall.before != open);
     }
     assert_eq!(lines, 2, "one line every ten seconds");

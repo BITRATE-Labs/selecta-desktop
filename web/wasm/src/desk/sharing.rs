@@ -41,7 +41,14 @@ fn valid_preview(data: &str) -> bool {
 }
 
 impl Peer {
-    fn command(&mut self, s: &Session, owner: Actor, action: &str, v: &Value) -> Result<()> {
+    fn command(
+        &mut self,
+        s: &Session,
+        owner: Actor,
+        action: &str,
+        v: &Value,
+        match_loudness: bool,
+    ) -> Result<()> {
         match action {
             "copies" => send(s, owner, self.copies.start(self.revision)),
             "fetch" => send(
@@ -49,7 +56,7 @@ impl Peer {
                 owner,
                 self.fetch(v["key"].as_str().context("Choose a playlist")?)?,
             ),
-            "load" => selecta_desk::request_shared_track(s, owner, v).map(|_| ()),
+            "load" => selecta_desk::request_shared_track(s, owner, v, match_loudness).map(|_| ()),
             "preview" => {
                 let id = field(v, "id")?;
                 send(s, owner, Message::Listen { id })?;
@@ -261,7 +268,12 @@ impl BrowserCrates {
             }
         }
     }
-    pub(super) fn request(&mut self, s: &Session, v: &Value) -> Result<Value> {
+    pub(super) fn request(
+        &mut self,
+        s: &Session,
+        v: &Value,
+        match_loudness: bool,
+    ) -> Result<Value> {
         if v["action"] == "voice" {
             return s.voice_request(v);
         }
@@ -272,7 +284,7 @@ impl BrowserCrates {
             ensure!(v["room"] == self.room, "Room changed");
             let owner = field(v, "owner")?;
             let peer = self.peers.get_mut(&owner).context("DJ disconnected")?;
-            peer.command(s, owner, action, v)?;
+            peer.command(s, owner, action, v, match_loudness)?;
         }
         // A failed command must leave unrelated replies for the next poll.
         let events = self.drain(s);

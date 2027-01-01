@@ -1,160 +1,116 @@
-import { dark, face, fit, ink, type Ctx } from "./stage-canvas";
+import { colorOf, face, fit, ink, type Ctx } from "./stage-canvas";
 import type { DeckView, Scene } from "./stage-draw";
 import { defaultWaveBackground, type Layout, type Zone } from "./stage-layout";
-import { deckInk, nowPlaying } from "./stage-now-playing";
-import { DeckWave, waveBackdrop } from "./stage-wave";
+import { DeckWave, sharpness, waveBackdrop } from "./stage-wave";
 
-// A draft and the two sides of a Take may all use the same layer id.
-// Keep one scroll tile per visible row, released with its parsed layout.
-type Caption = {
-  name: string;
-  font: string;
-  width: number;
+type Names = {
   title: string;
+  artist: string;
+  size: number;
+  room: number;
+  scale: number;
+  /** Where the words end. */
   end: number;
+  picture: OffscreenCanvas;
 };
-type Strip = { query: Zone; waves: DeckWave[]; captions: Caption[] };
+// A draft and the two sides of a Take may all use the same layer id.
+// Each parsed layer has its own strip, released with its layout.
+type Strip = {
+  waves: DeckWave[];
+  query: Zone;
+  rows: (DeckView | undefined)[];
+  names: Names[];
+  /** Lanes the picture has room for. It glides when the DJ adds decks. */
+  room: number;
+  t: number;
+  scale: number;
+  canvas: number;
+};
 const strips = new WeakMap<Zone, Strip>();
 
-function publicWave(d?: DeckView): d is DeckView {
-  return !!(
-    d?.onAir &&
-    d.heard &&
-    d.privateTrack === false &&
-    d.id &&
-    d.length > 0 &&
-    d.bins?.length
-  );
+const visible = (d?: DeckView): d is DeckView =>
+  !!(d?.lane && d.privateTrack === false && d.id && d.length && d.bins?.length);
+
+/** Every deck keeps its own lane, whoever is loudest. */
+function find(zone: Zone, s: Scene, strip: Strip, lanes: number) {
+  const { rows, query } = strip;
+  let some = false;
+  rows.length = lanes;
+  for (let i = 0; i < lanes; i++) {
+    let d: DeckView | undefined;
+    if (zone.waveStyle === "mix") {
+      query.deck = i;
+      d = s.deck(query);
+    } else d = s.deck(zone);
+    rows[i] = visible(d) ? d : undefined;
+    some ||= !!rows[i];
+  }
+  return some;
 }
 
-function sources(zone: Zone, s: Scene, query: Zone) {
-  if (zone.waveStyle !== "mix") {
-    const d = s.deck(zone);
-    return publicWave(d) ? [d] : [];
-  }
-  // Use post-fader levels for membership only. A crossfade mustn't swap lanes.
-  const tracks: DeckView[] = [];
-  for (let i = 0; i < s.count; i++) {
-    query.deck = i;
-    const d = s.deck(query);
-    if (publicWave(d)) tracks.push(d);
-  }
-  if (tracks.length > zone.waveRows) {
-    tracks.sort((a, b) => b.level - a.level);
-    tracks.length = zone.waveRows;
-    tracks.sort((a, b) => a.index - b.index);
-  }
-  return tracks;
+function glide(strip: Strip, lanes: number, t: number, still: boolean) {
+  const dt = Math.max(0, Math.min(200, t - strip.t));
+  strip.t = t;
+  strip.room += (lanes - strip.room) * (1 - Math.exp(-dt / 150));
+  if (still || Math.abs(lanes - strip.room) < 0.005) strip.room = lanes;
+  return strip.room;
 }
 
-// In Stream the waveform rows carry their own credits. The separate
-// Now playing layer above keeps any other audible tracks, including tracks
-// whose waveform hasn't arrived yet.
-export function inlineDecks(layout: Layout, s: Scene) {
-  if (!layout.streamPreset) return [];
-  const wave = layout.zones.find(
-    (z) =>
-      z.id === "Waveform1" &&
-      z.content === "waveform" &&
-      z.waveStyle === "mix" &&
-      !z.bypassed &&
-      z.opacity > 0 &&
-      z.titles !== "never",
-  );
-  return wave ? sources(wave, s, { ...wave }) : [];
-}
-
-function caption(
-  ctx: Ctx,
+/** Title and artist on one line, left of the playhead. Painted once. */
+function namesFor(
   d: DeckView,
-  w: number,
-  h: number,
-  color: string,
-  cache: Caption[],
-  row: number,
-) {
-  const size = Math.min(w * 0.023, h * 0.74);
-  const name = d.title?.trim();
-  if (size < 10 || !name) return;
-  const inset = w * 0.023;
-  const font = face(size, 700);
-  ctx.font = font;
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  let line = cache[row];
-  if (!line || line.name !== name || line.font !== font || line.width !== w) {
-    const title = fit(ctx, name, w * 0.43);
-    const end = inset + ctx.measureText(title).width;
-    line = cache[row] = { name, font, width: w, title, end };
-  }
-  const { title, end } = line;
-  const height = Math.min(h, size * 1.32);
-  ctx.fillStyle = "#060b14df";
-  ctx.beginPath();
-  ctx.roundRect(
-    inset / 4,
-    (h - height) / 2,
-    end + inset / 4,
-    height,
-    height * 0.12,
-  );
-  ctx.fill();
-  ctx.fillStyle = color;
-  ctx.fillRect(inset / 2, (h - size) / 2, inset / 5, size);
-  ctx.fillStyle = ink;
-  ctx.fillText(title, inset, h / 2 + size * 0.07);
-}
-
-function head(ctx: Ctx, w: number, h: number) {
-  const x = w / 2;
-  const bar = Math.max(2, Math.round(w / 213));
-  ctx.fillStyle = dark;
-  ctx.fillRect(x - bar, 0, 2 * bar, h);
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(x - bar / 2, 0, bar, h);
-  const point = Math.min(h * 0.18, 2.1 * bar);
-  ctx.beginPath();
-  ctx.moveTo(x - point, 0);
-  ctx.lineTo(x + point, 0);
-  ctx.lineTo(x, point);
-  ctx.fill();
-}
-
-// A stream preset shares the playing layer's visibility across the whole stack.
-function streamCredits(layout: Layout, zone: Zone) {
-  if (zone.titles === "never") return "none";
+  old: Names | undefined,
+  size: number,
+  room: number,
+  scale: number,
+): Names {
+  const title = d.title.trim(),
+    artist = d.artist?.trim() ?? "";
   if (
-    !layout.streamPreset ||
-    zone.id !== "Waveform1" ||
-    zone.waveStyle !== "mix"
+    old?.title === title &&
+    old.artist === artist &&
+    old.size === size &&
+    old.room === room &&
+    old.scale === scale
   )
-    return "caption";
-  const credits = layout.zones.find(
-    (z) =>
-      z.id === "Playing1" && z.content === "deck" && z.display === "playing",
-  );
-  return credits &&
-    !credits.bypassed &&
-    credits.opacity > 0 &&
-    credits.titles !== "never"
-    ? "inline"
-    : "none";
-}
-
-function inlineCredit(
-  ctx: Ctx,
-  d: DeckView,
-  w: number,
-  row: number,
-  layout: Layout,
-) {
-  if (!d.title?.trim()) return;
-  ctx.save();
-  const width = w * 0.43;
-  const height = Math.min(w * 0.05, row);
-  ctx.translate(w * 0.035, (row - height) / 2);
-  nowPlaying(ctx, [d], width, height, layout, true);
-  ctx.restore();
+    return old;
+  const picture = new OffscreenCanvas(1, 1);
+  const pen = picture.getContext("2d")!;
+  const fonts = [face(size, 700), face(size * 0.8, 500)];
+  pen.font = fonts[1];
+  const share = Math.min(pen.measureText(artist).width, room * 0.38);
+  const gap = artist ? size * 0.55 : 0;
+  pen.font = fonts[0];
+  const first = fit(pen, title, room - share - gap);
+  const start = pen.measureText(first).width + gap;
+  pen.font = fonts[1];
+  const second = fit(pen, artist, room - start);
+  const end = start + pen.measureText(second).width;
+  picture.width = Math.ceil((end + 2 * size) * scale);
+  picture.height = Math.ceil(2 * size * scale);
+  pen.scale(scale, scale);
+  pen.translate(size, size * 1.35);
+  pen.lineJoin = "round";
+  // A soft dark edge, no box. The words stay readable over any visual.
+  for (const [text, font, color, x] of [
+    [first, fonts[0], ink, 0],
+    [second, fonts[1], "#dbe4ee", start],
+  ] as const) {
+    if (!text) continue;
+    pen.font = font;
+    for (const [width, shade] of [
+      [0.6, "#0409132e"],
+      [0.4, "#04091352"],
+      [0.2, "#040913a6"],
+    ] as const) {
+      pen.lineWidth = size * width;
+      pen.strokeStyle = shade;
+      pen.strokeText(text, x, 0);
+    }
+    pen.fillStyle = color;
+    pen.fillText(text, x, 0);
+  }
+  return { title, artist, size, room, scale, end, picture };
 }
 
 export function streamWave(
@@ -171,49 +127,68 @@ export function streamWave(
     [w, h] = [h, w];
   }
   if (w < 8 || h < 8) return;
+  const mix = zone.waveStyle === "mix";
+  const lanes = mix ? Math.max(1, s.lanes ?? s.count) : 1;
   let strip = strips.get(zone);
   if (!strip) {
-    strip = { query: { ...zone }, waves: [], captions: [] };
+    strip = {
+      ...{ waves: [], query: { ...zone }, rows: [], names: [] },
+      ...{ room: lanes, t: s.t, scale: 1, canvas: 0 },
+    };
     strips.set(zone, strip);
   }
-  const tracks = sources(zone, s, strip.query);
-  if (!tracks.length) return;
-  const align = zone.waveStyle === "mix" ? zone.waveAlign : "fill";
-  const row = h / (align === "fill" ? tracks.length : zone.waveRows);
-  const stack = row * tracks.length;
-  const top =
-    (h - stack) * (align === "bottom" ? 1 : align === "center" ? 0.5 : 0);
-  ctx.translate(0, top);
-  const inset = Math.round(row * 0.05);
-  const trace = Math.floor(row) - 2 * inset;
-  // A monitor can be much smaller than its layout. Keep the same beat span
-  // and playhead, but only trace the columns the monitor can show.
-  const scale = s.monitorScale ?? 1;
-  const width = Math.max(1, Math.min(1920, Math.ceil(Math.floor(w) * scale)));
-  const height = Math.max(1, Math.min(160, Math.ceil(trace * scale)));
-  const alpha = zone.waveBackground ?? defaultWaveBackground(zone.waveStyle);
-  waveBackdrop(ctx, alpha, "#040913", 0, 0, w, stack);
-  ctx.save();
-  const mode = streamCredits(layout, zone);
-  for (const [i, d] of tracks.entries()) {
-    const { titleColor } = deckInk(layout, d.index);
-    const wave = (strip.waves[i] ??= new DeckWave());
-    const image = wave.draw(
-      d,
-      s,
-      width,
-      height,
-      zone.beats,
-      titleColor,
-      "deck",
-    );
-    ctx.drawImage(image, 0, inset, w, trace);
-    waveBackdrop(ctx, alpha, "#02071655", 0, 0, w / 2, row);
-    if (mode === "inline") inlineCredit(ctx, d, w, row, layout);
-    else if (mode === "caption")
-      caption(ctx, d, w, row, titleColor, strip.captions, i);
-    ctx.translate(0, row);
+  const some = find(zone, s, strip, lanes);
+  const room = glide(strip, lanes, s.t, !some);
+  if (!some) return;
+  if (strip.canvas !== ctx.canvas.width) {
+    strip.canvas = ctx.canvas.width;
+    strip.scale = sharpness(ctx);
   }
-  ctx.restore();
-  head(ctx, w, stack);
+
+  // One track is as small as four. Only Fill uses the height of the layer.
+  const fill = !mix || zone.waveAlign === "fill";
+  // Eight stay as compact as four.
+  const pitch = (n: number) =>
+    fill ? h / n : Math.min(h / n, w * 0.036, (w * 0.16) / n);
+  const row = pitch(room);
+  const top =
+    (h - row * room) *
+    (zone.waveAlign === "bottom" ? 1 : zone.waveAlign === "top" ? 0 : 0.5);
+  const { waves, rows, scale } = strip;
+  const lane = pitch(lanes),
+    sharp = Math.min(1, scale),
+    tall = Math.max(4, Math.round(lane * sharp));
+  const back = zone.waveBackground ?? defaultWaveBackground(zone.waveStyle);
+  const opacity = ctx.globalAlpha;
+  const named = zone.trackNames && zone.titles !== "never";
+  const size = Math.round(Math.min(lane * 0.8, lane * 0.52 * zone.titleScale));
+  const inset = w * 0.025;
+  for (let i = 0; i < lanes; i++) {
+    const d = rows[i];
+    if (!d) continue;
+    const y = top + i * row;
+    const names =
+      named && d.title.trim()
+        ? (strip.names[i] = namesFor(
+            ...([d, strip.names[i], size, w * 0.42, scale] as const),
+          ))
+        : undefined;
+    ctx.globalAlpha = opacity * d.lane!;
+    waveBackdrop(ctx, back, "#040913", 0, y, w, row);
+    (waves[i] ??= new DeckWave()).draw(
+      ...([ctx, d, zone.beats, colorOf(layout, d.index)] as const),
+      ...([0, y, w, row, sharp, tall] as const),
+      names ? inset + names.end : 0,
+    );
+    if (names)
+      ctx.drawImage(
+        names.picture,
+        ...([inset - size, y + row / 2 - size] as const),
+        ...([
+          names.picture.width / scale,
+          names.picture.height / scale,
+        ] as const),
+      );
+  }
+  ctx.globalAlpha = opacity;
 }

@@ -306,10 +306,14 @@ function useGesture({
     const n = Number(
       Math.min(max, Math.max(min, Math.round(raw / step) * step)).toFixed(5),
     );
-    set(n);
+    hold(n);
     on(n);
+  }
+  /** Shows a value until the desk does, at most this long. */
+  function hold(n: number, ms = 310) {
+    set(n);
     clearTimeout(timeout.current);
-    timeout.current = window.setTimeout(() => set(undefined), 310);
+    timeout.current = window.setTimeout(() => set(undefined), ms);
   }
   const attr = {
     "data-signal": signal,
@@ -337,6 +341,7 @@ function useGesture({
     value,
     explain,
     change,
+    hold,
     attr,
   };
 }
@@ -526,10 +531,19 @@ const Rail = memo(function Rail(props: FaderProps) {
     fraction,
     value,
     change,
+    hold,
     explain,
     attr,
   } = useGesture(props);
-  const fine = useRef<{ id: number; y: number; start: number } | null>(null);
+  // A press on the tempo rail takes hold of the fader where it is. It never
+  // pulls it to the pointer, so a click beside the cap changes no tempo.
+  const grip = useRef<{
+    id: number;
+    y: number;
+    start: number;
+    slack: number;
+    scale: number;
+  } | null>(null);
   const { ghost, locked, hint, pickup } = usePhysical(
     attr["data-midi"],
     fraction,
@@ -539,8 +553,10 @@ const Rail = memo(function Rail(props: FaderProps) {
   const muted = props.muted || locked;
   const reset = () => {
     if (muted) return;
-    if (props.onReset) props.onReset();
-    else change(zero);
+    if (props.onReset) {
+      hold(zero, 1000);
+      props.onReset();
+    } else change(zero);
   };
   return (
     <label
@@ -554,7 +570,7 @@ const Rail = memo(function Rail(props: FaderProps) {
       data-pickup={pickup}
       aria-description={
         pitch && !muted
-          ? (props.pickup != null
+          ? (props.pickup != null && props.pickup >= min && props.pickup <= max
               ? "Move to the amber mark to pick up the tempo. "
               : "") + "Shift + drag for fine tempo."
           : attr["aria-description"]
@@ -565,19 +581,18 @@ const Rail = memo(function Rail(props: FaderProps) {
       <div className="railBase">
         <i className="scale" />
         <i className="track" />
+        <b className="cap" style={capStyle(fraction, pitch)} />
         {props.pickup != null && (
-          <i
-            className="pickup"
-            style={{
-              top:
-                Math.min(
-                  99,
-                  Math.max(1, ((props.pickup - min) / (max - min)) * 100),
-                ) + "%",
-            }}
+          // Where the tempo really is, at the end of the rail if it is beyond.
+          <b
+            aria-hidden="true"
+            className="cap effectiveCap"
+            style={capStyle(
+              Math.min(1, Math.max(0, (props.pickup - min) / (max - min))),
+              pitch,
+            )}
           />
         )}
-        <b className="cap" style={capStyle(fraction, pitch)} />
         {ghost != null && (
           <b
             aria-hidden="true"
@@ -597,14 +612,24 @@ const Rail = memo(function Rail(props: FaderProps) {
           aria-description={hint || undefined}
           aria-orientation={vertical ? "vertical" : "horizontal"}
           onPointerDown={(e) => {
-            if (!pitch || muted || e.button !== 0 || !e.shiftKey) return;
+            if (!pitch || muted || e.button !== 0) return;
             e.preventDefault();
             e.currentTarget.focus({ preventScroll: true });
             e.currentTarget.setPointerCapture(e.pointerId);
-            fine.current = { id: e.pointerId, y: e.clientY, start: shown };
+            const rail = e.currentTarget.parentElement!;
+            const { height } = rail
+              .querySelector(".track")!
+              .getBoundingClientRect();
+            grip.current = {
+              id: e.pointerId,
+              y: e.clientY,
+              start: shown,
+              slack: e.shiftKey ? 0 : 3,
+              scale: e.shiftKey ? step : (max - min) / height,
+            };
           }}
           onPointerMove={(e) => {
-            const drag = fine.current;
+            const drag = grip.current;
             if (
               !muted &&
               drag &&
@@ -612,14 +637,19 @@ const Rail = memo(function Rail(props: FaderProps) {
               e.currentTarget.hasPointerCapture(e.pointerId)
             ) {
               e.preventDefault();
-              change(drag.start + (e.clientY - drag.y) * step);
+              const moved = e.clientY - drag.y;
+              // The hand trembles in a double click.
+              if (Math.abs(moved) < drag.slack) return;
+              if (drag.slack) drag.y += Math.sign(moved) * (drag.slack - 1);
+              drag.slack = 0;
+              change(drag.start + (e.clientY - drag.y) * drag.scale);
             }
           }}
           onLostPointerCapture={() => {
-            fine.current = null;
+            grip.current = null;
           }}
           onChange={(e) => {
-            if (!muted && !fine.current) change(+e.target.value);
+            if (!muted && !grip.current) change(+e.target.value);
           }}
           onDoubleClick={reset}
           onKeyDown={(e) => {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Song } from "./api";
 import type { Catalog } from "./music";
 import { field, type Sort } from "./crate";
+import { displayed } from "./display-credits";
 import { shownTitle } from "./track-columns";
 import {
   positions,
@@ -25,7 +26,7 @@ const completed = new WeakMap<Song[], Sorted>();
 
 function keys(rows: Song[], sort: Sort, camelot: boolean): OrderKeys {
   const { by, desc } = sort;
-  const titles = rows.map(shownTitle);
+  const titles = rows.map((t) => shownTitle(displayed(t)));
   const values =
     by === "title" || by === "order"
       ? titles
@@ -68,10 +69,9 @@ export function useSongOrder(
     const prior =
       done?.source === source && done.sort === spec ? done : undefined;
     if (prior?.input === rows) return prior;
-    if (!collection) return;
-    // Vault transfers refresh the collection, often changing only a badge.
+    // Vault transfers refresh the library, often changing only a badge.
     // Reuse positions before painting, but always bind them to the new rows.
-    const saved = prior ?? completed.get(rows);
+    const saved = prior ?? (collection ? completed.get(rows) : undefined);
     if (
       saved?.source === source &&
       saved.sort === spec &&

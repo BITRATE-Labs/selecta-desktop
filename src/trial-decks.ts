@@ -2,6 +2,7 @@ import { blank, send, type Library } from "./api";
 import {
   ab,
   check,
+  chooseKey,
   click,
   cueSecondDeck,
   input,
@@ -114,8 +115,10 @@ async function filterKeys(list: Library, notes: Report) {
   await click("demo");
   await until("initial pair", (s) => ab(s).every((d) => d.length));
   await click("edit0");
+  await click("editor-info");
   input(dom('input[name="title"]'), "Daybreak Wire");
-  input(dom('input[name="key"]'), "Am");
+  chooseKey("8A");
+  await click("editor-grid");
   input(dom('input[name="grid"]'), "0.02");
   await click("saveEdit");
   await until("manual grid", (s) => s.view.board.decks[0].marks.grid === 960);

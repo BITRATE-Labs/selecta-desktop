@@ -1,3 +1,5 @@
+mod full;
+mod queue;
 mod website;
 use super::*;
 use crate::services::{
@@ -382,8 +384,9 @@ fn a_playlist_goes_up_without_its_private_track_and_arrives_with_cues() {
     let shelf = ask(&two, json!({"op":"list"}));
     assert_eq!(shelf["folders"][0]["name"], "Selecta");
     assert_eq!(shelf["folders"][2]["owner"], "Ana");
-    let entry = &shelf["folders"][0]["entries"][0];
-    assert_eq!((&entry["here"], &entry["id"]), (&json!(false), &json!(a)));
+    let mut rows = shelf["folders"][0]["entries"].as_array().unwrap().iter();
+    let entry = rows.find(|row| row["id"] == json!(a)).unwrap();
+    assert_eq!(entry["here"], false);
     let state = ask(&two, json!({"op":"get","entries":[entry["entry"]]}));
     assert_eq!(steps(&state), ["done"]);
     let row = two.lib.lookup(a).unwrap();
@@ -425,23 +428,29 @@ fn a_playlist_goes_up_without_its_private_track_and_arrives_with_cues() {
 }
 #[test]
 fn locking_a_track_during_a_vault_upload_prevents_publication() {
-    let fake = Fake::start();
-    let (home, one) = desk(&fake);
-    let id = add(&one, &home.path().join("Audio.wav"), 12, 1);
-    fake.held.lock().slow = 24;
-    let working = one.clone();
-    let job = thread::spawn(move || ask(&working, json!({"op":"keep","ids":[id]})));
-    until(|| {
-        ask(&one, json!({"op":"status"}))["transfers"][0]["done"]
-            .as_u64()
-            .is_some_and(|n| n > 0)
-    });
-    one.library_request("privacy", &json!({"id":id,"private":true}))
-        .unwrap();
-    let state = job.join().unwrap();
-    assert_eq!(steps(&state), ["failed"]);
-    assert!(fake.held.lock().entries.is_empty());
-    assert!(fake.held.lock().objects.is_empty());
+    for part in [None, Some(1 << 20)] {
+        let fake = Fake::start();
+        let (home, one) = desk(&fake);
+        let id = add(&one, &home.path().join("Audio.wav"), 12, 1);
+        {
+            let mut held = fake.held.lock();
+            (held.slow, held.part) = (24, part);
+        }
+        let working = one.clone();
+        let job = thread::spawn(move || ask(&working, json!({"op":"keep","ids":[id]})));
+        until(|| {
+            ask(&one, json!({"op":"status"}))["transfers"][0]["done"]
+                .as_u64()
+                .is_some_and(|n| n > 0)
+        });
+        one.library_request("privacy", &json!({"id":id,"private":true}))
+            .unwrap();
+        let state = job.join().unwrap();
+        assert_eq!(steps(&state), ["failed"]);
+        assert_eq!(state["transfers"][0]["note"], STAYS);
+        assert!(fake.held.lock().entries.is_empty());
+        assert!(fake.held.lock().objects.is_empty());
+    }
 }
 
 #[test]
@@ -538,7 +547,7 @@ fn a_lost_connection_holds_the_queue_until_it_is_back() {
             .as_str()
             .is_some_and(|n| n.contains("Can’t reach Selecta"))
     });
-    assert_eq!(steps(&status()), ["working", "waiting"]);
+    assert_eq!(steps(&status()), ["working"; 2]);
     fake.held.lock().down = false;
     let state = job.join().unwrap();
     assert_eq!(steps(&state), ["done", "done"]);
@@ -563,20 +572,21 @@ fn one_dropped_connection_does_not_fail_a_file() {
 fn a_shared_folder_is_refused_once_for_the_whole_queue() {
     let fake = Fake::start();
     let (home, one) = desk(&fake);
-    let ids: Vec<_> = (0..3)
+    let ids: Vec<_> = (0..9)
         .map(|n| add(&one, &home.path().join(format!("{n}.wav")), 1, n))
         .collect();
     fake.held.lock().shared = vec!["folder-own"];
     let state = ask(&one, json!({"op":"keep","ids":ids}));
-    assert_eq!(steps(&state), ["failed"; 3]);
+    assert_eq!(steps(&state), ["failed"; 9]);
     let starts = |fake: &Fake| {
         let held = fake.held.lock();
         let starts = held.log.iter().filter(|r| r.2["operation"] == "start");
         starts.count()
     };
-    assert_eq!(starts(&fake), 1);
+    // Only those that were already on their way.
+    assert!((1..=WORKERS).contains(&starts(&fake)));
     fake.held.lock().shared.clear();
-    assert_eq!(steps(&ask(&one, json!({"op":"retry"}))), ["done"; 3]);
+    assert_eq!(steps(&ask(&one, json!({"op":"retry"}))), ["done"; 9]);
 }
 
 #[test]
@@ -607,6 +617,30 @@ fn an_unfinished_transfer_cannot_switch_to_another_account() {
     assert!(desk.vault.lock().shelf.is_empty());
     assert!(desk.vault.lock().list.is_empty());
     assert!(desk.lib.lookup(id).is_ok());
+}
+
+#[test]
+fn an_update_waits_only_for_an_upload_that_would_be_lost() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let desk = Desk::open(
+        root.path().join("Data"),
+        root.path().into(),
+        "auto-vault-guard".into(),
+        true,
+    )?;
+    for alone in [false, true] {
+        {
+            let mut q = desk.vault.lock();
+            q.list.clear();
+            let id = Id([7; 32]);
+            q.add("Tone.wav".into(), 1, What::Keep { id, alone }, false);
+        }
+        assert!(desk.check_profile_switch().is_err());
+        assert_eq!(desk.restart_mode(true).is_err(), alone);
+        desk.vault.lock().stop();
+        desk.restart_mode(true).map(drop)?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -661,5 +695,169 @@ fn a_failed_save_at_sign_out_cannot_reveal_file_ids_to_the_next_member() -> Resu
     );
     assert!(updated["selecta_vault"].is_null());
     assert!(updated["selecta_owner"].is_null());
+    Ok(())
+}
+
+/// Reasons named beside a queue, in its order.
+fn left_out(v: &Value) -> Vec<(&str, &str)> {
+    (v["skipped"].as_array().unwrap().iter())
+        .map(|s| {
+            (
+                s["reason"].as_str().unwrap(),
+                s["note"].as_str().unwrap_or(""),
+            )
+        })
+        .collect()
+}
+#[test]
+fn a_long_recording_stays_out_of_sync_until_somebody_chooses_it() -> Result<()> {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let member = one.services.selecta_member().unwrap();
+    let [set, mix, short] =
+        [1, 2, 3].map(|n| add(&one, &home.path().join(format!("{n}.wav")), 1, n));
+    let private = add(&one, &home.path().join("4.wav"), 1, 4);
+    one.data
+        .lock()
+        .catalog
+        .private_tracks
+        .insert(private.to_string());
+    for (id, seconds) in [(set, "1200.5"), (mix, "7200"), (short, "1200")] {
+        let mut entries = one.lib.entries.write();
+        let row = entries.get_mut(&id).unwrap();
+        row.meta.insert("TotalTime".into(), seconds.into());
+    }
+    // Saved by a version that didn't have this choice.
+    let old = json!({(member.clone()):{"whole":true,"paused":false,"uploads":[mix],
+        "downloads":[],"playlists":[]}});
+    fs::create_dir_all(one.root.join("Selecta"))?;
+    fs::write(one.root.join("Selecta/VaultSync.json"), old.to_string())?;
+    let plan = json!({"op":"plan","member":member});
+    assert_eq!(ask(&one, plan.clone())["long"], false);
+    let review = |sync: bool| {
+        let v = ask(&one, json!({"op":"review","sync":sync,"ids":[set]}));
+        v["skipped"].as_array().unwrap().len()
+    };
+    assert_eq!((review(false), review(true)), (0, 1));
+    // One was picked by hand before.
+    let ids = [set, mix, short, private];
+    let state = ask(&one, json!({"op":"keep","sync":true,"ids":ids}));
+    assert_eq!(steps(&state), ["done"; 2]);
+    assert_eq!(state["transfers"][0]["key"], json!(mix));
+    assert_eq!(left_out(&state), [("long", "")]);
+    let mut on = plan;
+    on["edit"] = json!({"long":true});
+    assert_eq!(ask(&one, on)["long"], true);
+    let state = ask(&one, json!({"op":"keep","sync":true,"ids":ids}));
+    assert_eq!(steps(&state), ["done"]);
+    assert_eq!(left_out(&state), []);
+    Ok(())
+}
+#[test]
+fn sync_does_not_send_a_refused_file_again_and_again() -> Result<()> {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    let [good, gone] = [1, 2].map(|n| add(&one, &home.path().join(format!("{n}.wav")), 1, n));
+    // No WAV file at all, whatever its name says.
+    let path = home.path().join("odd.wav");
+    fs::write(&path, [7; 4000])?;
+    let odd = Id(<sha2::Sha256 as sha2::Digest>::digest([7; 4000]).into());
+    let row = Entry {
+        id: odd,
+        path,
+        ..one.lib.lookup(good)?
+    };
+    one.lib.entries.write().insert(odd, row);
+    fake.held.lock().taken_down = Some(gone.to_string());
+    let sync = json!({"op":"keep","sync":true,"ids":[odd, gone, good]});
+    assert_eq!(
+        steps(&ask(&one, sync.clone())),
+        ["failed", "failed", "done"]
+    );
+    let state = ask(&one, sync.clone());
+    assert_eq!(steps(&state), [] as [&str; 0]);
+    assert_eq!(
+        left_out(&state),
+        [
+            ("refused", "Selecta can add WAV, AIFF, FLAC and MP3 files"),
+            ("refused", "Selecta can’t store this recording.")
+        ]
+    );
+    // The window saves a person's own choice, then syncs. It goes once.
+    let member = one.services.selecta_member().unwrap();
+    ask(
+        &one,
+        json!({"op":"plan","member":member,"edit":{"uploads":[odd]}}),
+    );
+    let again = json!({"op":"keep","sync":true,"ids":[odd]});
+    assert_eq!(steps(&ask(&one, again.clone())), ["failed"]);
+    assert_eq!(steps(&ask(&one, again)), [] as [&str; 0]);
+    // A person's own choice always goes, and Try again forgets.
+    assert_eq!(
+        steps(&ask(&one, json!({"op":"keep","ids":[odd]}))),
+        ["failed"]
+    );
+    fake.held.lock().taken_down = None;
+    ask(&one, json!({"op":"retry"}));
+    assert_eq!(
+        steps(&ask(&one, json!({"op":"keep","sync":true,"ids":[gone]}))),
+        ["done"]
+    );
+    // A drive that is away says nothing about its files.
+    fs::rename(home.path().join("odd.wav"), home.path().join("away"))?;
+    let state = ask(&one, json!({"op":"keep","sync":true,"ids":[odd]}));
+    assert_eq!(left_out(&state), [("missing", "")]);
+    Ok(())
+}
+
+#[test]
+fn stop_pause_and_a_restart_keep_the_parts_that_arrived() -> Result<()> {
+    let fake = Fake::start();
+    let (home, one) = desk(&fake);
+    // Seven parts.
+    let id = add(&one, &home.path().join("Set.wav"), 34, 31);
+    fake.held.lock().part = Some(1 << 20);
+    let keep = json!({"op":"keep","sync":true,"ids":[id]});
+    let parts = || fake.held.lock().objects.len();
+    // End it in the middle of the next part.
+    let interrupt = |desk: &Arc<Desk>, request: &Value, end: &dyn Fn()| {
+        let before = parts();
+        fake.held.lock().slow = 8;
+        let (working, request) = (desk.clone(), request.clone());
+        let job = thread::spawn(move || ask(&working, request));
+        until(|| parts() > before);
+        end();
+        let state = job.join().unwrap();
+        fake.held.lock().slow = 0;
+        assert!((before + 1..7).contains(&parts()));
+        steps(&state)[0].to_owned()
+    };
+    let stop = || drop(ask(&one, json!({"op":"stop"})));
+    assert_eq!(interrupt(&one, &keep, &stop), "stopped");
+    let pause = || hold(&one, true);
+    assert_eq!(interrupt(&one, &json!({"op":"retry"}), &pause), "waiting");
+    // Another copy of the app, with the same library.
+    let (_new, two) = desk(&fake);
+    let row = one.lib.lookup(id)?;
+    two.lib.entries.write().insert(id, row);
+    assert_eq!(steps(&ask(&two, keep.clone())), ["done"]);
+    let held = fake.held.lock();
+    let posts = held.log.iter().filter(|r| r.0 == "/api/storage/upload");
+    // Two were cut off, and each part arrived once.
+    assert!(posts.count() <= 7 + 2 && held.objects.len() == 7);
+    assert!(!held.log.iter().any(|r| r.2["operation"] == "discard"));
+    let file = held.entries[0]["fileId"].clone();
+    drop(held);
+    // The answer named the website's file. Nobody had to list the Vault.
+    let catalog = &two.collection()["catalog"];
+    assert_eq!(catalog["selecta_files"][id.to_string()], file);
+    assert!(
+        !fake
+            .held
+            .lock()
+            .log
+            .iter()
+            .any(|r| r.0 == "/api/vault/list")
+    );
     Ok(())
 }

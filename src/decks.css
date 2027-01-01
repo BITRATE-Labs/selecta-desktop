@@ -93,45 +93,18 @@
   background: #0c1119e8;
   box-shadow: 0 2px 5px #0007;
 }
-.callLanding {
-  position: absolute;
-  left: 0;
-  inset-block: 20% 0;
-  width: 1px;
-  pointer-events: none;
-  color: #f5b66b;
-  background: currentColor;
-  box-shadow: 0 0 0 1px #07122399;
-}
-.callLanding::after {
-  content: "";
-  position: absolute;
-  bottom: 1px;
-  right: 0;
-  border-block: 4px solid transparent;
-  border-right: 5px solid currentColor;
-}
-.nextCall {
-  color: #73ebd2;
-}
-.nextCall::after {
-  right: auto;
-  border-right: none;
-  border-left: 5px solid currentColor;
-}
 .snapLanding {
   will-change: transform;
   position: absolute;
   inset-block: 0;
   left: 0;
-  width: clamp(1px, 0.12em, 2px);
-  background: #40abff;
-  box-shadow: 0 0 0 1px #031c4999;
+  width: var(--guide-width);
+  background: var(--guide);
+  box-shadow: 0 0 0 var(--mark-edge) #070c14c0;
   pointer-events: none;
 }
 .needle,
-.past,
-.loopRegion {
+.past {
   position: absolute;
   inset-block: 0;
   pointer-events: none;
@@ -152,13 +125,10 @@
   transform: scaleX(0);
 }
 .needle {
-  width: 2px;
-  color: #fff;
+  width: var(--needle-width);
+  color: var(--needle);
   background: currentColor;
-  box-shadow:
-    0 0 4px #000,
-    0 0 2px #000;
-  transform: translateX(-1px);
+  box-shadow: 0 0 0 var(--mark-edge) #070c14;
 }
 .wave .needle:before,
 .wave .needle:after {
@@ -179,10 +149,6 @@
   border-left-width: 4px;
   border-right-width: 4px;
   filter: drop-shadow(0 0 1px #080c11);
-}
-.loopRegion {
-  background: #ffbf302d;
-  border-inline: 1px solid #ffbf30;
 }
 .wave output {
   position: absolute;
@@ -278,8 +244,21 @@ footer .zoom button {
   outline-offset: -1px;
   pointer-events: none;
 }
+/* Most tracks are here within half a second. Don't dim the whole deck for it. */
+.deck[data-loading] :is(button, select, input):disabled,
+.deck[data-loading] .rail[data-disabled] {
+  transition: opacity 0s 0.7s;
+}
+.emptyWave .preparing {
+  animation: preparingTrack 0s 0.7s backwards;
+}
+@keyframes preparingTrack {
+  from {
+    visibility: hidden;
+  }
+}
 @container deck (max-width: 455px) {
-  .deckCover {
+  .deckCover:not(.eject .deckCover) {
     display: none;
   }
 }
@@ -374,15 +353,11 @@ footer .zoom button {
   color: #acb8c7;
   font-size: calc(clamp(11px, 6.7cqh, 13px) * var(--text-scale));
 }
-.trackInfo .originalBpm {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
 .trackInfo .damaged {
   flex: none;
   color: #ffcf7d;
 }
-.trackInfo > div:has(.damaged) > :is(.comment, .originalBpm) {
+.trackInfo > div:has(.damaged) > .comment {
   display: none;
 }
 /* Shares the artist row, so the deck keeps its height. */
@@ -398,9 +373,6 @@ footer .zoom button {
   flex: none;
 }
 @container track (max-width: 305px) {
-  .trackInfo .originalBpm {
-    display: none;
-  }
   .trackInfo > div {
     gap: 5px;
   }
@@ -442,20 +414,33 @@ footer .zoom button {
   padding-bottom: var(--even);
   color: var(--ink);
 }
-.tempo[data-outside] {
-  align-items: center;
-}
 .tempo[data-outside] strong,
-.tempoDelta,
 .tempoRail[data-outside] .rail output {
   color: var(--amber);
 }
-.tempoDelta {
-  font-size: clamp(10px, 1.12rem, 13px);
+.tempo .originalBpm {
+  flex: none;
+  visibility: hidden;
+  min-height: 0;
+  padding: 1px 3px;
+  border-radius: 3px;
+  font-size: calc(clamp(12px, 6.7cqh, 14px) * var(--text-scale));
   line-height: 1.3;
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  color: #acb8c7;
+}
+.tempo .originalBpm[data-shown] {
+  visibility: visible;
+  opacity: 1;
+}
+.tempo .originalBpm[aria-pressed="false"]:enabled:is(:hover, :focus-visible) {
+  color: var(--ink);
+}
+@container deck (max-width: 305px) {
+  .tempo .originalBpm {
+    display: none;
+  }
 }
 .tempo.unset {
   gap: 5px;
@@ -489,10 +474,38 @@ footer .zoom button {
   background: #262f3b;
   color: #dae3ed;
   border: 1px solid #404b59;
-  width: clamp(23px, 2.3rem, 34px);
-  height: clamp(23px, 2.1rem, 32px);
+  height: 100%;
+  min-height: 23px;
+  aspect-ratio: 1;
   padding: 0;
   flex: none;
+  overflow: hidden;
+}
+.deck .eject {
+  position: relative;
+}
+.deck .eject .deckCover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  outline: 0;
+}
+.deck .eject .deckCover + svg {
+  position: relative;
+  opacity: 0;
+}
+.deck .eject:enabled:is(:hover, :focus-visible) .deckCover {
+  filter: brightness(0.3);
+}
+.deck .eject:enabled:is(:hover, :focus-visible) .deckCover + svg {
+  opacity: 1;
+}
+/* No hover on a touch screen, so the mark stays on the art. */
+@media (hover: none) {
+  .deck .eject:enabled .deckCover + svg {
+    opacity: 1;
+    filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 2px #000);
+  }
 }
 .deck .gridEdit.bare.eject:disabled {
   color: #8b9aac;
@@ -599,6 +612,9 @@ footer .zoom button {
   height: 5px;
   background: #36404b;
   border-radius: 1px;
+  /* As wide as the lit one. When the painted area changes with the beat, the
+     window builds all its layers again. */
+  box-shadow: 0 0 5px #0000;
 }
 .phase i:first-child {
   width: 14px;
@@ -674,11 +690,12 @@ footer .zoom button {
 }
 .phase span {
   contain: size layout;
-  width: 6ch;
+  /* Room to spare, for the same reason. Six letters fit to a 64th of a pixel. */
+  width: 7ch;
   height: 1lh;
   font: 1.1rem var(--mono);
   color: var(--muted);
-  margin-right: 3px;
+  margin-right: calc(3px - 1ch);
 }
 .phase i:first-of-type {
   width: 13px;
@@ -754,10 +771,18 @@ footer .zoom button {
 }
 .instruments .play {
   --light: var(--green);
+  border-radius: 4px;
 }
-.instruments .play.lit,
+.instruments .play.lit {
+  color: var(--dark);
+  border-color: var(--light);
+  background: var(--light);
+}
+.deck .instruments .transport .playRing.play.lit {
+  box-shadow: none;
+}
 .instruments .hold.lit,
-.instruments .playRing:enabled:active {
+.instruments .hold:enabled:active {
   color: #061811;
   border-color: var(--light);
   background: var(--light);
@@ -1151,7 +1176,7 @@ main:not(.values) .tempoRail .rail output {
   padding: 5px 0;
 }
 
-.deck .tempoLock {
+.deck .tempoReset {
   min-height: 0;
   height: clamp(15px, 8.3cqh, 21px);
   flex: none;
@@ -1165,12 +1190,14 @@ main:not(.values) .tempoRail .rail output {
   gap: 3px;
   box-shadow: none;
 }
-.deck .tempoLock[aria-pressed="true"] {
-  background: #18343a;
-  border-color: #477975;
-  color: var(--accent);
+/* On like the lamp of a tempo reset button, wherever it is. */
+.deck :is(.tempoReset, .originalBpm)[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0b1019;
+  opacity: 1;
 }
-.tempoRail .tempoLock:enabled:hover {
+.tempoRail .tempoReset:enabled:hover {
   border-color: #849bae;
 }
 .zoomCount {
@@ -1333,7 +1360,7 @@ main:not(.values) .tempoRail .rail output {
 .deck .instruments .transport:not([data-transport="traditional"]) .playRing {
   width: 100%;
   height: 100%;
-  border-radius: 5px;
+  border-radius: 4px;
   box-shadow: none;
   font-size: clamp(10px, 23cqw, 14px);
 }
@@ -1341,19 +1368,16 @@ main:not(.values) .tempoRail .rail output {
   border-width: 1px;
   border-color: color-mix(in srgb, var(--amber) 48%, transparent);
 }
-.deck .instruments .transport:not([data-transport="traditional"]) .play {
-  border-radius: 8px;
-}
 .deck
   .instruments
   .transport:not([data-transport="traditional"])
-  .play:not(.lit):enabled:not(:active) {
+  .play:not(.lit):enabled {
   background: color-mix(in srgb, var(--green) 13%, #101820);
 }
 .deck
   .instruments
   .transport:not([data-transport="traditional"])
-  .play:enabled:hover {
+  .play:not(.lit):enabled:hover {
   box-shadow: inset 0 0 0 2px var(--green);
 }
 .deck .instruments .transport:not([data-transport="traditional"]) .play svg {
@@ -1369,7 +1393,7 @@ main:not(.values) .tempoRail .rail output {
 
 .deck .transport .smartSnapButton {
   width: 100%;
-  border-radius: 5px;
+  border-radius: 4px;
   color: var(--accent);
   border: 1px solid currentColor;
   background: #17363b;

@@ -34,6 +34,9 @@ pub enum Annotation {
     Drawing {
         places: Vec<(u32, u16, u16)>,
         points: Vec<(i16, i16)>,
+        // How long the pen took from the point before, in ms. A temporary
+        // stroke leaves again at this pace. The pen shortens its pauses.
+        times: Vec<u16>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pinned: bool,
     },
@@ -49,6 +52,14 @@ pub enum Annotation {
     SetPin {
         id: u64,
         pinned: bool,
+    },
+    /// The author, a moderator or the owner.
+    DeleteChat {
+        id: u64,
+    },
+    // Look here. It shows for a moment on the desks open now and is not kept.
+    Ping {
+        places: Vec<(u32, u16, u16)>,
     },
     // A heads-up between DJs. Never interpreted as a deck command.
     Cut {
@@ -86,9 +97,19 @@ impl Annotation {
                 all,
                 include_pinned,
             } => *all || !include_pinned,
-            Self::Dismiss { id } | Self::SetPin { id, .. } => *id > 0,
-            Self::Drawing { places, points, .. } => valid_stroke(places, points),
+            Self::Dismiss { id } | Self::SetPin { id, .. } | Self::DeleteChat { id } => *id > 0,
+            Self::Drawing {
+                places,
+                points,
+                times,
+                ..
+            } => {
+                valid_stroke(places, points)
+                    && times.len() == points.len()
+                    && times.iter().map(|t| u32::from(*t)).sum::<u32>() <= MAX_LEAVING
+            }
             Self::Note { text, places, .. } => anchored(places) && valid_text(text),
+            Self::Ping { places } => anchored(places),
             Self::Chat { text } => valid_text(text),
         }
     }
@@ -109,12 +130,21 @@ fn anchored(places: &[(u32, u16, u16)]) -> bool {
 
 fn valid_stroke(places: &[(u32, u16, u16)], points: &[(i16, i16)]) -> bool {
     anchored(places)
-        && (2..=64).contains(&points.len())
+        && (2..=MAX_POINTS).contains(&points.len())
         && points
             .iter()
             .all(|(x, y)| x.unsigned_abs() <= 5000 && y.unsigned_abs() <= 5000)
 }
 
+/// Enough for one stroke with some sixty turns. src/pen-stroke.ts sends no more.
+pub(super) const MAX_POINTS: usize = 384;
+/// A stroke rests this long, then leaves within `MAX_LEAVING` ms. The same
+/// numbers are in src/ink-leaving.ts.
+const REST: f64 = 2500.;
+const MAX_LEAVING: u32 = 4000;
+/// For the desks to finish. They take the end of a stroke away themselves.
+const GRACE: f64 = 800.;
+pub(super) const MAX_CHAT: usize = 24;
 pub(super) const MAX_PINS: usize = 24;
 pub(super) const PINS_PER_DJ: usize = 12;
 pub(super) const MAX_MARKS: usize = MAX_PINS + 6 + 4;
@@ -124,6 +154,27 @@ pub struct ChatLine {
     pub id: u64,
     pub role: Actor,
     pub text: String,
+    /// The room's number for it.
+    pub message: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<Actor>,
+}
+
+/// What the clock keeps of a message to decide who can delete it. Never the text.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Said {
+    pub id: u64,
+    pub who: Actor,
+    pub deleted: Option<Actor>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Pinged {
+    pub id: u64,
+    pub role: Actor,
+    pub places: Vec<(u32, u16, u16)>,
+    #[serde(skip)]
+    seen_ms: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -139,10 +190,7 @@ impl RoomMessage {
     // The room clock owns expiry. Unnumbered events from an older clock
     // still use the local timer. A received snapshot never starts one.
     pub(super) fn visible(&self, now: f64) -> bool {
-        self.message.pinned()
-            || self
-                .seen_ms
-                .is_none_or(|t| now - t < if self.message.drawing() { 4500. } else { 7000. })
+        self.message.pinned() || self.seen_ms.is_none_or(|t| now - t < 7000.)
     }
 
     pub(super) fn append(self, list: &mut VecDeque<Self>) {
@@ -172,6 +220,34 @@ impl RoomMessage {
     }
 }
 
+/// When each mark has gone. A stroke that follows while the one before still
+/// rests belongs to the same drawing, which leaves in reverse order.
+pub(super) fn gone_at(marks: &VecDeque<RoomMessage>) -> Vec<Option<f64>> {
+    let mut later: HashMap<Actor, (f64, f64)> = HashMap::new();
+    let mut ends = vec![None; marks.len()];
+    for (i, mark) in marks.iter().enumerate().rev() {
+        let Some(seen) = mark.seen_ms else { continue };
+        ends[i] = match &mark.message {
+            Annotation::Drawing {
+                times,
+                pinned: false,
+                ..
+            } => {
+                let start = later
+                    .get(&mark.role)
+                    .filter(|(next, _)| *next < seen + REST)
+                    .map_or(seen + REST, |(_, end)| *end);
+                let end = start + times.iter().map(|t| f64::from(*t)).sum::<f64>();
+                later.insert(mark.role, (seen, end));
+                Some(end + GRACE)
+            }
+            message if message.pinned() => None,
+            _ => Some(seen + 7000.),
+        };
+    }
+    ends
+}
+
 impl View {
     pub(super) fn receive_marks(&mut self, me: Actor, marks: VecDeque<RoomMessage>) {
         if self.settings.annotations != Some(true)
@@ -190,6 +266,34 @@ impl View {
         self.annotations = marks;
     }
 
+    fn chats(&self, who: Actor) -> bool {
+        self.people
+            .iter()
+            .any(|p| p.role == who && p.connected && p.live && p.access != Access::Listener)
+    }
+
+    pub(super) fn receive_chat(&mut self, me: Actor, role: Actor, message: u64, text: String) {
+        if self.settings.annotations != Some(true)
+            || !self.settings.chat_and_pins
+            || !self.chats(me)
+            || !self.chats(role)
+            || !valid_text(&text)
+        {
+            return;
+        }
+        let id = self.chat.back().map_or(1, |line| line.id + 1);
+        if self.chat.len() >= MAX_CHAT {
+            self.chat.pop_front();
+        }
+        self.chat.push_back(ChatLine {
+            id,
+            role,
+            text,
+            message,
+            deleted: None,
+        });
+    }
+
     pub(super) fn receive_annotation(
         &mut self,
         now: f64,
@@ -197,23 +301,32 @@ impl View {
         role: Actor,
         message: Annotation,
     ) {
-        let dj = |who| {
-            self.people
-                .iter()
-                .any(|p| p.role == who && p.connected && p.live && p.access != Access::Listener)
-        };
-        if self.settings.annotations != Some(true) || !dj(me) || !dj(role) || !message.valid() {
-            return;
-        }
-        if message.extended() && !self.settings.chat_and_pins {
-            return;
-        }
-        if let Annotation::Chat { text } = message {
-            let id = self.chat.back().map_or(1, |line| line.id + 1);
-            if self.chat.len() >= 24 {
-                self.chat.pop_front();
+        // The clock has checked it, and whoever asked may have left since.
+        if let Annotation::DeleteChat { id } = message {
+            if let Some(line) = self.chat.iter_mut().find(|l| l.message == id) {
+                line.text = String::new();
+                line.deleted = Some(role);
             }
-            self.chat.push_back(ChatLine { id, role, text });
+            return;
+        }
+        if self.settings.annotations != Some(true)
+            || !self.chats(me)
+            || !self.chats(role)
+            || !message.valid()
+        {
+            return;
+        }
+        if let Annotation::Ping { places } = message {
+            if self.pings.len() >= 12 {
+                self.pings.pop_front();
+            }
+            self.pinged += 1;
+            self.pings.push_back(Pinged {
+                id: self.pinged,
+                role,
+                places,
+                seen_ms: now,
+            });
             return;
         }
         if message.extended() {
@@ -231,6 +344,7 @@ impl View {
 
     pub(super) fn expire_annotations(&mut self, now: f64) {
         self.annotations.retain(|entry| entry.visible(now));
+        self.pings.retain(|p| now - p.seen_ms < 2000.);
     }
 }
 
@@ -250,11 +364,21 @@ mod tests {
         let stroke = |n, x| Annotation::Drawing {
             places: vec![(0, 500, 500)],
             points: vec![(x, -5000); n],
+            times: vec![9; n],
             pinned: false,
         };
-        assert!(stroke(64, 5000).valid());
+        assert!(stroke(MAX_POINTS, 5000).valid());
         assert!(!stroke(1, 0).valid());
-        assert!(!stroke(65, 0).valid());
+        assert!(!stroke(MAX_POINTS + 1, 0).valid());
+        // The relay passes 2 MiB.
+        let full = RoomMessage {
+            id: u64::MAX,
+            role: me,
+            message: stroke(MAX_POINTS, -5000),
+            seen_ms: None,
+        };
+        let board = Msg::Marks(vec![full; MAX_MARKS].into());
+        assert!(serde_json::to_vec(&board).unwrap().len() < 256 * 1024);
         assert!(!stroke(2, i16::MIN).valid());
         view.receive_annotation(
             0.,
@@ -271,9 +395,78 @@ mod tests {
         }
         assert_eq!(view.annotations.len(), 7);
         assert_eq!(view.annotations[1].id, 5);
-        view.expire_annotations(4510.);
-        assert_eq!(view.annotations.len(), 1);
-        assert!(!view.annotations[0].message.drawing());
+        let mut slow = stroke(3, 0);
+        if let Annotation::Drawing { times, .. } = &mut slow {
+            *times = vec![0, 2000, 2001];
+        }
+        assert!(!slow.valid(), "Nothing leaves for longer than four seconds");
+    }
+
+    #[test]
+    fn one_drawing_leaves_from_its_last_stroke_back_to_its_first() {
+        let mark = |dj, seen, ms, pinned| RoomMessage {
+            id: 1,
+            role: Actor::Dj(dj),
+            message: Annotation::Drawing {
+                places: vec![(0, 500, 500)],
+                points: vec![(-5, 2), (5, -2)],
+                times: vec![0, ms],
+                pinned,
+            },
+            seen_ms: Some(seen),
+        };
+        let ends = gone_at(
+            &[
+                mark(1, 0., 1000, false),
+                mark(1, 1000., 600, false),
+                mark(2, 1500., 700, false),
+                mark(1, 2000., 800, false),
+                mark(1, 2100., 900, true),
+                // The last one began to leave before this came.
+                mark(1, 5000., 500, false),
+            ]
+            .into(),
+        );
+        let ms = |at: f64| Some(at + GRACE);
+        assert_eq!(ends[3], ms(2000. + REST + 800.));
+        assert_eq!(ends[1], ms(2000. + REST + 800. + 600.));
+        assert_eq!(ends[0], ms(2000. + REST + 800. + 600. + 1000.));
+        assert_eq!(ends[2], ms(1500. + REST + 700.));
+        assert_eq!(ends[4], None);
+        assert_eq!(ends[5], ms(5000. + REST + 500.));
+    }
+
+    #[test]
+    fn a_ping_shows_for_two_seconds_and_is_not_restored() -> Result<()> {
+        let me = Actor::Dj(1);
+        let mut view = View::default();
+        view.people.push(Person {
+            role: me,
+            live: true,
+            connected: true,
+            ..Default::default()
+        });
+        let ping = || Annotation::Ping {
+            places: vec![(7, 500, 20), (0, 500, 500)],
+        };
+        assert!(ping().valid());
+        assert!(!Annotation::Ping { places: vec![] }.valid());
+        for i in 0..20 {
+            view.receive_annotation(f64::from(i), me, me, ping());
+        }
+        assert_eq!(view.pings.len(), 12);
+        assert!(view.annotations.is_empty() && view.chat.is_empty());
+        let restored: View = serde_json::from_value(serde_json::to_value(&view)?)?;
+        assert!(restored.pings.is_empty());
+        view.expire_annotations(2019.);
+        assert!(view.pings.is_empty());
+        view.receive_annotation(2020., me, me, ping());
+        assert_eq!(view.pings[0].id, 21, "each ping plays once");
+        view.expire_annotations(9000.);
+        view.settings.annotations = Some(false);
+        view.receive_annotation(9001., me, me, ping());
+        assert!(view.pings.is_empty());
+        Ok(())
     }
 
     #[test]
@@ -353,6 +546,7 @@ mod tests {
                 Annotation::Drawing {
                     places: vec![(0, 500, 500)],
                     points: vec![(-5, 2), (5, -2)],
+                    times: vec![0, 700],
                     pinned: false,
                 },
             );
@@ -362,7 +556,7 @@ mod tests {
         assert!(!line(&"x".repeat(121)).valid());
         assert!(line(&"🎚".repeat(120)).valid());
         for n in 0..30 {
-            view.receive_annotation(1., me, other, line(&n.to_string()));
+            view.receive_chat(me, other, n + 1, n.to_string());
         }
         let marks = || {
             VecDeque::from([
@@ -372,6 +566,7 @@ mod tests {
                     message: Annotation::Drawing {
                         places: vec![(0, 400, 300)],
                         points: vec![(-5, 2), (5, -2)],
+                        times: vec![0, 700],
                         pinned: true,
                     },
                     seen_ms: None,
@@ -419,8 +614,36 @@ mod tests {
         assert!(restored.chat.is_empty() && restored.annotations.is_empty());
         restored.people[0].access = Access::Listener;
         restored.receive_marks(me, marks());
-        restored.receive_annotation(60001., me, other, line("Live"));
+        restored.receive_chat(me, other, 31, "Live".into());
         assert!(restored.chat.is_empty() && restored.annotations.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_deleted_message_keeps_its_place_and_loses_its_text() -> Result<()> {
+        let mut view = View::default();
+        let me = Actor::Dj(1);
+        let other = Actor::Dj(2);
+        for role in [me, other] {
+            view.people.push(Person {
+                role,
+                live: true,
+                connected: true,
+                ..Default::default()
+            });
+        }
+        for (role, id, text) in [(me, 5, "One"), (other, 9, "Two"), (me, 12, "Three")] {
+            view.receive_chat(me, role, id, text.into());
+        }
+        // Whoever deleted it may have left before a returning desk hears of it.
+        view.people.pop();
+        view.receive_annotation(0., me, other, Annotation::DeleteChat { id: 9 });
+        view.receive_annotation(0., me, other, Annotation::DeleteChat { id: 99 });
+        assert_eq!(view.chat.len(), 3);
+        assert_eq!(view.chat[1].deleted, Some(other));
+        let shown = serde_json::to_string(&view.chat)?;
+        assert!(shown.contains("One") && !shown.contains("Two") && shown.contains("Three"));
+        assert!(!Annotation::DeleteChat { id: 0 }.valid());
         Ok(())
     }
 
@@ -434,8 +657,7 @@ mod tests {
         map.remove("dj_colors");
         let settings: Settings = serde_json::from_value(settings)?;
         assert!(!settings.chat_and_pins);
-        let old =
-            serde_json::json!({"kind":"drawing","places":[[0,500,500]],"points":[[-1,-2],[1,2]]});
+        let old = serde_json::json!({"kind":"drawing","places":[[0,500,500]],"points":[[-1,-2],[1,2]],"times":[0,9]});
         let stroke: Annotation = serde_json::from_value(old.clone())?;
         assert!(!stroke.extended());
         assert_eq!(serde_json::to_value(stroke)?, old);

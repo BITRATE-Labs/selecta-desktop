@@ -3,6 +3,7 @@ import { WasmBuffers } from "./wasm-buffers.ts";
 // rules, mixer and demo crate. Text crosses as UTF-8 bytes, because the
 // AudioWorklet that owns it has no TextEncoder/Decoder.
 type Exports = {
+  asker(p: number): void;
   desk_open(
     s: number,
     sl: number,
@@ -57,6 +58,10 @@ export type Net =
   | { type: "hangup"; conn: number };
 
 export class PracticeDesk extends WasmBuffers<Exports> {
+  /** Before it joins a room. */
+  asker(key: Uint8Array) {
+    this.call(key, (p) => this.x.asker(p));
+  }
   private answer(code: number): Answer {
     return { ok: code === 0, data: this.out() };
   }

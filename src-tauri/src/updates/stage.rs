@@ -2,7 +2,7 @@
 //! The first exe remains the launcher. A pending version gets one boot attempt.
 //! It becomes active only after its window has been created successfully.
 use super::*;
-use std::io::Write;
+use std::{io::Write, time::SystemTime};
 use tempfile::{Builder, NamedTempFile};
 const PENDING: &str = "pending.json";
 const STARTING: &str = "starting.json";
@@ -51,6 +51,7 @@ impl Store {
         &self,
         receipt: &[u8],
         current: &Build,
+        step: &dyn Fn(Step),
         download: impl FnOnce(&mut fs::File) -> Result<()>,
     ) -> Result<Release> {
         let release = Release::read(&self.key, receipt)?;
@@ -72,15 +73,18 @@ impl Store {
             }
         }
         let dest = self.top.join(&release.archive);
+        step(Step::Check);
         if !dest.try_exists()? {
             let scratch = Builder::new().prefix("check-").tempdir_in(&self.top)?;
             let zip = scratch.path().join("download.zip");
             let mut f = fs::File::create_new(&zip)?;
+            step(Step::Download);
             download(&mut f)?;
             f.sync_all()?;
             drop(f);
             let bundle = scratch.path().join("app");
-            release.unpack(&zip, &bundle)?;
+            step(Step::Check);
+            release.unpack(&zip, &bundle, || step(Step::Install))?;
             fs::rename(bundle, &dest)?;
         }
         release.verify(&dest)?;
@@ -123,6 +127,26 @@ impl Store {
     fn matches(&self, dir: &Path, release: &Release, build: &Build) -> bool {
         self.top.join(&release.archive) == dir && &release.release == build
     }
+    /// Once this version is the active one, no start falls back to an earlier
+    /// one. The original program still opens if this one is damaged.
+    pub fn tidy(&self, dir: &Path, start: SystemTime) {
+        let named = |slot| self.read(slot).ok().map(|(r, _)| r.archive);
+        if named(ACTIVE).is_none_or(|active| self.top.join(active) != dir) {
+            return;
+        }
+        let Ok(unpacked) = fs::metadata(dir).and_then(|m| m.created()) else {
+            return;
+        };
+        // A later download can wait for the DJ's choice without any slot.
+        let kept = [named(STARTING), named(PENDING)];
+        cleanup::sweep(&self.top, "SHA256SUMS.txt", |name, made| {
+            made < unpacked && manifest::digest(name) && !kept.iter().flatten().any(|k| k == name)
+        });
+        // Selecta closed during these downloads.
+        cleanup::sweep(&self.top, "download.zip", |name, made| {
+            made < start && name.starts_with("check-")
+        });
+    }
     pub fn started(&self, dir: &Path, build: &Build) -> Result<()> {
         if let Ok((pending, _)) = self.read(STARTING)
             && self.matches(dir, &pending, build)
@@ -140,13 +164,14 @@ impl Store {
         }
         Ok(())
     }
-    // Reject direct starts from unknown or incomplete version folders.
+    // Reject direct starts from unknown or incomplete version folders. The
+    // launcher or an earlier start has read what is in the files.
     pub fn installed(&self, dir: &Path, build: &Build) -> Result<()> {
         for slot in [STARTING, ACTIVE, PRIOR] {
             if let Ok((r, _)) = self.read(slot)
                 && self.matches(dir, &r, build)
             {
-                return r.verify(dir);
+                return r.complete(dir).map(drop);
             }
         }
         bail!("Open Selecta.exe in the original folder to finish updating")
@@ -179,9 +204,12 @@ pub(crate) fn launch(dir: &Path) -> Result<Launch> {
 pub(super) fn spawn(dir: &Path) -> std::io::Result<()> {
     spawn_with_invite(dir, None, false)
 }
-/// Open the window through the original launcher, which finds a waiting update.
+/// Open the window from the tray, in the version that is running. Only the
+/// original launcher can start a waiting update.
 pub(crate) fn open_window(dir: &Path) -> std::io::Result<()> {
-    spawn(selecta_room::version::portable_base(dir))
+    let base = selecta_room::version::portable_base(dir);
+    let waiting = production().is_some_and(|(_, key)| Store::new(base, key).pending().is_some());
+    spawn(if waiting { base } else { dir })
 }
 /// Start this same version in the tray. A launcher from before tray mode
 /// drops `--tray` and would open a window with sound, so do not go through it.
@@ -221,10 +249,23 @@ fn start(command: &mut std::process::Command, dir: &Path) -> std::io::Result<()>
 }
 pub(crate) fn started(dir: &Path) -> Result<()> {
     let base = selecta_room::version::portable_base(dir);
-    if base != dir
-        && let Some((_, key)) = production()
-    {
-        Store::new(base, key).started(dir, &Build::default())?
+    let store = production()
+        .filter(|_| base != dir)
+        .map(|(_, key)| Store::new(base, key));
+    if let Some(store) = &store {
+        store.started(dir, &Build::default())?
     }
+    let (dir, now) = (dir.to_owned(), SystemTime::now());
+    // A start never waits for this, or fails because of it.
+    let _ = std::thread::Builder::new()
+        .name("old-versions".into())
+        .spawn(move || {
+            if let Some(store) = store {
+                store.tidy(&dir, now)
+            }
+            if selecta_room::version::installed(&dir) {
+                cleanup::installed(selecta_room::version::portable_base(&dir))
+            }
+        });
     Ok(())
 }

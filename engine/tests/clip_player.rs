@@ -270,10 +270,10 @@ fn a_clip_over_a_replay_never_interrupts_playback() {
 }
 
 #[test]
-fn a_main_preview_is_solo_and_ends_on_the_first_unsafe_block() {
+fn a_main_preview_ends_on_the_first_unsafe_block() {
     let folder = Folder::new("solo");
     for fire in [
-        "deck", "sampler", "record", "room", "master", "stream", "mic", "line", "tail",
+        "deck", "sampler", "record", "master", "stream", "mic", "line", "tail",
     ] {
         let mut live = Live::default();
         live.mix.board.master = 0.75;
@@ -297,7 +297,6 @@ fn a_main_preview_is_solo_and_ends_on_the_first_unsafe_block() {
                         .unwrap(),
                 )
             }
-            "room" => live.clock = Some(RoomClock::waiting()),
             "master" => live.master_send = Some(MasterSend::new(tx, Default::default())),
             "stream" => live.stream_send = Some(Box::new(MasterSend::new(tx, Default::default()))),
             "mic" => {
@@ -307,7 +306,7 @@ fn a_main_preview_is_solo_and_ends_on_the_first_unsafe_block() {
             "line" => input.channels[0] = true,
             "tail" => {
                 live.clip.stop(1);
-                live.clock = Some(RoomClock::waiting());
+                live.mix.board.sampler.mask = 1;
             }
             _ => unreachable!(),
         }
@@ -319,7 +318,7 @@ fn a_main_preview_is_solo_and_ends_on_the_first_unsafe_block() {
         if let Some(recorder) = live.recorder.take() {
             recorder.close().unwrap();
         }
-        live.clock = None;
+        live.mix.board.sampler.mask = 0;
         live.render(&mut block);
         assert!(block.iter().all(|f| f.master == [0.; 2]), "{fire} resumed");
     }

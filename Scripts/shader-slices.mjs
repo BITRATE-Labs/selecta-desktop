@@ -8,6 +8,7 @@ import { closeSync, fstatSync, readFileSync, readSync } from "node:fs";
 import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import path from "node:path";
+import { createGunzip, gunzipSync } from "node:zlib";
 import { track } from "./shader-tracks.mjs";
 
 const [take, name, from, length = "18"] = process.argv.slice(2);
@@ -66,9 +67,10 @@ function near(file, at) {
 }
 async function* rowsOf(name, first = 0) {
   const file = path.join(take, name);
-  for await (const line of createInterface({
-    input: createReadStream(file, { start: first && near(file, first) }),
-  })) {
+  const input = existsSync(file)
+    ? createReadStream(file, { start: first && near(file, first) })
+    : createReadStream(file + ".gz").pipe(createGunzip());
+  for await (const line of createInterface({ input })) {
     const at = Number(/^\{"at":(\d+)/.exec(line)?.[1]);
     if (at > end) return;
     if (at >= first) yield JSON.parse(line);
@@ -124,7 +126,9 @@ function boardAt(at) {
 const waves = path.join(take, "overviews.json");
 const overviews = existsSync(waves)
   ? JSON.parse(readFileSync(waves, "utf8"))
-  : {};
+  : existsSync(waves + ".gz")
+    ? JSON.parse(gunzipSync(readFileSync(waves + ".gz")).toString("utf8"))
+    : {};
 const known = new Map();
 const facts = (d) => {
   if (!known.has(d.id)) {

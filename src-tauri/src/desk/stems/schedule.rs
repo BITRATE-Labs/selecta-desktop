@@ -77,7 +77,7 @@ fn bounds(d: Deck, lines: &PhraseLines) -> (usize, usize) {
     (near, tail.max(near))
 }
 
-pub(super) type Rank = ((Need, u64), bool, usize);
+pub(super) type Rank = ((Need, u64), usize, usize);
 
 pub(super) struct Plan {
     at: usize,
@@ -186,32 +186,38 @@ impl Plan {
         }
     }
 
-    // Prefer a cache hit on identical deadlines. Equal decks take turns,
-    // including the low-priority fill once every playhead is covered.
-    pub fn rank(&self, page: usize, compute: bool, side: usize, turn: usize) -> Rank {
+    // Equal decks take turns, including the low-priority fill once every
+    // playhead is covered. `nth` counts the sections of one deck.
+    pub fn rank(&self, page: usize, nth: usize, side: usize, turn: usize) -> Rank {
         // A long phrase on a parked deck must not hold up an earlier
         // deadline inside the drop playing on another deck.
         let deadline = match self.due(page) {
             (Need::Drop, time) => (Need::Phrase, time + WINDOW_MS),
             due => due,
         };
-        (deadline, compute, (side + DECKS - turn) % DECKS)
+        (deadline, nth, (side + DECKS - turn) % DECKS)
     }
 
-    // A limited worker can keep up with a single deck. Restore normal
-    // throughput when several running decks are close to exhausting cover.
-    pub fn running_short(&self, page: usize) -> bool {
-        self.route != Route::Ready
-            && self
-                .ahead(page)
-                .is_some_and(|n| n as f64 <= 2. * CHUNK as f64 * self.speed)
+    /// The next `n` sections of this deck, without those already `taken`.
+    pub fn targets(&self, c: &Clip, mut taken: Vec<usize>, n: usize) -> Vec<usize> {
+        let first = taken.len();
+        while taken.len() < first + n
+            && let Some(page) = self.target(c, &taken)
+        {
+            taken.push(page);
+        }
+        taken.split_off(first)
     }
 
     // The nearest unprepared page can beat a saved cue many bars away.
     // Look only at the first gap in each direction, not every possible pair.
-    pub fn target(&self, c: &Clip) -> Option<usize> {
-        let ready =
-            |&p: &usize| p < c.detail_len() && !c.detail_ready(p) && c.detail_input_ready(p);
+    fn target(&self, c: &Clip, taken: &[usize]) -> Option<usize> {
+        let ready = |&p: &usize| {
+            p < c.detail_len()
+                && !taken.contains(&p)
+                && !c.detail_ready(p)
+                && c.detail_input_ready(p)
+        };
         if ready(&self.at) {
             return Some(self.at);
         }
@@ -224,7 +230,7 @@ impl Plan {
             linear,
             self.pending.filter(ready),
             self.loop_page.filter(ready),
-            next(c, self.at, &self.order),
+            next(c, self.at, &self.order, taken),
         ]
         .into_iter()
         .flatten()
