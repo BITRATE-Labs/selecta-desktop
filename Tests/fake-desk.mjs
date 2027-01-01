@@ -166,7 +166,7 @@ const reply=(req)=>{
    const events=pages>0?lent.splice(0,1):[];pages-=events.length;
    return {room:1,people:ask.has("people")?crew.map(({role,name})=>({role,name})):[{role:"host",name:"Alex"},{role:"dj-2",name:"Friend"}],events,active:!!events.length,roomShare:false};}
   case "log": return req.action==="crashed"&&ask.has("crash");
-  case "room": return "previous";
+  case "room": return ask.has("startroom")?"previous":"skip";
   case "agent": return {level:"off"};
   case "agent_bridge": if(req.claim)return window.agentAsks; window.agentSays=req; return null;
   case "stage": if(ask.has("visuals"))return {enabled:true,url:location.origin+"/",clients:1};

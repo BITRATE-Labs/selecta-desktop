@@ -1,98 +1,63 @@
 //! Automatic transfers wait for idle. A requested transfer can continue
-//! during a local set, but only an explicit confirmation can end that set.
+//! during a local set. A restart never ends one.
 use super::*;
-use crate::updates::Restart;
 
-fn can_transfer(s: &Session, during_session: bool) -> bool {
+/// Why a download waits.
+fn transfer_hold(s: &Session, during_session: bool) -> Option<&'static str> {
     if s.status.lock().with_people() {
-        return false;
+        return Some("other people are in the room");
     }
     let live = s.live.lock();
-    live.master_send.is_none()
-        && live.stream_send.is_none()
-        && (during_session || (live.recorder.is_none() && live.idle_for_preview()))
-}
-
-impl Restart {
-    /// Cover both audible and queued playback. A controller may have started
-    /// another track after the DJ confirmed in the window.
-    pub(super) fn covers(&self, live: &Live) -> bool {
-        let matches = |board: &Board| {
-            board.sampler.mask == 0
-                && board.decks.iter().all(|d| !d.jog.moving())
-                && match self {
-                    Self::Idle => board.decks.iter().all(|d| !d.playing && !d.sounding()),
-                    Self::EndSession { decks, .. } => {
-                        **decks == board.decks.map(|d| (d.id, d.rev, d.starts, d.playing))
-                    }
-                }
-        };
-        let recording = match self {
-            Self::Idle => None,
-            Self::EndSession { recording, .. } => recording.as_ref(),
-        };
-        let same_take = match (&live.recorder, recording) {
-            (None, None) => true,
-            (Some(rec), Some((id, automatic))) => {
-                rec.automatic == *automatic
-                    && rec.root.file_name().and_then(|n| n.to_str()) == Some(id.as_str())
-            }
-            _ => false,
-        };
-        same_take
-            && live.clock.is_none()
-            && live.master_send.is_none()
-            && live.stream_send.is_none()
-            && matches(&live.mix.board)
-            && matches(&live.mix.forecast().2)
-    }
+    [
+        (live.master_send.is_some(), "sound goes to OBS"),
+        (live.stream_send.is_some(), "a stream is live"),
+        (
+            !during_session && live.recorder.is_some(),
+            "a recording runs",
+        ),
+        (!during_session && !live.idle_for_preview(), "a deck plays"),
+    ]
+    .into_iter()
+    .find_map(|(holds, why)| holds.then_some(why))
 }
 
 impl Desk {
     // Go live also takes mode before checking the restart flag. Neither
     // operation can slip between the other one's check and its state change.
     fn restart_update(&self, v: &Value) -> Result<Value> {
-        let intent: Restart = serde_json::from_value(v["endSession"].clone())?;
-        let mode = self.restart_mode(Some(&intent))?;
-        self.updates.handle(v, || {
-            !selecta_room::stage::keeping_time_for_others()
-                && mode.session().is_ok_and(|s| intent.covers(&s.live.lock()))
-        })
+        let mode = self.restart_mode(true)?;
+        let result = self.updates.handle(v, || true);
+        drop(mode);
+        result
     }
 
-    /// Called from CloseRequested. Never stop a recording during transfer or
-    /// while the DJ can still cancel. Release audio locks before flushing it.
-    pub(crate) fn finish_update_session(&self, intent: &Restart) -> Result<()> {
-        let rec = {
-            let mode = self.restart_mode(Some(intent))?;
-            let mut live = mode.session()?.live.lock();
-            ensure!(
-                intent.covers(&live),
-                "The session changed. Review the update again."
-            );
-            takes::detach(&mut live)
-        };
-        self.finish_detached(rec)
-            .context("The recording could not be saved. Selecta stayed open.")?;
-        Ok(())
+    /// Asked again from CloseRequested. A controller can have started a deck
+    /// since, which keeps this window open.
+    pub(crate) fn check_update_restart(&self) -> Result<()> {
+        self.restart_mode(true).map(drop)
     }
 
     pub(super) fn update_request(&self, v: &Value) -> Result<Value> {
         let old_policy =
             (v["action"] == "policy").then(|| self.updates.settings()["policy"].clone());
 
+        let held = std::cell::Cell::new(None);
         let result = if v["action"] == "restart" {
             self.restart_update(v)
         } else {
             let during_session = v["action"] == "prepare" && v["duringSession"] == true;
             self.updates.handle(v, || {
-                !selecta_room::stage::keeping_time_for_others()
-                    && self.room_attempt.load(Ordering::Acquire) == 0
-                    && self
-                        .mode
-                        .lock()
-                        .session()
-                        .is_ok_and(|s| can_transfer(s, during_session))
+                held.set(if selecta_room::stage::keeping_time_for_others() {
+                    Some("this computer keeps a room in time")
+                } else if self.room_attempt.load(Ordering::Acquire) != 0 {
+                    Some("a room opens")
+                } else {
+                    self.mode.lock().session().map_or_else(
+                        |_| Some("the decks are not ready"),
+                        |s| transfer_hold(s, during_session),
+                    )
+                });
+                held.get().is_none()
             })
         };
         if let (Some(before), Ok(after)) = (old_policy, &result)
@@ -101,11 +66,18 @@ impl Desk {
             self.preferences.touched("updates");
         }
         let action = v["action"].as_str().unwrap_or("status");
+        // The window asks again until the desk lets it, so say it once.
+        let waits = held
+            .get()
+            .map_or_else(String::new, |why| format!("updates {action} waits: {why}"));
         if action != "status" {
+            crate::logs::changed("updates", &waits);
+        }
+        if action != "status" && (result.is_err() || waits.is_empty()) {
             crate::logs::line(&match &result {
                 Ok(s) => format!(
-                    "updates {action}: available {} · pending {}",
-                    s["update"]["build"], s["pending"]
+                    "updates {action}: available {} · downloaded {} · pending {}",
+                    s["update"]["build"], s["downloaded"], s["pending"]
                 ),
                 Err(e) => format!("updates {action} failed. {e:#}"),
             });
@@ -116,6 +88,7 @@ impl Desk {
 
 #[test]
 fn updates_wait_for_solo_idle_with_no_active_recording() -> Result<()> {
+    let can_transfer = |s: &Session, during| transfer_hold(s, during).is_none();
     let idle_for_update = |s: &Session| can_transfer(s, false);
     let s = Session::polled(Library::default(), Live::default(), Faults::default());
     assert!(idle_for_update(&s));
@@ -147,11 +120,11 @@ fn updates_wait_for_solo_idle_with_no_active_recording() -> Result<()> {
     s.live.lock().stream_send = None;
     let (tx, _rx) = crossbeam_channel::bounded(1);
     s.live.lock().master_send = Some(MasterSend::new(tx, Default::default()));
-    assert!(!can_transfer(&s, true), "OBS audio is still on");
+    assert_eq!(transfer_hold(&s, true), Some("sound goes to OBS"));
     s.live.lock().master_send = None;
     assert!(idle_for_update(&s));
     s.live.lock().mix.board.decks[1].playing = true;
-    assert!(!idle_for_update(&s));
+    assert_eq!(transfer_hold(&s, false), Some("a deck plays"));
     assert!(can_transfer(&s, true));
     s.live.lock().mix.board.decks[1].playing = false;
     for automatic in [true, false] {
@@ -172,33 +145,53 @@ fn updates_wait_for_solo_idle_with_no_active_recording() -> Result<()> {
 }
 
 #[test]
-fn a_failed_recording_save_prevents_update_close() -> Result<()> {
+fn an_update_never_restarts_over_a_deck_a_stream_or_a_recording() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let desk = Desk::open(
         dir.path().join("Data"),
         dir.path().into(),
-        "auto-update-save".into(),
+        "auto-update-rest".into(),
         true,
     )?;
-    let key = "take-1000-aaaa";
-    let folder = takes::tests::record(&desk, key, true)?;
-    fs::create_dir(folder.join("take.tmp"))?;
-    let decks = desk
-        .mode
-        .lock()
-        .session()?
-        .live
-        .lock()
-        .mix
-        .board
-        .decks
-        .map(|d| (d.id, d.rev, d.starts, d.playing));
-    let intent = Restart::EndSession {
-        decks: Box::new(decks),
-        recording: Some((key.into(), true)),
+    let live = desk.mode.lock().session()?.live.clone();
+    let refused = |why: &str| {
+        for asked in [
+            desk.check_update_restart(),
+            desk.restart_update(&json!({"action":"restart"})).map(drop),
+        ] {
+            let error = asked.unwrap_err().to_string();
+            assert!(error.contains(why), "{error}");
+        }
+        assert!(!desk.updates.restarting());
     };
-    let error = desk.finish_update_session(&intent).unwrap_err();
-    assert!(error.to_string().contains("could not be saved"), "{error}");
-    assert!(!folder.join("take.json").is_file());
+    desk.check_update_restart()?;
+
+    live.lock().mix.board.decks[2].playing = true;
+    refused("playback");
+    live.lock().mix.board.decks[2].playing = false;
+    desk.check_update_restart()?;
+
+    let (tx, _stream) = crossbeam_channel::bounded(1);
+    live.lock().stream_send = Some(Box::new(MasterSend::new(tx, Default::default())));
+    refused("stream");
+    live.lock().stream_send = None;
+    let (tx, _obs) = crossbeam_channel::bounded(1);
+    live.lock().master_send = Some(MasterSend::new(tx, Default::default()));
+    refused("OBS");
+    live.lock().master_send = None;
+    desk.check_update_restart()?;
+
+    for automatic in [true, false] {
+        live.lock().recorder = Some(Recorder::prepare_session(
+            dir.path().join(format!("take-{automatic}")),
+            true,
+            false,
+            Actor::Solo,
+            automatic,
+        )?);
+        refused("recording");
+        live.lock().recorder = None;
+        desk.check_update_restart()?;
+    }
     Ok(())
 }

@@ -4,6 +4,7 @@ pub(crate) mod camera;
 mod catalog;
 mod changes;
 mod clips;
+mod comeback;
 mod commands;
 mod computers;
 mod cuts;
@@ -216,6 +217,8 @@ pub struct Desk {
     data: Mutex<Data>,
     room_attempt: AtomicU64,
     startup_claimed: AtomicBool,
+    /// What was on the decks when Selecta last ended, until they are back.
+    left_behind: Mutex<Option<Board>>,
     files: Mutex<()>,
     review_read: Mutex<()>,
     unsaved: AtomicBool,
