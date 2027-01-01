@@ -90,7 +90,6 @@ function offerNews(
   mayAsk: boolean,
   readyForNews: boolean,
   notesDue: boolean,
-  features: boolean,
   show: ShowPanel,
 ) {
   if (mayAsk && readyForNews && notesDue && may.notes && !may.movedOn) {
@@ -99,7 +98,7 @@ function offerNews(
       !document.hidden &&
       !document.querySelector("dialog[open],.menuList,.tempoMenu")
     )
-      show(features ? "features" : "whats-new");
+      show("features");
   }
 }
 
@@ -259,7 +258,6 @@ export function useLaunch(
   // An optional setup step must not take the place of an upgrade's notes.
   const unread = useUnseenNotes();
   const features = newFeatures && !lib.qa && !unread;
-  const notesDue = unread || features;
   const deferNotes = !!(
     occupied ||
     toolsOpen ||
@@ -273,7 +271,7 @@ export function useLaunch(
     returning,
     quiet,
     modal,
-    notesDue,
+    features,
   );
   useEffect(() => {
     const may = asks.current;
@@ -294,13 +292,12 @@ export function useLaunch(
     } else if (updateFound && may.update && !may.movedOn) {
       may.update = false;
       show("update-offer");
-    } else offerNews(may, mayAsk, readyForNews, notesDue, features, show);
+    } else offerNews(may, mayAsk, readyForNews, features, show);
   }, [
     mayAsk,
     readyForNews,
     askUsage,
     deferNotes,
-    notesDue,
     features,
     usagePending,
     occupied,

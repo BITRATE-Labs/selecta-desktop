@@ -224,6 +224,7 @@ pub(super) struct Heard {
     pub step: f32,
     pub stepped: u64,
     pub skipped: u64,
+    pub corrected: u64,
     quiet: u64,
     last: f32,
     pub frame: u64,
@@ -306,6 +307,7 @@ impl Shaped {
         }
         let (mut c, _, _) = tests::guest()?;
         c.polled = guest == Guest::PageDesk;
+        c.far = remote;
         let (control, a) = Port::queued(false, Build::default(), 0)?;
         let (bulk, b) = Port::queued(true, Build::default(), 0)?;
         let up = [
@@ -539,6 +541,7 @@ impl Person {
         match &mut self.ear {
             Ear::Desk(d) => {
                 play(&mut d.0.live.lock());
+                self.heard.corrected = d.0.ahead.corrected;
                 self.heard.misses = d.0.clips.values().map(|c| c.misses()).sum();
             }
             Ear::Page(d) => play(&mut d.0.live),
@@ -700,12 +703,13 @@ fn how_a_guest_hears_tracks_leave_the_host() -> Result<()> {
                 let (mbit, loss) = (path.mbit, path.loss * 100.);
                 match evening(path, &[g], wheel, 1) {
                     Ok((h, here)) => format!(
-                        "{mbit:>2} Mbit/s, {loss} % lost, {wheel_text} {g:?}: silent {:.0} ms in {} gaps, longest {:.0}, missing {}, skipped {} ms, step {:.0} at {}, {here:.0} % of the tracks here | host silent {:.0} ms",
+                        "{mbit:>2} Mbit/s, {loss} % lost, {wheel_text} {g:?}: silent {:.0} ms in {} gaps, longest {:.0}, missing {}, skipped {} ms, corrected {}, step {:.0} at {}, {here:.0} % of the tracks here | host silent {:.0} ms",
                         h[1].silent,
                         h[1].gaps,
                         h[1].longest,
                         h[1].misses,
                         h[1].skipped,
+                        h[1].corrected,
                         h[1].step,
                         h[1].stepped,
                         h[0].silent

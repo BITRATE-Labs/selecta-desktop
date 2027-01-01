@@ -74,6 +74,22 @@ Run it without a name for the list of scenarios. `all` runs every one, `--runs N
 
 For the native half of a load, `cargo run --release -p selecta-engine --example track-load -- <audio file>` times the file check, decode, grid and waveform. In real use every load writes one line to the log: `load: 330 s of sound after 412 ms, 0 ms of them queued`.
 
+## Measure a start
+
+[Tests/startup.py](../Tests/startup.py) starts the real program with a made-up library of 10,000 tracks and a linked Rekordbox index, and reports each step as median and worst. It needs Python with psutil and websockets, and Pillow for pictures.
+
+~~~powershell
+npm run build
+cargo build --release --locked -p selecta-desktop --bin selecta-desktop
+python Tests/startup.py target/release/selecta-desktop.exe work/start-1 --json work/before.json
+# change something and build again, then
+python Tests/startup.py target/release/selecta-desktop.exe work/start-2 --compare work/before.json
+~~~
+
+`--case` picks one: `cold` starts with nothing running, `tray` opens from the tray icon, `again` starts a second time with the window minimized, and `crash` ends Selecta while a deck plays and checks that the decks and the window come back. `back` is the time until the decks are loaded again. To compare two builds on a busy PC, run them in turn. `--frames` saves the window every 100 ms instead. Each run has its own portable copy, library and window lock, opens on a desktop nobody sees and leaves the speakers alone. A copy marked with `Data/.isolated` never opens a controller, and with `SELECTA_SILENT=1` no sound device.
+
+In real use every start writes one line to the log, counted in milliseconds from when Windows created the program: `startup: … window 566, … decks 981, tracks 1204, linked 2010 ms`. `tracks` is the library on screen. `linked` is the same after the linked libraries have opened.
+
 ## Leave nothing running
 
 A check closes every browser, server and copy of Selecta it started, also when it fails. Start browsers with `browser()` in [cdp.mjs](../web/cdp.mjs) and call `close()` in `finally`. A script that starts Edge itself needs `--edge-skip-compat-layer-relaunch`: without it Edge restarts at launch, and stopping the process you started leaves the real browser running. It also needs `--disable-features=msWindowTabManagerPublic`: without it every tab stays in Alt+Tab after Edge is gone, headless or not.

@@ -14,8 +14,7 @@ import {
 } from "./api";
 import { Icon } from "./icons";
 import { useBroadcastActive } from "./broadcast";
-import { restartWarning, updateButton } from "./shell-rules";
-import { acceptUpdate, localSession, updateBlock } from "./update-approval";
+import { busyDesk, restartHold, transferHold } from "./update-approval";
 import { inEmptyRoom, leaveAndRestart } from "./empty-room";
 import { Pop } from "./widgets";
 import "./updates.css";
@@ -47,11 +46,28 @@ export type UpdateState = {
   busy: boolean;
   /** Per cent, while an update downloads. */
   progress: number | null;
+  /** What the desk does with the update now. */
+  step?: "download" | "check" | "install" | null;
+};
+/** One press goes all the way to the new version. Closing the window leaves
+ * it going, Cancel ends it. */
+export type UpdateFlow = {
+  digest: string;
+  /** Why the download or the restart waits. */
+  hold?: string;
+  /** Seconds to the restart. */
+  left?: number;
+  error?: string;
 };
 function request(action: string, fields?: object) {
   return send<UpdateState>("updates", { action, ...fields });
 }
-let store: { state?: UpdateState; restarting: boolean; failure?: string } = {
+let store: {
+  state?: UpdateState;
+  flow?: UpdateFlow;
+  restarting: boolean;
+  failure?: string;
+} = {
   restarting: false,
 };
 const listeners = new Set<() => void>();
@@ -94,7 +110,7 @@ function run(action: string, fields?: object) {
         busy: true,
         progress: action === "download" ? 0 : null,
       });
-    timer = window.setInterval(() => void refresh().catch(() => {}), 400);
+    timer = window.setInterval(() => void refresh().catch(() => {}), 250);
   }
   put({ failure: undefined });
   task = request(action, fields)
@@ -194,20 +210,13 @@ function askAtLaunch(on: boolean) {
     complain(e);
   }
 }
-async function restart(
-  digest: string,
-  s: Snapshot,
-  endSession?: ReturnType<typeof localSession>,
-) {
+async function restart(digest: string, s: Snapshot) {
   put({ restarting: true, failure: undefined });
-  const start = (endSession?: ReturnType<typeof localSession>) =>
-    send("updates", { action: "restart", digest, endSession });
+  const start = () => send("updates", { action: "restart", digest });
   try {
-    // Leaving ends what plays, so only what the DJ confirmed may be playing.
-    if (inEmptyRoom(s.room) && sameSession(localSession(s), endSession))
-      await leaveAndRestart(start);
-    else await start(endSession);
-    // The usual close path: the room clock guard and recording flush.
+    if (inEmptyRoom(s.room) && !busyDesk(s)) await leaveAndRestart(start);
+    else await start();
+    // The usual close path, which looks at the decks once more.
     await invoke("caption", { action: "close" });
   } catch (e) {
     put({ restarting: false, failure: String(e) });
@@ -216,174 +225,255 @@ async function restart(
   // Still here: the close guard kept the window open, or the restart failed.
   window.setTimeout(() => put({ restarting: false }), 4000);
 }
-function useUpdateApproval(
-  state: UpdateState | undefined,
-  s: Snapshot,
-  quiet: boolean,
-  blocked: boolean,
-  close: () => void,
+
+/** Start the update on screen, or go on after a failure. */
+export function startUpdate() {
+  const digest = store.state?.update?.digest;
+  if (digest) put({ flow: { digest }, failure: undefined });
+}
+function cancelUpdate() {
+  put({ flow: undefined });
+  // A finished download stays for the next press.
+  if (!store.state?.pending)
+    void run("cancel").catch((e) => put({ failure: String(e) }));
+}
+function patchFlow(patch: Partial<UpdateFlow>) {
+  if (store.flow) put({ flow: { ...store.flow, ...patch } });
+}
+async function restartFlow(s: Snapshot) {
+  const { flow } = store;
+  if (!flow) return;
+  await restart(flow.digest, s);
+  const { failure } = store;
+  // A close the DJ called off ends the update as well.
+  put({
+    failure: undefined,
+    flow: failure
+      ? { digest: flow.digest, error: "Restart failed: " + failure }
+      : undefined,
+  });
+}
+
+/** Carries the update from the press to the restart, also with its window
+ * closed. `open` brings that window up for the countdown. */
+export function useUpdateFlow(
+  s: Snapshot | undefined,
+  performing: boolean,
+  open: () => void,
 ) {
+  const { state, flow, restarting } = useUpdates();
+  const streaming = useBroadcastActive();
   const latest = useRef(s);
   useEffect(() => {
     latest.current = s;
   });
-  const [wanted, want] = useState(false);
-  const [error, warn] = useState("");
-  const approved = useRef(false);
   const ready = !!state?.pending;
-  const digest = state?.update?.digest;
-  const visible = !!digest && (state?.policy !== "off" || ready);
+  const active = !!s && !!flow && !flow.error && !restarting;
+  const hold = !active
+    ? ""
+    : ready
+      ? restartHold(s, streaming, performing)
+      : transferHold(s, streaming);
+  const digest = flow?.digest;
+  const waits = useRef(hold);
   useEffect(() => {
-    if (!visible) close();
-    // Closing, changing versions or starting a set withdraws permission
-    // to restart at the end of a download.
+    waits.current = hold;
+    patchFlow({ hold });
+  }, [hold, active]);
+  useEffect(() => {
+    // An automatic download on its way is this one.
+    if (!active || ready || hold || task) return;
+    run("prepare", { digest, duringSession: true }).catch((e) => {
+      // A stream that starts holds the download back. It goes on afterwards.
+      if (store.flow?.digest === digest && !waits.current)
+        patchFlow({ error: String(e) });
+    });
+  }, [active, ready, hold, digest, state]);
+  const counts = active && ready && !hold;
+  useEffect(() => {
+    if (!counts) return;
+    open();
+    let left = 5;
+    patchFlow({ left });
+    const timer = window.setInterval(() => {
+      patchFlow({ left: --left });
+      if (left) return;
+      window.clearInterval(timer);
+      void restartFlow(latest.current!);
+    }, 1000);
     return () => {
-      approved.current = false;
+      window.clearInterval(timer);
+      patchFlow({ left: undefined });
     };
-  }, [close, digest, visible, quiet, blocked, state?.policy]);
-  async function update(duringSession: boolean) {
-    if (!digest) return;
-    warn("");
-    want(true);
-    approved.current = true;
-    try {
-      await acceptUpdate(digest, {
-        transfer: task,
-        duringSession,
-        approved: () => (approved.current ? store.state : undefined),
-        prepare: (digest) => run("prepare", { digest, duringSession }),
-        restart: () => restart(digest, latest.current),
-      });
-    } catch (e) {
-      warn(String(e));
-    } finally {
-      want(false);
-    }
-  }
-  return { wanted, error, update };
+  }, [counts, open]);
 }
 
-const sameSession = (
-  a: ReturnType<typeof localSession>,
-  b: ReturnType<typeof localSession>,
-) => JSON.stringify(a) === JSON.stringify(b);
+const steps = [
+  ["download", "Downloading", "Downloaded"],
+  ["check", "Checking", "Checked"],
+  ["install", "Installing", "Installed"],
+] as const;
+const megabytes = (bytes: number) => Math.round(bytes / 1e6);
 
-/** Download if needed, then restart, without leaving the window. A set that
- * is playing or recording is ended only after a second press. */
-function useRestartNow(s: Snapshot, streaming: boolean | undefined) {
-  const latest = useRef({ s, streaming });
-  useEffect(() => {
-    latest.current = { s, streaming };
-  });
-  const [working, work] = useState(false);
-  const [asked, ask] = useState<ReturnType<typeof localSession>>();
-  const [error, warn] = useState("");
-  async function go() {
-    const digest = store.state?.update?.digest;
-    if (!digest) return;
-    warn("");
-    const session = localSession(latest.current.s);
-    if (session && !sameSession(session, asked)) return ask(session);
-    ask(undefined);
-    work(true);
-    try {
-      await task;
-      // This press is enough, also while Updates is off.
-      if (store.state?.update?.digest === digest && !store.state.pending)
-        await run("prepare", { digest, duringSession: true });
-      const { pending, update } = store.state ?? {};
-      if (!pending || update?.digest !== digest) return;
-      // A controller can start a deck or a take during the download.
-      const now = localSession(latest.current.s);
-      if (updateBlock(latest.current.s, latest.current.streaming)) return;
-      if (now && !sameSession(now, session)) ask(now);
-      else await restart(digest, latest.current.s, now);
-    } catch (e) {
-      warn(String(e));
-    } finally {
-      work(false);
-    }
-  }
-  return { working, asked: !!asked, cancel: () => ask(undefined), error, go };
-}
-
-function sessionWarning(s: Snapshot) {
-  const recording = s.recordings?.automatic ? "background" : "manual";
-  return restartWarning(
-    s.view.board.decks.some((d) => d.playing),
-    s.record ? recording : undefined,
-  );
-}
-
-function UpdateProgress({
+/** Every step from the press to the new version. */
+function UpdateSteps({
+  s,
   state,
-  busy,
+  flow,
   restarting,
+  close,
 }: {
+  s: Snapshot;
   state: UpdateState;
-  busy: boolean;
+  flow: UpdateFlow | undefined;
   restarting: boolean;
+  close: () => void;
 }) {
-  if (!busy && state.progress == null) return null;
-  const ready = state.pending;
+  const failed = ["Download", "Check", "Install", "Restart"].findIndex((name) =>
+    flow?.error?.startsWith(name + " failed"),
+  );
+  const { pending } = state;
+  const at =
+    failed >= 0
+      ? failed
+      : pending
+        ? steps.length
+        : Math.max(
+            0,
+            steps.findIndex(([id]) => id === state.step),
+          );
+  const size = megabytes(state.update!.bytes);
+  const share = pending || at ? 100 : (state.progress ?? 0);
+  const counting = flow?.left != null || restarting;
   return (
-    <div className="updateProgress" role="status">
-      <progress max={100} value={ready ? 100 : (state.progress ?? undefined)} />
-      {state.progress == null && !ready
-        ? "Checking update…"
-        : updateButton(state, restarting)?.label}
+    <div className="updatePanel" data-id="update-steps">
+      <ol className="updateSteps">
+        {steps.map(([id, name, done], i) => (
+          <li
+            key={id}
+            data-step={id}
+            data-state={
+              i < at
+                ? "done"
+                : i > at || flow?.hold
+                  ? "later"
+                  : flow?.error
+                    ? "failed"
+                    : "now"
+            }
+          >
+            {i < at ? done : (!i && !pending && flow?.hold) || name}
+            {id === "download" && (
+              <>
+                <span>
+                  {share < 100 && failed < 0
+                    ? megabytes(state.update!.bytes * (share / 100)) + " of "
+                    : ""}
+                  {size} MB
+                </span>
+                {failed !== 0 && (
+                  <progress max={100} value={share} aria-label="Download" />
+                )}
+              </>
+            )}
+          </li>
+        ))}
+        <li
+          data-step="restart"
+          data-state={
+            failed === steps.length
+              ? "failed"
+              : counting
+                ? "now"
+                : pending
+                  ? "next"
+                  : "later"
+          }
+          role="status"
+        >
+          {restarting
+            ? "Restarting…"
+            : flow?.left != null
+              ? "Restarting in " + flow.left
+              : (pending && flow?.hold) || "Restart"}
+        </li>
+      </ol>
+      {flow?.error && (
+        <p role="alert" className="amber">
+          {flow.error}
+        </p>
+      )}
+      <div className="updateActions">
+        <button
+          className="bare"
+          data-id="update-cancel-flow"
+          disabled={restarting}
+          onClick={() => {
+            cancelUpdate();
+            close();
+          }}
+        >
+          Cancel
+        </button>
+        {flow?.left != null && (
+          <button
+            className="primary"
+            data-id="update-restart-now"
+            disabled={restarting}
+            onClick={() => void restartFlow(s)}
+          >
+            Restart now
+          </button>
+        )}
+        {flow?.error && (
+          <button
+            className="primary"
+            data-id="update-again"
+            onClick={startUpdate}
+          >
+            Try again
+          </button>
+        )}
+      </div>
     </div>
   );
 }
 
-// The confirmation can appear on open or replace download progress.
-function focusCancel(el: HTMLButtonElement | null) {
-  el?.setAttribute("autofocus", "");
-  if (el?.closest("dialog[open]")) el.focus();
-}
-
-/** Opens by itself at launch, and from the title bar. */
-export function UpdateOffer({
-  s,
-  quiet,
-  close,
-}: {
-  s: Snapshot;
-  quiet: boolean;
-  close: () => void;
-}) {
-  const { state, restarting, failure } = useUpdates();
-  const streaming = useBroadcastActive();
-  const block = updateBlock(s, streaming);
-  const { wanted, error, update } = useUpdateApproval(
-    state,
-    s,
-    quiet,
-    !!block,
-    close,
-  );
+/** Opens by itself at launch, from the title bar and for the countdown. */
+export function UpdateOffer({ s, close }: { s: Snapshot; close: () => void }) {
+  const { state, flow, restarting, failure } = useUpdates();
+  const gone =
+    !state?.update || (state.policy === "off" && !state.pending && !flow);
+  useEffect(() => {
+    if (gone) close();
+  }, [gone, close]);
   if (!state?.update) return null;
-  const { digest } = state.update;
+  const { app } = state.update.build;
+  if (flow || restarting)
+    return (
+      <Pop
+        title={flow?.error ? "Update failed" : "Update to " + app}
+        close={close}
+        dismissal={restarting ? "locked" : undefined}
+      >
+        <UpdateSteps
+          s={s}
+          state={state}
+          flow={flow}
+          restarting={restarting}
+          close={close}
+        />
+      </Pop>
+    );
   const ready = state.pending;
-  const busy = wanted || restarting;
-  const session = localSession(s);
-  const confirm = ready && !!session && !block;
-  const warning =
-    block ||
-    (session &&
-      (ready
-        ? sessionWarning(s)
-        : "Your session can continue during the download. Selecta will ask before restarting."));
-  const message = error || failure;
   return (
     <Pop
       title={
         "Selecta " +
-        state.update.build.app +
+        app +
         (ready || state.downloaded ? " is ready to install" : " is available")
       }
       close={close}
-      dismissal={restarting ? "locked" : undefined}
     >
       <div className="updatePanel" data-id="update-offer">
         {state.update.notes && (
@@ -393,49 +483,30 @@ export function UpdateOffer({
           </div>
         )}
         {!state.update.compatible && <OldRooms />}
-        {warning && (
-          <p role="status" className={confirm ? "updateSummary" : undefined}>
-            {warning}
-          </p>
-        )}
-        {message && (
+        {failure && (
           <p role="alert" className="amber">
-            {message}
+            {failure}
           </p>
         )}
-        <UpdateProgress state={state} busy={busy} restarting={restarting} />
         <div className="updateActions">
-          {!confirm && (
-            <label className="check">
-              <input
-                type="checkbox"
-                data-id="update-dont-ask"
-                defaultChecked={!asksAtLaunch()}
-                onChange={(e) => askAtLaunch(!e.target.checked)}
-              />
-              Don’t ask again
-            </label>
-          )}
-          <button
-            key={confirm ? "cancel" : "later"}
-            ref={confirm ? focusCancel : undefined}
-            className="bare"
-            disabled={restarting}
-            onClick={close}
-          >
+          <label className="check">
+            <input
+              type="checkbox"
+              data-id="update-dont-ask"
+              defaultChecked={!asksAtLaunch()}
+              onChange={(e) => askAtLaunch(!e.target.checked)}
+            />
+            Don’t ask again
+          </label>
+          <button className="bare" onClick={close}>
             {ready ? "On next launch" : "Not now"}
           </button>
           <button
-            key={confirm ? "confirm" : "update"}
             className="primary"
             data-id="update-now"
-            data-agent-secret={confirm || undefined}
-            disabled={busy || !!block}
-            onClick={() =>
-              void (ready ? restart(digest, s, session) : update(!!session))
-            }
+            onClick={startUpdate}
           >
-            {ready ? "Restart" : "Update"}
+            {ready ? "Restart" : "Update and restart"}
           </button>
         </div>
       </div>
@@ -489,35 +560,18 @@ function UpdateActions({
   streaming,
   busy,
   start,
-  now,
-  block,
+  update: go,
 }: UpdateView & {
   busy: boolean;
   start: (op: string, fields?: object) => Promise<void>;
-  now: ReturnType<typeof useRestartNow>;
-  block: string;
+  update: () => void;
 }) {
   const { update, pending } = state;
   const restartButton = update && (
-    <button
-      className="primary"
-      data-id="update-restart"
-      // A press can join a download that is already running.
-      disabled={now.working || !!block}
-      onClick={() => void now.go()}
-    >
+    <button className="primary" data-id="update-restart" onClick={go}>
       {pending ? "Restart" : "Update and restart"}
     </button>
   );
-  if (now.asked)
-    return (
-      <div className="updateActions">
-        <button ref={focusCancel} className="bare" onClick={now.cancel}>
-          Cancel
-        </button>
-        {restartButton}
-      </div>
-    );
   return (
     <div className="updateActions">
       {pending ? (
@@ -559,23 +613,19 @@ function UpdateActions({
 }
 
 function UpdateOptions({
-  s,
   state,
   streaming,
   action,
   start,
-  now,
+  update,
   restarting,
 }: UpdateView & {
-  s: Snapshot;
   action: string;
   start: (op: string, fields?: object) => Promise<void>;
-  now: ReturnType<typeof useRestartNow>;
+  update: () => void;
   restarting: boolean;
 }) {
-  const locked = now.working || restarting;
-  const busy = !!action || state.busy || locked;
-  const block = state.update ? updateBlock(s, streaming) : "";
+  const busy = !!action || state.busy || restarting;
   return (
     <>
       {state.isolated && <small>Offline update test · Local files only</small>}
@@ -583,7 +633,7 @@ function UpdateOptions({
         Updates
         <select
           data-id="update-policy"
-          disabled={locked || (!!action && action !== "prepare")}
+          disabled={restarting || (!!action && action !== "prepare")}
           value={state.policy}
           onChange={(e) =>
             void start("policy", { policy: e.currentTarget.value })
@@ -597,37 +647,36 @@ function UpdateOptions({
         </select>
       </label>
       <UpdateDetails state={state} streaming={streaming} />
-      <UpdateProgress state={state} busy={busy} restarting={restarting} />
-      {now.asked ? (
-        <p role="status" className="updateSummary">
-          {sessionWarning(s)}
-        </p>
-      ) : (
-        state.pending && block && <p role="status">{block}</p>
+      {busy && state.progress != null && (
+        <progress
+          className="updateBar"
+          max={100}
+          value={state.progress}
+          aria-label="Download"
+        />
       )}
       <UpdateActions
         state={state}
         streaming={streaming}
         busy={busy}
         start={start}
-        now={now}
-        block={block}
+        update={update}
       />
     </>
   );
 }
 
 export function AboutSelecta({
-  s,
   close,
   notes,
+  update,
   diagnostics,
   installed,
   dataFolder,
 }: {
-  s: Snapshot;
   close: () => void;
   notes: () => void;
+  update: () => void;
   diagnostics: () => void;
   installed: boolean;
   dataFolder?: string;
@@ -635,7 +684,6 @@ export function AboutSelecta({
   const desktop = "__TAURI_INTERNALS__" in window;
   const { state, restarting, failure } = useUpdates();
   const streaming = useBroadcastActive();
-  const now = useRestartNow(s, streaming);
   const [action, working] = useState("");
   const [error, warn] = useState("");
   const [linkError, setLinkError] = useState("");
@@ -652,13 +700,13 @@ export function AboutSelecta({
     setLinkError("");
     await send("repository_page").catch((e) => setLinkError(String(e)));
   }
-  const message = error || now.error || failure;
+  const message = error || failure;
   return (
     <Pop
       title="About Selecta"
       close={close}
       closeId="about-close"
-      dismissal={now.working || restarting ? "locked" : undefined}
+      dismissal={restarting ? "locked" : undefined}
       scrollBody
     >
       <section className="updatePanel">
@@ -709,8 +757,7 @@ export function AboutSelecta({
           state &&
           (state.configured ? (
             <UpdateOptions
-              s={s}
-              now={now}
+              update={update}
               restarting={restarting}
               state={state}
               streaming={streaming}
