@@ -224,6 +224,7 @@ pub(super) struct Heard {
     pub step: f32,
     pub stepped: u64,
     pub skipped: u64,
+    pub corrected: u64,
     quiet: u64,
     last: f32,
     pub frame: u64,
@@ -283,9 +284,8 @@ impl Shaped {
             shaping: false,
         })
     }
-    pub fn join(&mut self, guest: Guest, remote: bool) -> Result<usize> {
-        let pair = self.people.len() as u64 + 1;
-        let cookie = [pair as u8; 32];
+    /// A pair of sockets reaches the clock. Returns what it sends them.
+    fn dial(&mut self, guest: Guest, remote: bool, who: u64, pair: u64) -> Result<[Lane; 2]> {
         let mut down = vec![];
         for bulk in [false, true] {
             let (mut port, out) = Port::queued(bulk, Build::default(), 0)?;
@@ -294,18 +294,53 @@ impl Shaped {
                 port.relay();
             }
             port.skip = matches!(guest, Guest::PageDesk | Guest::PageListener);
-            port.backfill = guest == Guest::Desk;
+            port.backfill = matches!(guest, Guest::Desk | Guest::Listener);
             down.push(Lane::new(&port, out, bulk, remote && bulk));
             self.clock.input(Input::Open {
                 pair,
-                cookie: cookie[..size_of::<Cookie>()].try_into()?,
+                cookie: [who as u8; 16],
                 admission: Default::default(),
-                name: format!("Guest {pair}"),
+                name: format!("Guest {who}"),
                 port,
             });
         }
+        Ok(down.try_into().ok().unwrap())
+    }
+    /// Someone's line is dead for `ms`, longer than the room keeps their
+    /// place. Then their app connects again.
+    fn returns(&mut self, i: usize, guest: Guest, ms: u64) -> Result<()> {
+        let pair = self.people[i].pair;
+        self.clock.input(Input::End(pair));
+        self.clock.depart(Actor::Dj(pair as u32));
+        for _ in 0..ms {
+            self.ms += 1;
+            self.clock.step(self.ms * 48)?;
+        }
+        let back = pair + 100;
+        self.people[i].down = self.dial(guest, true, pair, back)?;
+        self.people[i].pair = back;
+        let (control, a) = Port::queued(false, Build::default(), 0)?;
+        let (bulk, b) = Port::queued(true, Build::default(), 0)?;
+        self.people[i].up = [
+            Lane::new(&control, a, false, false),
+            Lane::new(&bulk, b, true, true),
+        ];
+        let (c, link) = self.desk(i);
+        c.closed(Err(anyhow!("Room connection lost")), &mut 0.);
+        *link = SessionLink {
+            pair: back,
+            control,
+            bulk,
+        };
+        c.linked();
+        Ok(())
+    }
+    pub fn join(&mut self, guest: Guest, remote: bool) -> Result<usize> {
+        let pair = self.people.len() as u64 + 1;
+        let down = self.dial(guest, remote, pair, pair)?;
         let (mut c, _, _) = tests::guest()?;
         c.polled = guest == Guest::PageDesk;
+        c.far = remote;
         let (control, a) = Port::queued(false, Build::default(), 0)?;
         let (bulk, b) = Port::queued(true, Build::default(), 0)?;
         let up = [
@@ -342,12 +377,11 @@ impl Shaped {
                 },
             )))
         };
-        let mut down = down.into_iter();
         self.people.push(Person {
             ear,
             pair,
             up,
-            down: [down.next().unwrap(), down.next().unwrap()],
+            down,
             remote,
             owed: 0.,
             heard: Heard::default(),
@@ -408,6 +442,15 @@ impl Shaped {
             self.step()?;
         }
         Ok(())
+    }
+    /// Milliseconds until this person is in the room.
+    fn waits(&mut self, i: usize) -> Result<u64> {
+        let from = self.ms;
+        while !self.desk(i).0.status.lock().online {
+            ensure!(self.ms - from < 60_000, "Nothing to hear for a minute");
+            self.run(10)?;
+        }
+        Ok(self.ms - from)
     }
     /// How much of a deck's track this person has, from 0 to 1.
     pub fn has(&self, i: usize, side: usize) -> f64 {
@@ -539,6 +582,7 @@ impl Person {
         match &mut self.ear {
             Ear::Desk(d) => {
                 play(&mut d.0.live.lock());
+                self.heard.corrected = d.0.ahead.corrected;
                 self.heard.misses = d.0.clips.values().map(|c| c.misses()).sum();
             }
             Ear::Page(d) => play(&mut d.0.live),
@@ -700,12 +744,13 @@ fn how_a_guest_hears_tracks_leave_the_host() -> Result<()> {
                 let (mbit, loss) = (path.mbit, path.loss * 100.);
                 match evening(path, &[g], wheel, 1) {
                     Ok((h, here)) => format!(
-                        "{mbit:>2} Mbit/s, {loss} % lost, {wheel_text} {g:?}: silent {:.0} ms in {} gaps, longest {:.0}, missing {}, skipped {} ms, step {:.0} at {}, {here:.0} % of the tracks here | host silent {:.0} ms",
+                        "{mbit:>2} Mbit/s, {loss} % lost, {wheel_text} {g:?}: silent {:.0} ms in {} gaps, longest {:.0}, missing {}, skipped {} ms, corrected {}, step {:.0} at {}, {here:.0} % of the tracks here | host silent {:.0} ms",
                         h[1].silent,
                         h[1].gaps,
                         h[1].longest,
                         h[1].misses,
                         h[1].skipped,
+                        h[1].corrected,
                         h[1].step,
                         h[1].stepped,
                         h[0].silent
@@ -788,4 +833,79 @@ fn a_slow_wheel_moves_a_guests_record_without_stops() -> Result<()> {
     let (_, still, _) = slow_turn(60, false)?;
     assert!(still > 1000, "The wheel has to be slow enough to show it");
     Ok(())
+}
+
+// A listening desktop waited for all the sound of the set, a minute and more,
+// a DJ's desktop for the last 20 s of it. Both join as fast as a page now, also
+// when their place in the room was given up.
+#[test]
+fn a_desktop_hears_a_long_set_as_soon_as_a_page_does() -> Result<()> {
+    let page = joins_a_set(Guest::PageDesk)?;
+    for guest in [Guest::Desk, Guest::Listener] {
+        let desktop = joins_a_set(guest)?;
+        assert!(
+            desktop < page + 500,
+            "{guest:?} after {desktop} ms, a page after {page} ms"
+        );
+    }
+    Ok(())
+}
+/// A loop can go round right after somebody joined. Its start has to be there.
+#[test]
+fn who_joins_during_a_loop_hears_it_go_round() -> Result<()> {
+    for late in [0, 900, 1800] {
+        let mut r = Shaped::new(internet(50., 0.0005), 1)?;
+        r.join(Guest::Desk, false)?;
+        r.run(100)?;
+        for side in 0..4 {
+            r.load(side, side);
+            r.run(500)?;
+            r.act(side, Op::Fader, 0.8);
+            r.act(side, Op::Play, 0.);
+        }
+        r.run(10_000)?;
+        r.act(0, Op::Loop, 8.);
+        r.run(4000 + late)?;
+        assert!(r.clock.board().decks[0].looping());
+        r.shaping = true;
+        let i = r.join(Guest::Desk, true)?;
+        r.waits(i)?;
+        r.run(4000)?;
+        assert_eq!(r.heard(i).misses, 0, "joined {late} ms later");
+    }
+    Ok(())
+}
+/// Four decks have played for 25 s. Returns the milliseconds until the guest
+/// hears them.
+fn joins_a_set(guest: Guest) -> Result<u64> {
+    let mut r = Shaped::new(internet(50., 0.0005), 1)?;
+    r.join(Guest::Desk, false)?;
+    r.run(100)?;
+    for side in 0..4 {
+        r.load(side, side);
+        r.run(500)?;
+    }
+    for side in 0..4 {
+        r.act(side, Op::Fader, 0.8);
+        r.act(side, Op::Play, 0.);
+    }
+    r.run(25_000)?;
+    assert!(r.clock.board().decks[..4].iter().all(|d| d.playing));
+    r.shaping = true;
+    let i = r.join(guest, true)?;
+    let took = r.waits(i)?;
+    println!("{guest:?} after {took} ms");
+    // The rest follows, for the room's exact mix (client/exact.rs).
+    assert_eq!(r.desk(i).0.replay.is_some(), guest != Guest::PageDesk);
+    assert_eq!(r.heard(i).misses, 0, "{guest:?} mixed sound it lacks");
+    if guest == Guest::Listener {
+        r.run(5000)?;
+        r.returns(i, guest, 8000)?;
+        let again = r.waits(i)?;
+        println!("{guest:?} back after {again} ms");
+        assert!(again < took + 500, "{again} ms to come back");
+        assert!(r.desk(i).0.replay.is_some());
+        assert_eq!(r.heard(i).misses, 0, "mixed sound it lacks");
+    }
+    Ok(took)
 }

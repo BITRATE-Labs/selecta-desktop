@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import console from "node:console";
 import { component } from "./component.mjs";
+import { drawnPaths } from "./drawn-paths.mjs";
 
 await component(
   {
@@ -10,6 +11,7 @@ await component(
       import { Profiler } from "react";
       import { createRoot, flushSync } from "react-dom/profiling";
       import { Spectrum } from "./src/sound-curve";
+      ${drawnPaths}
       const root=createRoot(document.querySelector("main"));
       const later=window.setTimeout.bind(window);
       const clear=window.clearTimeout.bind(window);
@@ -57,12 +59,9 @@ await component(
       };
       window.pending=()=>[reads.size,frames.size];
       window.paths=()=>[...document.querySelectorAll("figure")].map(el=>
-        [...el.querySelectorAll("path")].map(p=>p.getAttribute("d")));
+        el.querySelector("canvas").paths);
       window.labels=()=>[...document.querySelectorAll("output")].map(o=>o.textContent);
       window.hot=()=>document.querySelectorAll("output.bad").length;
-      window.writes=0;
-      new MutationObserver(rows=>writes+=rows.length).observe(document.querySelector("main"),
-        {subtree:true,attributes:true,attributeFilter:["d"]});
       sample=levels(0);
       show(2);
     `,
@@ -75,16 +74,16 @@ await component(
     await read("paint()");
     const [a, b] = await read("paths()");
     assert.deepEqual(a, b);
-    assert.equal(a.length, 4);
+    assert.equal(a.length, 3);
     assert.ok(a.every((path) => path.split(" Q").length === 31));
     assert.deepEqual(await read("pending()"), [1, 0]);
-    await read("commits=writes=0");
+    await read("commits=draws=0");
     let writes = 0;
     for (let n = 1; n <= 20; n++) {
       await read(`next(${n / 10})`);
       await until(`labels()[0]==="${(n / 10).toFixed(1)}"`);
       await read("paint(4)");
-      const painted = await read("writes");
+      const painted = await read("draws");
       assert.ok(painted > writes, "each moving sample repaints the graph");
       writes = painted;
     }
@@ -111,24 +110,30 @@ await component(
     await read("paint()");
     const [changed, same] = await read("paths()");
     assert.deepEqual(changed, same);
-    assert.deepEqual(changed.slice(0, 3), before.slice(0, 3));
-    assert.notEqual(changed[3], before[3]);
+    assert.deepEqual(changed.slice(0, 2), before.slice(0, 2));
+    assert.notEqual(changed[2], before[2]);
     // The level before a cut is above the result, before a lift below it, and
     // both stay on the graph.
-    const [, result, cut, lift] = changed.map((path) =>
-      path.match(/-?[\d.]+/g).map(Number),
+    const [result, cut, lift] = changed.map((path) =>
+      path
+        .split(" V")[0]
+        .match(/-?[\d.]+/g)
+        .map(Number),
     );
     const heights = (list) => list.filter((_, i) => i % 2);
     for (const list of [cut, lift])
       assert.ok(heights(list).every((y) => y >= 0 && y <= 100));
     assert.ok(heights(cut).every((y, i) => y <= heights(result)[i]));
     assert.ok(heights(lift).every((y, i) => y >= heights(result)[i]));
-    await read("commits=writes=0");
+    await read("commits=draws=0");
     for (let n = 0; n < 5; n++) await read("next(2).then(()=>paint())");
-    assert.deepEqual(await read("[commits,writes,requests]"), [0, 0, 27]);
+    assert.deepEqual(await read("[commits,draws,requests]"), [0, 0, 27]);
     await read("show(2,null)");
-    assert.deepEqual(await read("paths()[0]"), before.slice(0, 2));
     await read("next(2).then(()=>paint())");
+    assert.deepEqual(await read("paths()[0]"), [
+      before[0],
+      before[0].split(" V")[0],
+    ]);
     await read("show(2,1)");
     await read("next(2).then(()=>paint())");
     assert.deepEqual(await read("paths()"), [changed, changed]);
@@ -153,7 +158,7 @@ await component(
     assert.deepEqual(await read("pending()"), [0, 0]);
     assert.deepEqual(logs, []);
     console.log(
-      "Both Master plots followed 20 replies without React commits, and wrote no paths at rest.",
+      "Both Master plots followed 20 replies without React commits, and drew nothing at rest.",
     );
   },
 );
