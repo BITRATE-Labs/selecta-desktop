@@ -146,6 +146,9 @@ pub(super) struct Pickup {
     /// A reassigned physical strip must meet each new control once, even
     /// when the default mode permits an immediate move.
     reassigned: BTreeSet<String>,
+    /// Tempo faders of decks that just went back to their own tempo. The board
+    /// can still show the old place for a moment.
+    returned: BTreeMap<String, Instant>,
     /// Other DJs are in the room, so shared controls catch whatever the
     /// setting. A control still on the shared value carries on.
     room: bool,
@@ -246,6 +249,16 @@ impl Pickup {
         }
     }
 
+    /// The deck is back at its own tempo. Wherever its fader is, it has to come
+    /// past zero before it counts again.
+    fn returned(&mut self, key: String, now: Instant) {
+        if let Some(p) = self.positions.get_mut(&key) {
+            p.waiting = true;
+            p.pending.clear();
+        }
+        self.returned.insert(key, self.clock(now));
+    }
+
     fn take_at_zero(&mut self, port: &str, key: &str, value: f64) -> bool {
         let waiting = value > TOLERANCE;
         if !waiting {
@@ -279,9 +292,17 @@ impl Pickup {
         if self.zero.contains(key) {
             return self.take_at_zero(port, key, value);
         }
-        let catch = self.catches(key) || held.is_some();
         let dump = self.dumping(now);
         let now = self.clock(now);
+        let (mut target, mut held) = (target, held);
+        if let Some(&at) = self.returned.get(key) {
+            if now.saturating_duration_since(at) < LAG {
+                (target, held) = (0.5, Some(0.5));
+            } else {
+                self.returned.remove(key);
+            }
+        }
+        let catch = self.catches(key) || held.is_some();
         let pos = self.positions.entry(key.to_owned()).or_default();
         let first = pos.port != port;
         if first {
@@ -300,6 +321,7 @@ impl Pickup {
         pos.advance(value, target, now, acquired, take);
         if take {
             self.reassigned.remove(key);
+            self.returned.remove(key);
         }
         if take && let Some(joined) = &mut self.joined {
             joined.insert(key.to_owned());
@@ -380,6 +402,10 @@ impl Midi {
             p.zero.remove(&key);
         }
     }
+    pub(crate) fn tempo_returned(&self, side: usize) {
+        let key = format!("{}.pitch", char::from(b'a' + side as u8));
+        self.pickup.lock().returned(key, Instant::now());
+    }
     pub(crate) fn take_axis(
         &self,
         port: &str,
@@ -455,6 +481,33 @@ mod tests {
             assert_eq!(taken(mode, &[0.9, 0.8, 0.74]), [false, false, true]);
             assert_eq!(taken(mode, &[0.1, 0.3, 0.5]), [false, false, true]);
             assert_eq!(taken(mode, &[0.5, 0.505]), [false, true]);
+        }
+    }
+
+    #[test]
+    fn a_tempo_fader_cannot_pull_a_deck_back_from_its_own_tempo() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        for mode in [Mode::Instant, Mode::Catch] {
+            let mut p = Pickup::default();
+            p.preferences.mode = mode;
+            let mut take = |x, target, held, ms| {
+                if ms == 100 {
+                    p.returned("a.pitch".into(), at(100));
+                }
+                p.take("deck", "a.pitch", x, target, held, at(ms))
+            };
+            // The hand swept past zero to 0.75 a moment ago.
+            take(0.49, 0.5, None, 0);
+            take(0.5, 0.5, None, 10);
+            assert!(take(0.75, 0.5, None, 20));
+            // The board still shows the old place, then zero.
+            assert!(!take(0.751, 0.75, None, 100));
+            assert!(!take(0.749, 0.75, None, 200));
+            assert!(!take(0.751, 0.5, Some(0.5), 300));
+            assert!(!take(0.6, 0.5, Some(0.5), 5000));
+            assert!(take(0.49, 0.5, Some(0.5), 5100));
+            assert!(take(0.4, 0.49, None, 5200));
         }
     }
 

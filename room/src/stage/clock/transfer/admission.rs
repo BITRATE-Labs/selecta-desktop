@@ -13,12 +13,12 @@ impl Clock {
             if self.missing_samples(who) {
                 continue;
             }
-            // Browser guests join around the playhead. Desktops that can
-            // finish the exact replay later still need the full preroll.
+            // Everyone joins around the playhead. A desktop is told which
+            // earlier pages it still gets, for the exact replay.
             let port = self.participants[&who].ports.control.as_ref();
             let skip = port.is_some_and(|p| p.skip);
             let backfill = port.is_some_and(|p| p.backfill);
-            if self.missing_decks(who, skip, backfill) {
+            if self.missing_decks(who, skip || backfill) {
                 continue;
             }
             let missing = if backfill {
@@ -41,7 +41,7 @@ impl Clock {
         })
     }
 
-    fn missing_decks(&self, who: Actor, skip: bool, backfill: bool) -> bool {
+    fn missing_decks(&self, who: Actor, now: bool) -> bool {
         self.tracks.iter().enumerate().any(|(i, k)| {
             let Some(key) = *k else { return false };
             let deck = &self.board.decks[i];
@@ -51,10 +51,11 @@ impl Clock {
             let s = &self.cache[&key];
             // Audio nobody has any more keeps nobody out.
             let comes = !s.failed && self.participants.contains_key(&s.source);
-            let preroll = !skip
-                && s.used.iter().enumerate().any(|(j, u)| {
-                    *u && (!backfill || s.recent(j, self.now)) && !self.cached_by(who, key, j)
-                });
+            let preroll = !now
+                && s.used
+                    .iter()
+                    .enumerate()
+                    .any(|(j, u)| *u && !self.cached_by(who, key, j));
             preroll
                 || s.range(deck.pos as usize)
                     .any(|j| (comes || s.loaded(j)) && !self.cached_by(who, key, j))

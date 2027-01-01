@@ -1,3 +1,4 @@
+import { leadingDecks } from "./silence-rule";
 import { buttonSnap, landmarks } from "./smart-snap";
 import {
   complain,
@@ -26,7 +27,7 @@ export function snapChange(
 ) {
   const d = board.decks[side];
   const pair = buttonSnap(
-    board.decks,
+    leadingDecks(board, side),
     board.tempo_master,
     side,
     (i) => {

@@ -279,7 +279,7 @@ fn put_markers(library: &Library, desk: &Desk) -> Result<Vec<shared::Put>> {
     {
         let key = format!("mine-{:016x}", n + 1);
         let now = json!({"at":at,"end":end,"memory":memory,"pad":pad,"name":name,
-            "art":{"ink":"mint","icon":if n == 3 {"note"} else {"mark"}},
+            "art":{"ink":"mint","icon":if n == 3 {"note"} else {"mark"},"side":"left"},
             "hidden":false,"note":format!("{name} note"),"hover":n%2 == 0});
         puts.push(json!({"key":key,"was":null,"now":now}));
     }
@@ -288,8 +288,8 @@ fn put_markers(library: &Library, desk: &Desk) -> Result<Vec<shared::Put>> {
             .unwrap();
         let mut now = was.clone();
         now.art = Some(CueStyle {
-            ink: Ink::Sky,
-            icon: Symbol::Vocal,
+            weight: Some(LineWeight::Top),
+            ..CueStyle::new(Ink::Sky, Symbol::Vocal)
         });
         now.hidden = cue.key == "linked-b";
         now.note = "Imported note".into();
@@ -375,10 +375,7 @@ fn edit_markers(puts: &[shared::Put]) -> Vec<shared::Put> {
             let mut changed = p.now.clone().unwrap();
             changed.note.push_str("\nCheck");
             changed.hover = !changed.hover;
-            changed.art = Some(CueStyle {
-                ink: Ink::Pink,
-                icon: Symbol::Star,
-            });
+            changed.art = Some(CueStyle::new(Ink::Pink, Symbol::Star));
             if p.key.starts_with("mine-") {
                 changed.at = changed.at.map(|at| at + 1200);
                 changed.end = changed.end.map(|end| end + 2400);

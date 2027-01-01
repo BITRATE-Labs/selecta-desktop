@@ -147,5 +147,27 @@
     "talk": "hold",
     "voicemute": "button",
     "micbutton": "button"
+  },
+  "visuals": {
+    "hit-black": "hold",
+    "next": "button",
+    "scene-1": "button",
+    "scene-2": "button",
+    "scene-3": "button",
+    "scene-4": "button",
+    "scene-5": "button",
+    "scene-6": "button",
+    "scene-7": "button",
+    "scene-8": "button",
+    "show-glitch": "button",
+    "show-ink": "button",
+    "show-lens": "button",
+    "show-liquid": "button",
+    "show-logo": "button",
+    "show-orrery": "button",
+    "show-star": "button",
+    "show-terrain": "button",
+    "show-tunnel": "button",
+    "show-undertow": "button"
   }
 }

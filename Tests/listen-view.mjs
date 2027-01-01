@@ -157,13 +157,13 @@ try {
   await key("Escape", "Escape");
   await until('!document.querySelector(".listenerPicker:popover-open")');
   await e("snap.room.group.settings.deck_reactions=true; mix([.6,.33,.4,.16])");
-  await e('document.querySelector("[data-id=listen-react]").click()');
-  await until(
-    '!!document.querySelector(".listenerPicker:popover-open [data-id=react-deck-2]")',
+  await until('!!document.querySelector("[data-id=react-deck-2]")');
+  await shot("deck-reactions");
+  await e(
+    'document.querySelector("[data-id=react-deck-2]").scrollIntoView({block:"center"});document.querySelector("[data-id=react-deck-2]").click()',
   );
-  await e('document.querySelector("[data-id=react-deck-2]").click()');
   await until(
-    'document.querySelector(".reactionTitle")?.textContent.includes("Secret song")',
+    '!!document.querySelector(".listenerPicker:popover-open [data-id=react-fire]")',
   );
   assert.ok(
     await e(

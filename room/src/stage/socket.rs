@@ -1,13 +1,16 @@
 mod outbox;
 mod ready;
+mod squeeze;
 use super::*;
 use crate::link::{Cipher, authenticate, authenticate_any, connect, connect_version};
 use crossbeam_channel::TrySendError;
 pub(super) use outbox::{Outbox, Packet};
 use ready::Event;
+pub(super) use squeeze::{Squeeze, Unsqueeze};
 use std::{
     io::ErrorKind,
     net::{TcpListener, TcpStream},
+    sync::atomic::AtomicU32,
 };
 use tungstenite::{
     Error, Message, WebSocket,
@@ -41,6 +44,9 @@ pub(super) struct Hello {
     pub callouts: bool,
     #[serde(default)]
     pub chat_and_pins: bool,
+    /// The guest reads packed moves (`Squeeze`).
+    #[serde(default)]
+    pub squeeze: bool,
 }
 
 pub(super) enum Input {
@@ -70,10 +76,13 @@ pub(super) struct Port {
     pub backfill: bool,
     pub callouts: bool,
     pub chat_and_pins: bool,
+    /// Moves leave packed. Set before the pump starts.
+    squeeze: bool,
     pub local: Ipv4Addr,
     pub remote: Ipv4Addr,
-    /// Pages leave in slices on this lane.
+    /// Pages leave in slices on this lane, and how many microseconds apart.
     paced: bool,
+    gap: Arc<AtomicU32>,
     outbox: Arc<Outbox>,
     outbound: Arc<Event>,
     close: Arc<AtomicBool>,
@@ -115,6 +124,19 @@ impl Port {
         ensure!(kept, "A link is too far behind. Reconnecting");
         Ok(())
     }
+    /// How fast its pages may leave, in bytes a second.
+    pub fn speed(&self, bytes: f64) {
+        let gap = media::SLICE as f64 / bytes.max(1.) * 1e6;
+        self.gap.store(gap as u32, Ordering::Relaxed);
+    }
+    #[cfg(test)]
+    pub fn relay(&mut self) {
+        self.paced = self.bulk;
+    }
+    #[cfg(test)]
+    pub fn gap(&self) -> Arc<AtomicU32> {
+        self.gap.clone()
+    }
     /// The room dropped this track. Its pages need not leave any more.
     pub fn forget(&self, key: Key) {
         self.outbox.forget(key);
@@ -140,15 +162,20 @@ impl Port {
             backfill: false,
             callouts: false,
             chat_and_pins: false,
+            squeeze: false,
             local: Ipv4Addr::LOCALHOST,
             remote: Ipv4Addr::LOCALHOST,
             paced: false,
+            gap: first_gap(),
             outbox: outbox.clone(),
             outbound: Arc::new(Event::new()?),
             close: Default::default(),
         };
         Ok((port, outbox))
     }
+}
+fn first_gap() -> Arc<AtomicU32> {
+    Arc::new(AtomicU32::new(media::SLICE_GAP.as_micros() as u32))
 }
 pub(super) fn pack(m: &Msg) -> Result<Packet> {
     Packet::new(m)
@@ -243,7 +270,9 @@ fn lane(
         backfill: false,
         callouts: false,
         chat_and_pins: false,
+        squeeze: false,
         paced: bulk && stream.relayed(),
+        gap: first_gap(),
         outbox: Arc::new(Outbox::new(bulk)),
         close: Default::default(),
     })
@@ -294,9 +323,10 @@ fn accept_lane<S: Transport>(
         profile,
     )?;
     port.relay_admission = relay_admission;
-    port.backfill = hello.backfill && !hello.skip && !port.listener;
+    port.backfill = hello.backfill && !hello.skip;
     port.callouts = hello.callouts;
     port.chat_and_pins = hello.chat_and_pins;
+    port.squeeze = hello.squeeze && !hello.bulk && ws.get_ref().relayed();
     let pump = Pump::new(&port, hello.pair, tx.clone(), Duration::ZERO);
     let pair = hello.pair;
     let what = if hello.bulk { "audio" } else { "controls" };
@@ -332,6 +362,7 @@ pub(super) fn dial(
             backfill: true,
             callouts: true,
             chat_and_pins: true,
+            squeeze: true,
         };
         if route.remote() {
             let stream = edge::guest(&route.relay_room())?;
@@ -386,6 +417,8 @@ struct Pump {
     pair: u64,
     bulk: bool,
     paced: bool,
+    gap: Arc<AtomicU32>,
+    squeeze: bool,
     close: Arc<AtomicBool>,
     outbox: Arc<Outbox>,
     tx: Sender<Input>,
@@ -404,6 +437,7 @@ struct Sending {
     slices: VecDeque<Frame>,
     sent: Instant,
     send_after: Instant,
+    squeeze: Option<Squeeze>,
 }
 
 struct Receiving {
@@ -411,6 +445,7 @@ struct Receiving {
     held: Option<Input>,
     heard: Instant,
     taken: Instant,
+    squeeze: Unsqueeze,
 }
 
 impl Pump {
@@ -421,6 +456,8 @@ impl Pump {
             pair,
             bulk: port.bulk,
             paced: port.paced,
+            gap: port.gap.clone(),
+            squeeze: port.squeeze,
             close: port.close.clone(),
             outbox: port.outbox.clone(),
             tx,
@@ -472,11 +509,13 @@ impl Pump {
             slices: VecDeque::new(),
             sent: now,
             send_after: now,
+            squeeze: self.squeeze.then(Squeeze::new),
         };
         let mut receive = Receiving {
             held: None,
             heard: now,
             taken: now,
+            squeeze: Unsqueeze::default(),
         };
         while !self.close.load(Ordering::Acquire) {
             self.write_burst(ws, &mut cipher, &mut send)?;
@@ -492,6 +531,11 @@ impl Pump {
                         continue;
                     }
                     receive.taken = receive.heard;
+                    let bytes = if self.bulk {
+                        bytes
+                    } else {
+                        receive.squeeze.unpack(bytes)?
+                    };
                     receive.held = Some(self.decode(bytes)?);
                 }
                 Err(Error::Io(e))
@@ -542,14 +586,23 @@ impl Pump {
                 let Some(m) = self.next_packet(send, open, now) else {
                     break;
                 };
-                send.slices.extend(self.cut(cipher.seal(&m)?));
+                let packed = match &mut send.squeeze {
+                    Some(z) => z.pack(&m)?,
+                    None => None,
+                };
+                let sealed = cipher.seal(packed.as_deref().unwrap_or(&m))?;
+                send.slices.extend(self.cut(sealed));
             } else if !open {
                 break;
             }
             let Some(slice) = send.slices.pop_front() else {
                 break;
             };
-            send.send_after = (send.send_after + media::SLICE_GAP).max(now);
+            // A copy of the time is small. Pages must not wait for it.
+            let part = slice.payload().len().min(media::SLICE) as f64 / media::SLICE as f64;
+            let gap = f64::from(self.gap.load(Ordering::Relaxed)) * part / 1e6;
+            let gap = Duration::from_secs_f64(gap);
+            send.send_after = (send.send_after + gap).max(now);
             match ws.send(Message::Frame(slice)) {
                 Ok(()) => {}
                 Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
@@ -650,6 +703,43 @@ mod tests {
         .encode();
         assert!(matches!(pump.decode(copy.to_vec())?, Input::Page(9, b, _) if b == copy));
         Ok(())
+    }
+
+    // The clock left this out for a listener, who then got every move and all
+    // the sound played so far before hearing anything.
+    #[test]
+    fn a_listening_desktop_can_get_earlier_audio_after_it_joined() -> Result<()> {
+        let door = TcpListener::bind("127.0.0.1:0")?;
+        let std::net::SocketAddr::V4(addr) = door.local_addr()? else {
+            bail!("Unexpected loopback address")
+        };
+        let host = Route {
+            coded: false,
+            room: None,
+            network: Build::default().network,
+            addr,
+            key: random(),
+            admission: random(),
+        };
+        let guest = Route {
+            key: edge::listen_key(host.admission),
+            ..host
+        };
+        let dialing = thread::spawn(move || {
+            dial(guest, [1; 16], "", None, bounded(4).0, Duration::ZERO).map(drop)
+        });
+        let (tx, rx) = bounded(4);
+        let mut lanes = vec![];
+        for bulk in [false, true] {
+            let (lane, tx) = (door.accept()?.0, tx.clone());
+            thread::spawn(move || server(lane, host, tx));
+            let Input::Open { port, .. } = rx.recv_timeout(Duration::from_secs(5))? else {
+                bail!("Expected a new lane")
+            };
+            assert!(port.bulk == bulk && port.listener && port.backfill);
+            lanes.push(port);
+        }
+        dialing.join().unwrap()
     }
 
     #[test]

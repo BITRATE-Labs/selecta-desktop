@@ -4,7 +4,7 @@ Download **Selecta-<version>-x64-Setup.exe** or the portable **Selecta-win-x64.z
 
 ## Which copy am I using?
 
-Upgrading an earlier installation? Close the player and its tools first. Setup checks the registered installation and moves the existing Data folder as a unit. It keeps the previous program files beside the new installation and refuses to merge two different profiles. On first launch the desktop imports the WebView settings it recognizes. The portable ZIP never imports the installed profile.
+Upgrading an earlier installation? Close the player and its tools first. Setup checks the registered installation and moves the existing Data folder as a unit. It refuses to merge two different profiles. On first launch the desktop imports the WebView settings it recognizes. The portable ZIP never imports the installed profile.
 
 | Launch | Library, mappings, settings and recordings |
 | --- | --- |
@@ -20,12 +20,12 @@ Keep the contents of the installed program folder together. Back up the personal
 
 ## Install again or remove
 
-Finish recording, leave your room and close Selecta and its tools. For an installable release, run the matching **Selecta** setup program. A portable preview runs directly from its extracted folder. Setup can upgrade a recognized older install in place. It leaves the previous program folder beside the new one as **Selecta.before-** followed by the new version. The Start menu shortcut continues to open the current version. Your personal library stays in the same location. A backup of the program does not roll back changes to your data.
+Finish recording, leave your room and close Selecta and its tools. For an installable release, run the matching **Selecta** setup program. A portable preview runs directly from its extracted folder. Setup can upgrade a recognized older install in place. Once the new version is in place, it removes the previous program folder and any older **Selecta.before-** folders beside it. A folder that contains a **Data** folder or a link stays. If Windows still holds a file, the rest of that folder goes the next time you start Selecta or run Setup. The Start menu shortcut continues to open the current version. Your personal library stays in the same location.
 
-Setup stops if the app is busy, an unrecognized path is occupied, or that version or a newer one is already installed. To remove the current program use **Settings → Apps → Installed apps → Selecta → Uninstall**. This keeps your personal data and previous program folder.
+Setup stops if the app is busy, an unrecognized path is occupied, or that version or a newer one is already installed. To remove the current program use **Settings → Apps → Installed apps → Selecta → Uninstall**. This also removes the versions Selecta has updated itself to. It keeps your personal data.
 
 ## Verify a build
 
 Run **Verify.ps1** inside the program folder in PowerShell. It checks the packaged files against the local SHA-256 list. A hash comparison can detect changed files. It cannot authenticate a publisher.
 
-For a developer rehearsal, build a package under `work/<name>`. Run `./Scripts/installer.ps1 -Trial <name> -Rehearsal <new-folder>` and then `./Scripts/verify-install.ps1 -Trial <name> -Rehearsal <new-folder>`. This variant puts its shortcut and program under the project, checks the files and shortcut, and rehearses removal with an unrelated file present. Without **-Rehearsal**, the verification script checks the installed program and shortcut without launching it.
+For a developer rehearsal, build a package under `work/<name>`. Run `./Scripts/installer.ps1 -Trial <name> -Rehearsal <new-folder>` and then `./Scripts/verify-install.ps1 -Trial <name> -Rehearsal <new-folder>`. This variant puts its shortcut and program under the project, checks the files and shortcut, and rehearses removal with an unrelated file present. `./Tests/installer-leftovers.ps1 -Run <new-folder>` checks with stand-in programs that earlier versions go and everything else stays. Without **-Rehearsal**, the verification script checks the installed program and shortcut without launching it.

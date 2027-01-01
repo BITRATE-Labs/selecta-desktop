@@ -40,8 +40,9 @@ impl Position {
 }
 
 impl Midi {
-    pub(crate) fn has_channel_fader(&self) -> bool {
-        !self.aside() && self.targets().iter().any(|key| key.ends_with(".fader"))
+    pub(crate) fn has_channel_fader(&self, side: usize) -> bool {
+        let deck = char::from(b'a' + side as u8);
+        !self.aside() && self.targets().contains(&format!("{deck}.fader"))
     }
 
     pub(super) fn targets(&self) -> BTreeSet<String> {

@@ -113,6 +113,16 @@ await component(
     assert.deepEqual(changed, same);
     assert.deepEqual(changed.slice(0, 3), before.slice(0, 3));
     assert.notEqual(changed[3], before[3]);
+    // The level before a cut is above the result, before a lift below it, and
+    // both stay on the graph.
+    const [, result, cut, lift] = changed.map((path) =>
+      path.match(/-?[\d.]+/g).map(Number),
+    );
+    const heights = (list) => list.filter((_, i) => i % 2);
+    for (const list of [cut, lift])
+      assert.ok(heights(list).every((y) => y >= 0 && y <= 100));
+    assert.ok(heights(cut).every((y, i) => y <= heights(result)[i]));
+    assert.ok(heights(lift).every((y, i) => y >= heights(result)[i]));
     await read("commits=writes=0");
     for (let n = 0; n < 5; n++) await read("next(2).then(()=>paint())");
     assert.deepEqual(await read("[commits,writes,requests]"), [0, 0, 27]);

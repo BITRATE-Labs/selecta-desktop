@@ -194,6 +194,8 @@ pub struct Desk {
     /// The attempt a join is waiting on, until the room welcomes this DJ.
     sharing: sharing::BrowserCrates,
     joining: Option<u64>,
+    /// Decks whose channel fader is on the browser's controller.
+    faders: [bool; DECKS],
     /// The direct-link preview can be dismissed even after admission.
     preview_attempt: Option<u64>,
     /// Socket work of a room already left: its last frames and closes.
@@ -202,6 +204,9 @@ pub struct Desk {
 
 /// Browser audio and catalogue.
 impl Platform for Desk {
+    fn has_channel_fader(&self, side: usize) -> bool {
+        self.faders[side]
+    }
     fn running(&self) -> bool {
         true
     }
@@ -346,6 +351,7 @@ impl Desk {
             output: Device::new(RATE),
             sharing: Default::default(),
             joining: None,
+            faders: Default::default(),
             preview_attempt: None,
             outbox: VecDeque::new(),
         };

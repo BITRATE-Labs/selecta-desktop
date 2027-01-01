@@ -1,9 +1,9 @@
-//! The sandbox is a separate, deliberate read. No login, stored service
+//! Looking up sets is a separate, deliberate read. No login, stored service
 //! credentials or production fallback. A lab profile cannot open a browser.
 use super::*;
 use std::collections::BTreeSet;
 
-const SITE: &str = "https://sandbox.vrdex.net";
+const SITE: &str = "https://vrdex.net";
 
 fn read(mode: &Mode, path: &str, file: &str) -> Result<Value> {
     match mode {
@@ -257,7 +257,7 @@ mod tests {
         let row = credit(&raw["sets"][0], "a-1").unwrap();
         assert_eq!(
             review_link(&row, &detail, &choice).unwrap().as_str(),
-            "https://sandbox.vrdex.net/our-club/events/first-night#set-duet_2"
+            "https://vrdex.net/our-club/events/first-night#set-duet_2"
         );
         raw["sets"][0]["artists"][1]["profile"]["id"] = json!("replaced");
         assert!(review_link(&credit(&raw["sets"][0], "a-1").unwrap(), &detail, &choice).is_err());

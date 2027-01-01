@@ -135,6 +135,7 @@ pub(crate) struct Span {
     params: Settings,
     heads: Option<Heads>,
 }
+#[derive(Clone)]
 pub(super) struct Tail {
     key: Option<(Id, u64, u32)>,
     spans: VecDeque<Span>,
@@ -386,7 +387,7 @@ impl Mixer {
                                 &clip,
                                 p.speed,
                                 &mut self.readers[i],
-                                p.fx_parts,
+                                (d.parts, p.fx_parts),
                                 p.follower_loop.unwrap_or(false),
                             );
                             if parts::overlaps(d.parts, p.fx_parts) {

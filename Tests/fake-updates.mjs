@@ -35,10 +35,13 @@ export const updates = `if(ask.has("update")){
     return {...up}
   };
   const transfer=(manual)=>new Promise((yes,no)=>{up.busy=true;up.deferred=false;up.progress=+ask.get("update");
-    const end=()=>{up.busy=false;up.progress=null};
+    const end=()=>{up.busy=false;up.progress=null;up.step=null};
+    up.step="download";
+    window.step=(name)=>{up.step=name;up.progress=100};
+    window.cancelTransfer=()=>{const keep=up.step!=="download";end();up.downloaded=keep;no("Update canceled")};
     window.pauseUpdate=()=>{end();up.deferred=true;yes({...up})};
     window.finish=()=>{end();up.downloaded=true;up.pending=manual||up.update.compatible;yes({...up})};
-    window.fail=()=>{end();no("The update package is unavailable")}});
+    window.fail=(why="Download failed: The update package is unavailable")=>{end();no(why)}});
   window.updates=(req)=>{
     const a=req.action;
     actions.push(a);
@@ -50,6 +53,7 @@ export const updates = `if(ask.has("update")){
       }
       return report();
     }
+    if(a==="check"&&up.policy==="off")return report();
     if(a==="download"&&up.deferred)return transfer(false);
     if(a==="prepare"){
       if(req.digest!==up.update.digest)throw "Wrong release";
@@ -57,9 +61,11 @@ export const updates = `if(ask.has("update")){
       if(up.downloaded)up.pending=true;
       else return transfer(true);
     }
+    if(a==="cancel"&&up.busy)window.cancelTransfer();
     if(a==="restart"){
+      if(ask.has("stream")&&!window.streamEnded)throw "Stop the stream first.";
+      if(window.refuseRestart)throw refuseRestart;
       if(req.digest!==up.update.digest)throw "Wrong release";
-      window.approvedSession=req.endSession;
       window.restarted=true;
     }
     return {...up}}}`;

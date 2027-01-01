@@ -73,12 +73,13 @@ fn two_live_decks_follow_arrival_time_then_alternate_equal_deadlines() {
     b.decks[1].fader = 1.;
     let slow = plan(&b, 0);
     let other = plan(&b, 1);
-    assert!(slow.rank(2, true, 0, 0) < other.rank(2, true, 1, 0));
-    assert!(other.rank(2, true, 1, 1) < slow.rank(2, true, 0, 1));
-    assert!(slow.rank(2, false, 0, 1) < other.rank(2, true, 1, 1));
+    assert!(slow.rank(2, 0, 0, 0) < other.rank(2, 0, 1, 0));
+    assert!(other.rank(2, 0, 1, 1) < slow.rank(2, 0, 0, 1));
+    // Each deck gets one before any gets its second.
+    assert!(slow.rank(2, 0, 0, 1) < other.rank(2, 1, 1, 1));
     b.decks[1].pitch = 20.;
     let fast = plan(&b, 1);
-    assert!(fast.rank(2, true, 1, 0) < slow.rank(2, true, 0, 0));
+    assert!(fast.rank(2, 0, 1, 0) < slow.rank(2, 0, 0, 0));
     b.decks[1].pos = CHUNK as f64 * 1.1;
     assert!(slow.due(2) < plan(&b, 1).due(2));
 }
@@ -121,16 +122,12 @@ fn a_resolved_map_without_a_drop_overrides_the_old_analysis() {
 }
 
 #[test]
-fn short_live_coverage_gets_capacity_before_a_parked_deck_and_a_real_drop_wins_over_staging() {
+fn a_real_drop_wins_over_staging() {
     let b = board();
     let master = plan(&b, 0);
     let parked = plan(&b, 2);
-    assert!(master.running_short(3));
-    assert!(!master.running_short(4));
-    assert!(!parked.running_short(1));
-    assert!(!master.running_short(0));
-    assert!(master.rank(7, true, 0, 0) < parked.rank(6, true, 2, 0));
-    assert!(parked.rank(2, true, 2, 0) < master.rank(14, true, 0, 0));
+    assert!(master.rank(7, 0, 0, 0) < parked.rank(6, 0, 2, 0));
+    assert!(parked.rank(2, 0, 2, 0) < master.rank(14, 0, 0, 0));
 }
 
 #[test]
@@ -144,7 +141,7 @@ fn two_live_decks_reach_the_drop_end_without_a_gap_and_a_parked_deck_gets_its_fi
     let mut turn = 0;
     for _ in 0..26 {
         let side = (0..3)
-            .min_by_key(|&i| plan(&b, i).rank(missing[i], true, i, turn))
+            .min_by_key(|&i| plan(&b, i).rank(missing[i], 0, i, turn))
             .unwrap();
         for (i, d) in b.decks[..2].iter_mut().enumerate() {
             d.pos += 2.9 * RATE as f64;
@@ -168,12 +165,13 @@ fn real_missing_sections_win_over_an_unrelated_future_landmark() -> Result<()> {
     let p = Plan::new(&b, 0, false, &PhraseLines::default(), None);
     let data = vec![0; BYTES];
     assert_eq!(p.through, d.length);
+    assert_eq!(p.targets(&c, vec![2], 4), [1, 3, 4, 5]);
     for page in 1..10 {
-        assert_eq!(p.target(&c), Some(page));
+        assert_eq!(p.target(&c, &[]), Some(page));
         c.detail_publish(page, &data)?;
     }
-    assert_eq!(p.target(&c), Some(0));
+    assert_eq!(p.target(&c, &[]), Some(0));
     c.detail_publish(0, &data)?;
-    assert_eq!(p.target(&c), None);
+    assert_eq!(p.target(&c, &[]), None);
     Ok(())
 }

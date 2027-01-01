@@ -1,3 +1,4 @@
+import { creditOf } from "./display-credits";
 import { complain, offerUndo, type Library, type Song } from "./api";
 import { Icon } from "./icons";
 import {
@@ -42,7 +43,7 @@ export function TrackStar({
       type="button"
       className="bare trackStar"
       aria-pressed={on}
-      aria-label={"Favorite · " + song.title}
+      aria-label={"Favorite · " + creditOf(song).title}
       data-hint={favoriteLabel(on)}
       tabIndex={active ? 0 : -1}
       onClick={(e) => {

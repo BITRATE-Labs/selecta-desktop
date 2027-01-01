@@ -128,12 +128,18 @@ fn the_worst_comes_first_and_a_cause_is_not_a_second_warning() {
 #[test]
 fn a_slow_window_never_claims_the_sound_is_at_risk() {
     let mut s = Set::new();
-    let report = |late, slow| move |n: &mut Numbers| (n.late, n.slow) = (late, slow);
+    let stage = |n: &mut Numbers| n.stage = true;
+    let report = |late, slow| move |n: &mut Numbers| (n.late, n.slow, n.stage) = (late, slow, true);
     assert!(s.run(10, report(60, 1)).is_empty());
     assert_eq!(s.run(10, report(60, 2)), [Window]);
     assert!(!s.shown[0].serious);
-    assert_eq!(s.run(29, |_| {}), [Window]);
+    assert_eq!(s.shown[0].action, Some("Close Stage and visuals"));
+    // Nothing to close and no cause to name: only the log and the panel know.
     assert!(s.run(1, |_| {}).is_empty());
+    assert_eq!(s.m.earlier()[0]["count"], 1);
+    assert_eq!(s.run(1, |n| n.cpu = 0.95), [Window]);
+    assert_eq!(s.run(27, stage), [Window]);
+    assert!(s.run(1, stage).is_empty());
 }
 
 #[test]
@@ -241,7 +247,7 @@ fn space_backlog_battery_and_memory() {
     assert_eq!(s.run(5, battery(20, true)), [Battery]);
     assert_eq!(s.run(60, battery(22, false)), [Battery]);
     assert!(s.run(5, |_| {}).is_empty());
-    assert!(s.run(29, |n| n.free_mb = Some(400)).is_empty());
+    assert!(s.run(2, |n| n.free_mb = Some(400)).is_empty());
     assert_eq!(s.run(1, |n| n.free_mb = Some(400)), [Memory]);
     // Between sets, with no room and nothing playing, none of it is urgent.
     let mut s = Set::default();
@@ -251,6 +257,56 @@ fn space_backlog_battery_and_memory() {
         n.power.saver = true;
     };
     assert!(s.run(90, parked).is_empty());
+    let alone = |n: &mut Numbers| {
+        parked(n);
+        (n.online, n.alone) = (true, true);
+    };
+    assert!(s.run(90, alone).is_empty(), "nor in an empty room");
+    let company = |n: &mut Numbers| {
+        parked(n);
+        n.online = true;
+    };
+    assert!(!s.run(90, company).is_empty());
+}
+
+#[test]
+fn a_large_computer_is_warned_with_gigabytes_left() {
+    for (total, low) in [(8, 500), (16, 682), (32, 1365), (96, 4000)] {
+        let n = |free| {
+            move |n: &mut Numbers| {
+                (n.total_mb, n.free_mb) = (Some(total * 1024), Some(free));
+            }
+        };
+        let mut s = Set::new();
+        assert!(s.run(60, n(low)).is_empty(), "{total} GB");
+        assert_eq!(s.run(3, n(low - 1)), [Memory], "{total} GB");
+        // It stays while the memory comes and goes.
+        assert_eq!(s.run(60, n(low + 300)), [Memory]);
+        assert!(s.run(30, n(low + 301)).is_empty());
+    }
+    assert!(own_memory()[0] > 0 || cfg!(not(windows)));
+}
+
+#[test]
+fn sound_left_out_to_catch_up_is_a_drop_unless_the_connection_was_silent() {
+    let room = |n: &mut Numbers| (n.online, n.room) = (true, Some([20., 96.]));
+    let mut s = Set::new();
+    assert!(s.run(40, room).is_empty());
+    // The device took nothing twice within ten seconds.
+    let skips = |t: u64, n: &mut Numbers| {
+        room(n);
+        n.skipped = 14_400 * (1 + u64::from(t >= 5));
+    };
+    assert_eq!(s.each(6, skips), [SoundDrop]);
+    // The same after silences of the connection.
+    let mut s = Set::new();
+    assert!(s.run(40, room).is_empty());
+    let link = |t: u64, n: &mut Numbers| {
+        skips(t, n);
+        n.held = n.skipped;
+    };
+    s.each(6, link);
+    assert_eq!(s.raised(SoundDrop), 0);
 }
 
 #[test]
@@ -260,7 +316,7 @@ fn a_regular_line_tells_what_normal_was() {
     assert_eq!(
         s.log,
         [
-            "health: 5 min of play, load usually 30% worst 30%, late in 0 s, window late 0, behind 0 ms"
+            "health: 5 min of play, load usually 30% worst 30%, late in 0 s, window late 0, behind 0 ms, free 8000 MB, Selecta 0 of 0 MB in memory"
         ]
     );
 }
@@ -534,7 +590,7 @@ fn a_mixer_held_up_for_real_is_reported_and_a_full_drive_too() -> Result<()> {
     }
     desk.recordings.place(
         folder.parent().unwrap(),
-        (1 << 30) + 444_000 * 60 * 30 + 1000,
+        (1 << 30) + 399_000 * 60 * 30 + 1000,
     );
     let v = until("full drive", &|v| {
         v.as_array()

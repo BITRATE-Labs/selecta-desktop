@@ -174,6 +174,7 @@ impl Library {
         // Whatever put the clip in the cache may not have measured it.
         let cached = || {
             self.cached(id).inspect(|c| {
+                c.find_loudness(entry.loudness());
                 if entry.takes_grid() {
                     self.measure(c);
                 }
@@ -196,6 +197,7 @@ impl Library {
         let needed = || current() || Arc::strong_count(&gate) > 1;
         let (clip, stamp) = self.prepared_or_decode(entry, ahead.is_some(), &needed)?;
         ensure!(needed(), "Selection changed");
+        clip.find_loudness(entry.loudness());
         if entry.takes_grid() {
             self.measure(&clip);
             ensure!(needed(), "Selection changed");
@@ -249,7 +251,9 @@ mod tests {
         // As the sampler leaves it.
         lib.remember(decode_while(&song, &|| true)?);
         assert!(lib.first_grid(song.id).is_none());
-        lib.load(song.id)?;
+        assert!(lib.match_gain(&lib.cached(song.id).unwrap()).is_none());
+        let clip = lib.load(song.id)?;
+        assert!(lib.match_gain(&clip).is_some());
         let found = lib.first_grid(song.id).unwrap();
         assert_eq!(found.bpm, 174.);
         // One that still arrives from another computer has its whole waveform.

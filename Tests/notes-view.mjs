@@ -121,8 +121,19 @@ try {
   };
 
   await size(1280, 800);
+  // An update names itself in the title bar and never opens over the decks.
+  const updated = "[data-id=title-updated]";
+  const readNotes = async () => {
+    await wait(
+      `document.querySelector("${updated}")?.innerText==="Updated to ${version}"`,
+    );
+    assert.equal(await e(hasNotes), false);
+    await click(updated);
+    await wait(hasNotes + " && acks===1");
+  };
   await open("skipped");
-  await wait(hasNotes + " && acks===1");
+  await shot("updated");
+  await readNotes();
   assert.equal(await e('!!document.querySelector(".noteMaster")'), false);
   assert.deepEqual(
     await e(
@@ -187,7 +198,7 @@ try {
   assert.equal(await e("acks"), 1);
   await click("[data-id=notes-close]");
   await open("features");
-  await wait(hasNotes + " && acks===1");
+  await readNotes();
   assert.equal(await e('document.querySelectorAll("dialog[open]").length'), 1);
   await click("[data-id=notes-setup]");
   await wait('!!document.querySelector("[data-id=feature-vault]")');
@@ -200,7 +211,7 @@ try {
 
   await size(768, 680);
   await open("master&text=125");
-  await wait(hasNotes + " && acks===1");
+  await readNotes();
   await click(".noteMaster summary");
   assert.equal(
     await e(
@@ -244,7 +255,7 @@ try {
     assert.deepEqual(await e("masterChoices"), [], mode);
   }
   await open("changed&text=125");
-  await wait(hasNotes);
+  await readNotes();
   assert.equal(
     await e('document.querySelectorAll(".noteChange button").length'),
     1,
@@ -276,7 +287,7 @@ try {
   }
 
   // Consent comes first. An offer can download before it opens. Dismissing
-  // the offer leaves the installed version's notes to open on their own.
+  // the offer opens nothing else.
   const offer =
     '!!document.querySelector("dialog[open] [data-id=update-offer]")';
   // A restored live window may have silent decks. Do not interrupt its
@@ -292,28 +303,14 @@ try {
   assert.equal(await e("up.busy"), false);
   await click("[data-id=title-update]");
   await wait(offer);
-  await wait('document.querySelector("[data-id=update-now]")?.disabled');
-  assert.match(
-    await e('document.querySelector("[data-id=update-offer]").innerText'),
-    /VRCDN/,
+  await click("[data-id=update-now]");
+  await wait(
+    'document.querySelector("[data-id=update-steps]")?.innerText.includes("Downloads when the stream ends")',
   );
+  assert.equal(await e("up.busy"), false);
   await e("window.streamEnded=true");
   await wait("up.busy");
-  await e("finish()");
-  await wait('!document.querySelector("[data-id=update-now]")?.disabled');
-  assert.equal(await e("!!window.restarted"), false);
-
-  await open("update=42&stream&ready");
-  await wait("up.checked && up.pending");
-  await click("[data-id=title-update]");
-  await wait(offer);
-  await wait('document.querySelector("[data-id=update-now]")?.disabled');
-  assert.match(
-    await e('document.querySelector("[data-id=update-offer]").innerText'),
-    /VRCDN/,
-  );
-  await e("window.streamEnded=true");
-  await wait('!document.querySelector("[data-id=update-now]")?.disabled');
+  await click("[data-id=update-cancel-flow]");
   assert.equal(await e("!!window.restarted"), false);
 
   await open("usage&update=44&holdUsage");
@@ -326,13 +323,13 @@ try {
   await e(
     '[...document.querySelectorAll("[data-id=update-offer] button")].find(b=>b.textContent==="Not now").click()',
   );
-  await wait(hasNotes + " && acks===1");
-  assert.equal(await e('document.querySelectorAll("dialog[open]").length'), 1);
+  await delay(400);
+  assert.equal(await e('!!document.querySelector("dialog[open]")'), false);
 
   // A fresh release arrives while the notes are open. Neither discovery
   // nor completing the transfer may replace the dialog or trigger another.
   await open("update=48&later");
-  await wait(hasNotes);
+  await readNotes();
   await e("advance()");
   await wait(
     'document.querySelector("[data-id=title-update]")?.innerText==="Downloading 48%"',
@@ -353,7 +350,7 @@ try {
   // title bar once those notes are on screen.
   await open("update=29&hold");
   await wait("!!window.reveal");
-  await wait(hasNotes + " && acks===1");
+  await readNotes();
   await e("reveal()");
   await wait(
     'document.querySelector("[data-id=title-update]")?.innerText==="Downloading 29%"',

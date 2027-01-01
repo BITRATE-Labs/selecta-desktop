@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   external,
   listening,
@@ -11,7 +11,7 @@ import {
 import { useLocked } from "./physical";
 import { controlKey } from "./pickup-rules";
 import { roomInterruption } from "./room-control";
-import { silence, silenceDelay } from "./silence-rule";
+import { watchSilence, type Silence, type SilenceWatch } from "./silence-rule";
 
 const notices = {
   trim: ["by trim", "Reset trim to 0 dB", 1],
@@ -23,35 +23,50 @@ const notices = {
 export function DeckSilence({ s, i }: { s: Snapshot; i: Side }) {
   const b = s.view.board,
     d = b.decks[i];
+  const watch = useRef<SilenceWatch>({});
+  const [shown, show] = useState<Silence>();
   // Another DJ's headphones are private, so only judge decks this DJ can play.
-  const now =
-    s.review || roomInterruption(s.room) || !mayUse(d, s)
-      ? undefined
-      : silence(b, i, s.view.phones.cue[i] && monitoringCue(s), (n) =>
-          external(s.audio, n),
-        );
-  const by = now?.by;
-  const [settled, settle] = useState<typeof by>();
-  useEffect(() => {
-    settle(undefined);
-    if (!by) return;
-    const timer = window.setTimeout(() => settle(by), silenceDelay);
+  const judged = !s.review && !roomInterruption(s.room) && mayUse(d, s);
+  useLayoutEffect(() => {
+    let timer = 0;
+    const update = () => {
+      const now = performance.now();
+      watch.current = judged
+        ? watchSilence(
+            watch.current,
+            b,
+            i,
+            s.view.phones.cue[i] && monitoringCue(s),
+            (n) => external(s.audio, n),
+            now,
+          )
+        : {};
+      const { muted } = watch.current;
+      const on = muted && now >= muted.from ? muted : undefined;
+      show((old) =>
+        old?.by === on?.by && old?.alone === on?.alone ? old : on,
+      );
+      const next = on ? on.until : muted?.from;
+      if (next != null && next < Infinity)
+        timer = window.setTimeout(update, next - now + 1);
+    };
+    update();
     return () => window.clearTimeout(timer);
-  }, [by]);
-  const locked = useLocked(controlKey(i, by ?? "cross"));
-  if (!now || settled !== by) return null;
-  const [cause, fix, value] = notices[now.by];
+  }, [s, b, i, judged]);
+  const locked = useLocked(controlKey(i, shown?.by ?? "cross"));
+  if (!shown) return null;
+  const [cause, fix, value] = notices[shown.by];
   return (
     <button
-      className={"deckSilence" + (now.alone ? " alone" : "")}
+      className={"deckSilence" + (shown.alone ? " alone" : "")}
       data-id={"silence-" + i}
-      disabled={locked || (now.by !== "trim" && !!listening(s))}
+      disabled={locked || (shown.by !== "trim" && !!listening(s))}
       data-hint={locked ? "Use your controller" : fix}
       aria-label={"Muted " + cause + ". " + fix}
       onClick={() =>
-        now.by === "trim"
+        shown.by === "trim"
           ? slide(i, d, "trim", value)
-          : slide(0, b.decks[0], now.by, value)
+          : slide(0, b.decks[0], shown.by, value)
       }
     >
       Muted <i>{cause}</i>

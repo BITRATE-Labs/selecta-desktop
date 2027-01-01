@@ -146,11 +146,10 @@ impl Desk {
             let cut: SampleCut = field(v, "cut")?;
             let separate: bool = field(v, "separate")?;
             ensure!(separate == self.separate, "Check the preview output again");
-            let solo = s.status.lock().role == Actor::Solo;
             let mut live = s.live.lock();
             ensure!(
-                separate || (solo && live.idle_for_preview()),
-                "Preview needs separate headphones while playing or in a room"
+                separate || live.idle_for_preview(),
+                "Preview needs separate headphones while playing"
             );
             live.audition = Some(Audition::new(source(cut.source)?, cut, separate)?);
             return Ok(json!(separate));
@@ -237,7 +236,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .extend_from_slice(&clip.data);
-        desk.clip_end(clip.id, &clip.wave(), b"null")?;
+        desk.clip_end(clip.id, &clip.measured_wave(), b"null")?;
         assert!(desk.sample_wanted()?.is_empty());
         render(desk, 448, 1.)?;
         assert_eq!(desk.session(|s| s.live.lock().mix.board.sampler.mask)?, 0);
@@ -433,7 +432,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .extend_from_slice(&clip.data);
-        desk.clip_end(id, &clip.wave(), b"null")?;
+        desk.clip_end(id, &clip.measured_wave(), b"null")?;
         assert_eq!(desk.snapshot(false)["samples"][0]["ready"], true);
         desk.request(hit)?;
         desk.request(json!({"cmd":"sample_edit","index":8,"clear":true}))?;

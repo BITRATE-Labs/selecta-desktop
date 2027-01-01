@@ -65,6 +65,13 @@ pub(super) struct Sharing {
     asked: VecDeque<(Actor, Id)>,
     reading: Option<(Actor, Id, Receiver<Result<Id>>)>,
 }
+/// A room's owner knows this computer again when it asks to play.
+pub(super) fn ask_as_device(root: &std::path::Path) {
+    match identity::Identity::open(root) {
+        Ok(device) => selecta_room::stage::ask_as(device.asker()),
+        Err(e) => selecta_room::logs::line(&format!("room device key: {e:#}")),
+    }
+}
 pub(super) fn wire_key(key: &str) -> String {
     hex::encode(Sha256::digest(key.as_bytes()))
 }
