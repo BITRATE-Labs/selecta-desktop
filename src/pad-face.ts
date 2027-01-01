@@ -35,8 +35,8 @@ function hotCue(song: Song | undefined, n: number, shifted: boolean): Face {
       (shifted ? "Go to " : "Play from ") +
       (hot.name || "cue") +
       " · " +
-      clock(hot.at, true) +
-      (shifted ? "" : " · Shift to recall without starting"),
+      clock(hot.at) +
+      (shifted ? "" : " · Shift to recall"),
     selected: false,
   };
 }

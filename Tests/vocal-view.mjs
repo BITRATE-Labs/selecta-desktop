@@ -14,7 +14,7 @@ const source =
   songs[0].phrases=["intro","build","drop","phrase","break","phrase","build","drop","outro"]
     .map((kind,i)=>({at:48000*33*i,kind,origin:"detected"}));
   snap.stems={available:true,decks:n8(i=>i?null:{id:a.id,rev:a.rev,enabled:true,
-    preparing:true,active:26,ready:[{from:0,until:26},{from:30,until:48}],
+    preparing:true,active:[26],ready:[{from:0,until:26},{from:30,until:48}],
     vocals:[[15,95],[110,180],[212,228],[260,285],[389,429],[460,477],[510,566]]})};
   const old=window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke=async(cmd,args)=>{

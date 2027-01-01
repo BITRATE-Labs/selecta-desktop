@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Empty } from "./empty";
 import { send, complain, type Snapshot } from "./api";
-import { DialogClose, useDismissal } from "./modal";
+import { useDismissal } from "./modal";
 import { WindowTools } from "./window-tools";
 import { Icon } from "./icons";
 import {
@@ -580,8 +581,7 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
           >
             {pending ? "Discard & close" : "Done"}
           </button>
-          <DialogClose close={dismiss} policy={dismissal} />
-          <WindowTools />
+          <WindowTools leave={() => end(close)} />
         </div>
         {status && (
           <div className="mapOptions">
@@ -746,23 +746,18 @@ export function LearnDecks({ s, title, close, settings, initial }: Props) {
                     !remove && <p className="mapTip">Built-in control off</p>}
                 </>
               ) : (
-                <div className="mapWelcome">
-                  <div className="welcomeIcon">
-                    <Icon name="midi" size={28} />
-                  </div>
-                  <div>
-                    <h3>
-                      {status.ports.length
-                        ? "Choose a control"
-                        : "Connect a MIDI controller"}
-                    </h3>
-                    {!status.ports.length && (
-                      <button onClick={() => act("rescan")}>
-                        Connect / rescan MIDI
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <Empty
+                  icon="midi"
+                  name={
+                    status.ports.length ? "Choose a control" : "No controller"
+                  }
+                >
+                  {!status.ports.length && (
+                    <button onClick={() => act("rescan")}>
+                      <Icon name="reset" /> Rescan
+                    </button>
+                  )}
+                </Empty>
               )}
               {error && (
                 <p className="bad" role="alert">

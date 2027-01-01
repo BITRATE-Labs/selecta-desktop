@@ -1,0 +1,189 @@
+.signIn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 28px 64px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 16px;
+}
+.signInMain {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+  text-align: center;
+}
+.signInBrand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.signInBrand h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 2.4rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.signInBrand svg {
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+.signIn .signInButtons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.signInMain .signInButtons button {
+  min-height: 38px;
+  padding: 6px 18px;
+  border-radius: 6px;
+  font-size: 1.35rem;
+  font-weight: 650;
+}
+.signInMain [data-id="selecta-connect"] {
+  min-width: 14rem;
+}
+.signInMain .signInProblem {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  max-width: 34rem;
+  color: var(--amber);
+  font-size: 1.25rem;
+  line-height: 1.35;
+}
+.signInProblem svg {
+  flex: none;
+}
+.signInMain .signInWaiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 1.25rem;
+}
+.signInWaiting .busyRing {
+  width: 14px;
+  height: 14px;
+}
+.signInMain .signInCode {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 6px 12px 6px 22px;
+  border: 1px solid #364555;
+  border-radius: 8px;
+  background: #0b111a;
+}
+.signInCode output {
+  font-family: var(--mono);
+  font-size: min(3.4rem, 9vw);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--accent);
+  user-select: all;
+}
+.signInMain .signInCode button {
+  flex: none;
+  min-height: 36px;
+  padding: 8px;
+  border-radius: 6px;
+}
+.cloudThings {
+  display: flex;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cloudThings li {
+  display: grid;
+  gap: 8px;
+  flex: 1 1 0;
+  min-width: 0;
+  color: #c3ccda;
+  font-size: 1.25rem;
+  font-weight: 550;
+  text-align: center;
+}
+.cloudThings svg {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 150px;
+  border-radius: 8px;
+  background: #131a24;
+}
+
+/* In the library's place: one group in the middle of the pane, side by side
+   where it is low and stacked where there is height. */
+.cloudLibrary .selecta > .signIn {
+  flex: 1 0 auto;
+}
+@container browser (height >= 420px) {
+  .cloudLibrary .signIn {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 36px;
+    padding-bottom: 5vh;
+  }
+  .cloudLibrary .cloudThings {
+    order: -1;
+  }
+}
+@container browser (height >= 420px) and (width >= 620px) {
+  .cloudLibrary .cloudThings svg {
+    width: 170px;
+    max-width: none;
+  }
+  .cloudLibrary .signInBrand h2 {
+    font-size: 2.8rem;
+  }
+}
+@container browser (height < 420px) and (width < 620px) {
+  .cloudLibrary .signIn {
+    gap: 18px;
+  }
+  .cloudLibrary .cloudThings svg {
+    max-width: 84px;
+  }
+}
+/* No room for pictures next to the button. */
+@container browser (height < 300px) and (width < 620px) {
+  .cloudLibrary .cloudThings {
+    display: none;
+  }
+}
+/* In a window of its own the title already names the account. */
+dialog .signIn {
+  flex-direction: column-reverse;
+  flex-wrap: nowrap;
+  gap: 26px;
+  padding: 10px 0;
+}
+dialog .signInBrand {
+  display: none;
+}
+dialog:has(.signIn) .cloudThings svg {
+  width: 130px;
+}
+@media (max-width: 480px) {
+  .signIn .cloudThings svg {
+    width: 100%;
+  }
+}

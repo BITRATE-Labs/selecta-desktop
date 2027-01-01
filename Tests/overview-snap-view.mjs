@@ -16,6 +16,8 @@ const code =
   const b=snap.view.board, [lead,follow]=b.decks;
   snap.room.online=true;
   b.tempo_master=0;
+  // Both decks reach Master, so each is a target for the other.
+  b.cross=0;
   for(const song of songs) {
     song.phrases=[];
     delete song.primary_drop;
@@ -30,12 +32,14 @@ const code =
   follow.pos=160*48000;
   localStorage.setItem("selecta-control-choices-v1",JSON.stringify({live:true,mute:true}));
   window.overview=()=>document.querySelector('[data-point=overview1]');
+  // The middle of a line, wherever its width puts the edges.
+  const middle=el=>{const r=el.getBoundingClientRect();return r.x+r.width/2-overview().getBoundingClientRect().x};
   window.guide=()=>{
     const box=overview(), line=box?.querySelector(".overviewSnap:not([hidden])");
-    return line ? line.getBoundingClientRect().x-box.getBoundingClientRect().x : null;
+    return line ? middle(line) : null;
   };
   window.guides=()=>Array.from(overview().querySelectorAll(".overviewSnap:not([hidden])"), el=>({
-    x:el.getBoundingClientRect().x-overview().getBoundingClientRect().x,
+    x:middle(el),
     opacity:Number(getComputedStyle(el).opacity),
     inert:getComputedStyle(el).pointerEvents==="none"
   }));
@@ -116,7 +120,8 @@ try {
   const start = await click(px);
   assert.equal(start.change.op, "align_point");
   assert.equal(start.change.overview_snap, "paused");
-  assert.ok(start.catch && start.change.mute_on_load);
+  // Smart mute is on here, and only applies to loads.
+  assert.ok(!start.catch && !start.change.mute_on_load);
   assert.equal(start.change.align.leader, 0);
   assert.equal(start.change.value - start.change.align.at, 64 * hz);
 
@@ -163,8 +168,8 @@ try {
   const rolling = await click(px);
   assert.equal(rolling.change.op, "align_point");
   assert.equal(rolling.change.overview_snap, "playing");
-  assert.equal(rolling.catch, false);
-  assert.equal(rolling.change.mute_on_load, false);
+  assert.ok(!rolling.catch);
+  assert.ok(!rolling.change.mute_on_load);
   await e("sent.length=0");
   await mouse("mousePressed", x(60), true);
   await mouse("mouseMoved", px, true);
@@ -184,7 +189,7 @@ try {
   await until("guide()==null");
   assert.equal((await click(px)).change.op, "seek");
   console.log(
-    "Overview follows a moving phrase. Only a Live Load click starts a paused deck.",
+    "Overview follows a moving phrase. Only a Live Load click starts a paused deck, at its own fader level.",
   );
 } finally {
   await dispose();

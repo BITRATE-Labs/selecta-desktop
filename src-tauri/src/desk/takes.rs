@@ -1,7 +1,9 @@
 //! Where new recordings go, the space left there, and a recording that
 //! stopped by itself: the DJ sees why, how much was kept and where.
+pub(crate) mod packing;
 mod record;
 use super::*;
+use excerpt::RecordingAudio;
 use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
@@ -24,10 +26,10 @@ fn reserve(automatic: bool) -> u64 {
     }
 }
 /// Minutes until a recording stops by itself. A stereo WAV is 384 kB a second.
-/// Replay data of a busy mix is about 40 kB, rounded up. The same rates are in
-/// minutesLeft in src/recording-space.ts.
+/// Compressed replay data of a busy mix is about 9 kB, rounded up. The same
+/// rates are in minutesLeft in src/recording-space.ts.
 pub(super) fn minutes_left(free: u64, automatic: bool, replay: bool, wav: bool) -> Option<u64> {
-    let rate = if wav { 384_000 } else { 0 } + if replay { 60_000 } else { 0 };
+    let rate = if wav { 384_000 } else { 0 } + if replay { 15_000 } else { 0 };
     (rate > 0).then(|| free.saturating_sub(reserve(automatic)) / rate / 60)
 }
 /// The one-time notice when under two hours of space are left. In the last
@@ -163,12 +165,16 @@ struct Failure {
 }
 
 pub(super) fn listed(dir: &Path) -> Result<ListedTake> {
-    let manifest = dir.join("take.json");
-    let finished = manifest.try_exists()?;
+    // Nearly every recording is finished, so this is the only file it opens.
+    let manifest = match fs::read(dir.join("take.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        manifest => Some(manifest?),
+    };
+    let finished = manifest.is_some();
     if finished || (!dir.join("incomplete.json").is_file() && dir.join("checkpoint.json").is_file())
     {
-        let info: Info = if finished {
-            serde_json::from_slice(&fs::read(manifest)?)?
+        let info: Info = if let Some(manifest) = manifest {
+            serde_json::from_slice(&manifest)?
         } else {
             let saved: Value = serde_json::from_slice(&fs::read(dir.join("checkpoint.json"))?)?;
             serde_json::from_value(saved["info"].clone())?
@@ -186,7 +192,7 @@ pub(super) fn listed(dir: &Path) -> Result<ListedTake> {
     }
     let failure: Failure = serde_json::from_slice(&fs::read(dir.join("incomplete.json"))?)?;
     // The last silence of an automatic recording may not be in the file yet.
-    let saved = excerpt::RecordingAudio::from_path(&dir.join("master.wav"), failure.written_frames)
+    let saved = RecordingAudio::from_path(&dir.join("master.wav"), failure.written_frames)
         .map_or(0, |audio| u64::from(audio.saved()));
     let wav = saved > 0;
     let frames = if wav { saved } else { failure.written_frames };
@@ -238,6 +244,13 @@ fn salvage(path: &Path) -> Result<u64> {
     f.write_all(&(data as u32).to_le_bytes())?;
     f.flush()?;
     Ok(frames)
+}
+
+/// What a recording takes, from the folder alone. A silent stretch counts as if
+/// it were stored.
+pub(super) fn bytes(dir: &Path) -> u64 {
+    let files = fs::read_dir(dir).into_iter().flatten().flatten();
+    files.map(|f| f.metadata().map_or(0, |m| m.len())).sum()
 }
 
 fn minutes(frames: u64) -> String {
@@ -339,6 +352,23 @@ impl Desk {
         );
         Ok(())
     }
+    /// The whole stereo mix as WAV in Exports, for programs that want one.
+    fn save_wav(&self, key: &str) -> Result<PathBuf> {
+        let dir = self.take_dir(key)?;
+        let info = listed(&dir)?;
+        ensure!(info.wav, "This recording has no captured stereo master");
+        let folder = self.root.join("Exports");
+        fs::create_dir_all(&folder)?;
+        let path = folder.join(format!("{key}.wav"));
+        if !path.is_file() {
+            ensure!(
+                leaves_room(free_bytes(&folder), info.frames * 8),
+                "Free some space before saving this WAV"
+            );
+            RecordingAudio::from_path(&dir.join("master.wav"), info.frames)?.save_wav(&path)?;
+        }
+        Ok(path)
+    }
     // Read only the saved recording. Unlike opening Review, this never loads
     // original tracks, replaces a session or takes over the output.
     pub(super) fn recorded_passages(&self, v: &Value) -> Result<Value> {
@@ -418,9 +448,18 @@ impl Desk {
         Ok(result)
     }
 
-    /// Choose, reset or close: `{"action":"choose"|"default"|"dismiss"}`.
+    /// Choose, reset, close, show or save:
+    /// `{"action":"choose"|"default"|"dismiss"|"reveal"|"wav"}`.
     pub(super) fn recordings(&self, v: &Value) -> Result<()> {
         let action = v["action"].as_str().unwrap_or_default();
+        #[cfg(windows)]
+        if action == "reveal" {
+            return catalog::show_in_explorer(self.take_dir(&field::<String>(v, "key")?)?);
+        }
+        #[cfg(windows)]
+        if action == "wav" {
+            return catalog::show_in_explorer(self.save_wav(&field::<String>(v, "key")?)?);
+        }
         if action == "dismiss" {
             *self.recordings.stopped.lock() = None;
             return Ok(());
@@ -597,6 +636,61 @@ impl Desk {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    #[test]
+    fn the_list_has_every_folder_newest_first_with_its_flags() -> Result<()> {
+        let base = tempfile::tempdir()?;
+        let desk = Desk::new(
+            base.path().join("Data"),
+            base.path().to_owned(),
+            "list".into(),
+        )?;
+        let first = desk.take_folder();
+        let second = base.path().join("Second");
+        let gone = base.path().join("Unplugged");
+        *desk.recordings.saved.lock() = Saved {
+            folder: Some(second.clone()),
+            previous: vec![gone],
+        };
+        let save = |folder: &Path, name: &str, frames: u64| -> Result<()> {
+            let dir = folder.join(name);
+            fs::create_dir_all(&dir)?;
+            let info = json!({"version":9,"frames":frames,"replay":true,"wav":true,
+                "actor":"solo","room_frame":null,"started":1000});
+            fs::write(dir.join("take.json"), serde_json::to_vec(&info)?)?;
+            Ok(())
+        };
+        save(&first, "take-1000-aaaa", 10)?;
+        save(&second, "take-3000-aaaa", 30)?;
+        // The same recording copied to the new folder is listed from there.
+        save(&first, "take-2000-aaaa", 20)?;
+        save(&second, "take-2000-aaaa", 21)?;
+        // Not recordings: nothing saved yet, or a name Selecta never gives.
+        fs::create_dir_all(first.join("take-4000-aaaa"))?;
+        save(&first, "My backup", 40)?;
+        desk.data.lock().set_flag("take-1000-aaaa", 5, true);
+        desk.data.lock().set_flag("take-1000-aaaa", 11, true);
+        let rows = desk.takes()?;
+        let rows: Vec<_> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["name"].clone(), r["info"]["frames"].clone()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (json!("take-3000-aaaa"), json!(30)),
+                (json!("take-2000-aaaa"), json!(21)),
+                (json!("take-1000-aaaa"), json!(10)),
+            ]
+        );
+        assert_eq!(desk.takes()?[2]["flags"], json!([5]));
+        assert_eq!(
+            desk.takes()?[1]["folder"],
+            json!(desk.take_dir("take-2000-aaaa")?)
+        );
+        Ok(())
+    }
     #[test]
     fn session_label_reads_mix_passages_only_after_close_without_entering_review() -> Result<()> {
         let base = tempfile::tempdir_in(
@@ -992,7 +1086,7 @@ pub(super) mod tests {
             "Nothing has played for 10 minutes. Still recording."
         );
         // Space runs short, then out, with no window asking.
-        place(HAND_RESERVE + 100 * 60 * 60_000);
+        place(HAND_RESERVE + 100 * 60 * 15_000);
         desk.watch_recording();
         let text = desk.take_warning();
         assert!(
@@ -1004,7 +1098,7 @@ pub(super) mod tests {
         assert!(live.lock().recorder.is_some());
         // The last hour belongs to the footer's warning line.
         assert_eq!(
-            space_left(HAND_RESERVE + 59 * 60 * 60_000, false, true, false),
+            space_left(HAND_RESERVE + 59 * 60 * 15_000, false, true, false),
             None
         );
         place(HAND_RESERVE - 1);

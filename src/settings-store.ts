@@ -1,5 +1,6 @@
 // One cache for the window. The desk owns the file, the change list and
 // controller settings. Importing this module never starts a desk or a request.
+import { takeEarly } from "./early.ts";
 import { localStorage } from "./window-storage.ts";
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -106,7 +107,7 @@ export async function openSettings(
   query: Request = (op) => send<Snapshot>("settings", op),
   legacy?: Pick<Storage, "getItem">,
 ) {
-  const snapshot = await query({});
+  const snapshot = await (takeEarly<Snapshot>("settings") ?? query({}));
   const hasDesk = !!snapshot?.defaults;
   let next = snapshot;
   if (!snapshot?.about) {

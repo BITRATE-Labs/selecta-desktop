@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import {
   act,
+  blank,
   letter,
   roleName,
   issue,
@@ -10,6 +11,7 @@ import {
   type Role,
   mayUse,
 } from "./api";
+import { withPeople } from "./room-control";
 import { Icon } from "./icons";
 import { hint } from "./deck-hints";
 import "./pass-deck.css";
@@ -202,6 +204,13 @@ function PassControls({ room, d, i }: Props) {
       )}
     </>
   );
+}
+
+/** Alone, only a deck that is not the DJ's own needs its controls. */
+export function showsOwner(room: Room | undefined, d: Deck): room is Room {
+  if (!room || room.role === "solo") return false;
+  const mine = d.owner ? d.owner === room.role && !d.offered : d.id === blank;
+  return !mine || withPeople(room);
 }
 
 export function PassDeck({ room, d, i }: Props) {

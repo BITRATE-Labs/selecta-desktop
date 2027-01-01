@@ -32,6 +32,15 @@ fn launch_access_is_explicit_and_refuses_anything_else() {
 }
 
 #[test]
+fn only_a_batch_of_reports_counts_as_reading() {
+    let reads = |actions: Value| only_reads(json!({"actions": actions}).to_string().as_bytes());
+    assert!(reads(json!([{"cmd": "midi"}, {"cmd": "midi_ports"}])));
+    assert!(!reads(json!([{"cmd": "midi"}, {"op": "play", "side": 0}])));
+    assert!(!reads(json!([{"cmd": "midi_decks", "action": "reset"}])));
+    assert!(!only_reads(b"{"));
+}
+
+#[test]
 fn the_level_is_remembered_per_profile_and_starts_off() {
     // A fresh profile stays Off: nothing turns access on by itself.
     let (root, desk) = desk("remember");
@@ -93,7 +102,7 @@ fn the_level_is_remembered_per_profile_and_starts_off() {
 #[test]
 fn every_route_is_gated_at_each_level() {
     use Level::*;
-    let routes: [(&str, &str, Level, Value); 29] = [
+    let routes: [(&str, &str, Level, Value); 30] = [
         ("GET", "state", Watch, Value::Null),
         ("GET", "controls", Watch, Value::Null),
         ("GET", "library", Watch, Value::Null),
@@ -113,6 +122,7 @@ fn every_route_is_gated_at_each_level() {
         ("POST", "click", Play, json!({})),
         ("POST", "act", Play, json!({})),
         ("POST", "scene", Play, json!({})),
+        ("POST", "visuals", Play, json!({})),
         ("GET", "sharing", Full, Value::Null),
         ("POST", "sharing", Full, json!({})),
         ("POST", "room/host", Full, json!({})),
@@ -331,6 +341,7 @@ fn secrets_and_raising_access_are_refused_at_every_level() {
             ("selecta", json!({"op": "connect"})),
             ("selecta", json!({"op": "sign_in"})),
             ("selecta", json!({"op": "open_page"})),
+            ("selecta", json!({"op": "allow", "scopes": ["agent:chat"]})),
             ("selecta", json!({"op": "session"})),
             ("selecta", json!({"op": "account"})),
             ("selecta", json!({"op": "poll"})),

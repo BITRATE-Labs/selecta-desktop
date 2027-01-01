@@ -42,7 +42,7 @@ try {$rc=Invoke-Step $setup '/S'} finally {$lock.Dispose()}
 if ($rc -ne 5 -or (Test-Path -LiteralPath "$program.before-0.0.2")) {throw "Setup changed a running Selecta ($rc)"}
 # The lock file stays behind after Selecta quits. That alone must not refuse.
 $rc=Invoke-Step $setup '/S'
-if ($rc -ne 0 -or !(Test-Path -LiteralPath "$program.before-0.0.2")) {throw "Setup refused a closed Selecta ($rc)"}
+if ($rc -ne 0 -or (Test-Path -LiteralPath $old) -or (Test-Path -LiteralPath "$program.before-0.0.2")) {throw "Setup refused a closed Selecta ($rc)"}
 $remove="/S _?=$([IO.Path]::GetFullPath($program))"
 $lock=Open-Lock
 try {$rc=Invoke-Step "$program/Uninstall.exe" $remove} finally {$lock.Dispose()}

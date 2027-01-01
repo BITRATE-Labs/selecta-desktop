@@ -25,7 +25,7 @@ fn exact_ddj_ports_round_trip_without_sending_other_models_startup_messages() {
         let saved = serde_json::to_string(&model).unwrap();
         assert_eq!(saved, format!("\"{}\"", model.name()));
         assert_eq!(serde_json::from_str::<Model>(&saved).unwrap(), model);
-        assert_eq!(model.state_request(), None);
+        assert!(model.state_request().is_empty());
         assert_eq!(learn::defaults(model).get("a.play"), Some(&(0x90, 11)));
         assert_eq!(learn::defaults(model).contains_key("c.fader"), decks == 4);
     }

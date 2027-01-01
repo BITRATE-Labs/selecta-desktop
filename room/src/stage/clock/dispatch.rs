@@ -101,8 +101,12 @@ impl Clock {
                 let ms = ((self.now - t) / 48).min(30_000) as u32;
                 p.person.rtt_ms = ms;
                 p.rtt_usual = Some(p.rtt_usual.map_or(ms, |usual| {
-                    ms.min(usual + ms.saturating_sub(usual).div_ceil(8))
+                    ms.min(usual + ms.saturating_sub(usual).div_ceil(40))
                 }));
+                p.pace.answer(ms, self.now, p.receiving.total.1);
+                if let Some(port) = &p.ports.bulk {
+                    port.speed(p.pace.speed());
+                }
                 return Ok(());
             }
             Msg::Live(_) if p.joining => {
@@ -116,6 +120,13 @@ impl Clock {
                 p.joining = false;
                 p.person.live = true;
                 p.send(&Msg::Live(self.now));
+                self.studio_joined = true;
+                if p.person.access != Access::Listener {
+                    // Deleted while this desk was out of reach.
+                    for (id, by) in self.chat.iter().filter_map(|c| Some((c.id, c.deleted?))) {
+                        p.send(&Msg::Annotated(by, Annotation::DeleteChat { id }));
+                    }
+                }
                 self.roster_changed = true;
                 self.dirty = true;
                 return Ok(());
@@ -270,7 +281,7 @@ impl Clock {
         // A listener can ask to play, and can play only a deck someone
         // deliberately passed to them.
         match msg {
-            Msg::Manage(Manage::Request) => true,
+            Msg::Manage(Manage::Request | Manage::Withdraw | Manage::Handle { .. }) => true,
             Msg::Action { m, .. } => self.board.decks.get(m.side).is_some_and(|d| {
                 d.owner == Some(who)
                     || (matches!(m.op, Op::Claim | Op::Decline)
@@ -365,11 +376,27 @@ impl Clock {
                 self.check_library_pair(who, to)?;
                 self.participants[&to].send(&Msg::Library(who, body));
             }
-            Msg::LibraryRequest(owner, side, id, rev) => {
-                self.ask_for_track(who, owner, side, id, rev, None)?;
+            Msg::LibraryRequest(owner, side, id, rev, match_loudness) => {
+                let request = LibraryRequest {
+                    replace: None,
+                    match_loudness,
+                    owner,
+                    id,
+                    rev,
+                    until: self.now + 30 * RATE as u64,
+                };
+                self.ask_for_track(who, side, request)?;
             }
-            Msg::LibraryReplace(owner, side, id, replace) => {
-                self.ask_for_track(who, owner, side, id, replace.before, Some(replace))?;
+            Msg::LibraryReplace(owner, side, id, replace, match_loudness) => {
+                let request = LibraryRequest {
+                    replace: Some(replace),
+                    match_loudness,
+                    owner,
+                    id,
+                    rev: replace.before,
+                    until: self.now + 30 * RATE as u64,
+                };
+                self.ask_for_track(who, side, request)?;
             }
             Msg::LibraryApproval {
                 ticket,
@@ -522,7 +549,7 @@ impl Clock {
             );
         }
         let delay = self.board.press_delay(&m)?;
-        if delay > 0 {
+        if delay > 0 && !self.plays_already(who, m) {
             // Validate at the press and again on the beat. Keep the
             // original timing choice in the recording and export.
             self.trial(who, m)?;

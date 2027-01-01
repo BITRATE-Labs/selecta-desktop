@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import time
+from take_log import log_rows
 
 root = Path(sys.argv[1]).resolve()
 app = Path(sys.argv[2] if len(sys.argv) > 2 else APP_PATH).resolve(
@@ -61,11 +62,8 @@ for role, r in reports.items():
     )
     fx = root / role / "Takes" / r["fxTake"]
     assert r["activeColor"][2] == 0.25 and abs(r["activeColor"][1] + 0.68) < 0.0001
-    assert (fx / "readers.jsonl").is_file()
-    events = [
-        json.loads(s)
-        for s in (fx / "moves.jsonl").read_text(encoding="utf8").splitlines()
-    ]
+    assert (fx / "readers.jsonl.gz").is_file()
+    events = log_rows(fx / "moves.jsonl")
     assert events[0]["board"]["fx"] == "dub_echo"
     assert [e["board"]["fx"] for e in events if e["change"]["op"] == "select_fx"] == [
         "pitch",

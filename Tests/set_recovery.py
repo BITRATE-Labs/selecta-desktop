@@ -3,6 +3,7 @@
 import hashlib
 import json
 import struct
+from take_log import log_rows
 
 
 def verify_recordings(root, cases, timing):
@@ -33,10 +34,7 @@ def verify_recordings(root, cases, timing):
     assert len(held) == case["holds"] == 2, "Expected exactly two deliberate waits"
     assert sum(n for _, n in held) == case["held"] == case["duringPlay"]
     assert sum(n for _, n in recovered) == case["recovered"] <= case["held"]
-    events = [
-        json.loads(line)
-        for line in (host / "moves.jsonl").read_text(encoding="utf-8").splitlines()
-    ]
+    events = log_rows(host / "moves.jsonl")
     checks = []
     for i, (at, duration) in enumerate(held):
         delay = case["delay" + str(i)]

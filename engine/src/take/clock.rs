@@ -61,6 +61,9 @@ pub struct ClockWait {
 pub struct RoomClock {
     pub through: u64,
     pub target: u64,
+    /// How far the device may play past `through`. The room thread allows it
+    /// while it has a sure mix to go back to (`stage::ahead`).
+    pub free: u64,
     pub held: u64,
     pub gaps: u64,
     pub during_play: u64,
@@ -76,6 +79,8 @@ pub struct RoomClock {
     catching: bool,
 }
 impl RoomClock {
+    /// How late playing music may be before a part of it is left out.
+    pub const LATE: u64 = 14_400;
     /// True only while the last output callback was waiting for confirmation.
     pub fn waiting_for_timing(&self) -> bool {
         self.running && self.short
@@ -123,7 +128,7 @@ impl RoomClock {
             }
             self.primed = true;
         }
-        if ahead < n as u64 || self.catching {
+        if self.through + self.free < frame + n as u64 || self.catching {
             self.held += n as u64;
             self.gaps += u64::from(!self.short);
             self.short = true;
@@ -182,12 +187,19 @@ impl RoomClock {
     /// Frames to mix now, unheard, to return to the usual reserve. A short
     /// backlog is left to the device rate. A longer one is confirmed sound
     /// the device had no time for: the link or the device stalled, or the
-    /// link was slow while this mix started.
-    fn recovery_chunk(&mut self, frame: u64) -> usize {
+    /// link was slow while this mix started. Music that plays online may be
+    /// up to 300 ms late. It goes on where it was, and the device rate brings
+    /// it back within two minutes. A jump would be heard by everyone.
+    fn recovery_chunk(&mut self, frame: u64, playing: bool) -> usize {
         let ahead = self.through.saturating_sub(frame);
         let extra = ahead.saturating_sub(self.target);
+        let late = if playing && self.target > Playout::Extra.frames() {
+            Self::LATE
+        } else {
+            2_880
+        };
         self.catching =
-            self.running && extra > 0 && (self.catching || ahead >= 4_800.max(self.target + 2_880));
+            self.running && extra > 0 && (self.catching || ahead >= 4_800.max(self.target + late));
         if !self.catching {
             return 0;
         }
@@ -205,10 +217,11 @@ impl Live {
     /// including controls, DSP and recording. A late block must never be sent
     /// to the device a second time. The caller releases the lock between chunks.
     pub fn recover_confirmed_chunk(&mut self) -> usize {
+        let playing = self.mix.board.decks.iter().any(Deck::sounding);
         let Some(clock) = self.clock.as_mut() else {
             return 0;
         };
-        let n = clock.recovery_chunk(self.mix.frame);
+        let n = clock.recovery_chunk(self.mix.frame, playing);
         if n != 0 {
             if let Some(recorder) = &mut self.recorder {
                 recorder.note_recovery(n);
@@ -234,8 +247,32 @@ impl Live {
     /// fade over in 5 ms. Returns the replaced mix, to drop once the device
     /// has the lock again.
     pub fn become_exact(&mut self, exact: Mixer) -> Result<Mixer> {
-        let mut old = self.mix.become_exact(exact)?;
+        let old = self.mix.become_exact(exact)?;
         self.exact = Some(self.mix.frame);
+        Ok(self.fade_from(old))
+    }
+    /// Room control thread only. Moves that came late are in `next`, which has
+    /// mixed them where they belong, up to this same frame. A recording has
+    /// them from here on, as they were heard.
+    pub fn correct(&mut self, next: Mixer, late: impl Iterator<Item = Event>) -> Result<Mixer> {
+        ensure!(
+            next.frame == self.mix.frame,
+            "The two mixes are at different frames"
+        );
+        let old = self.mix.take_over(next);
+        if let Some(r) = &mut self.recorder {
+            let (at, board) = (self.mix.frame, self.mix.heard_board());
+            late.for_each(|e| r.event(Event { at, board, ..e }));
+        }
+        Ok(self.fade_from(old))
+    }
+    /// A piece of the room's voice this mix is already past.
+    pub fn note_voice(&mut self, s: &Spoken) {
+        if let Some(r) = &mut self.recorder {
+            r.voice(s);
+        }
+    }
+    fn fade_from(&mut self, mut old: Mixer) -> Mixer {
         let mut tail = Box::new([Output::default(); Ramp::FRAMES as usize]);
         let mut at = 0;
         while at < tail.len() {
@@ -247,7 +284,7 @@ impl Live {
             tail: Some(tail),
             left: Ramp::FRAMES,
         };
-        Ok(old)
+        old
     }
 }
 
@@ -534,7 +571,7 @@ mod tests {
         for confirmed in [6_720, 12_720, 18_720] {
             clock.confirm(confirmed, std::time::Duration::from_millis(120));
             loop {
-                let chunk = clock.recovery_chunk(frame);
+                let chunk = clock.recovery_chunk(frame, true);
                 if chunk == 0 {
                     break;
                 }
@@ -561,10 +598,52 @@ mod tests {
             assert!(clock.can_render(0, 960));
             clock.confirm(960 + ahead, std::time::Duration::from_millis(180));
             let mut frame = 960;
-            while let n @ 1.. = clock.recovery_chunk(frame) {
+            while let n @ 1.. = clock.recovery_chunk(frame, true) {
                 frame += n as u64;
             }
             assert_eq!((frame - 960, clock.recovered), (caught, caught));
+        }
+    }
+    /// 96 ms of reserve, and a device that took nothing for a while.
+    #[test]
+    fn online_music_goes_on_after_a_short_stall_and_returns_to_the_reserve() {
+        let target = Playout::Internet.frames();
+        for (stall, playing, skipped) in [
+            (2_880, true, 0),
+            (14_304, true, 0),
+            (14_400, true, 14_400),
+            (2_880, false, 2_880),
+        ] {
+            let mut clock = RoomClock::waiting();
+            clock.start(target, target);
+            let mut frame = 0;
+            for _ in 0..100 {
+                assert!(clock.can_render(frame, 480));
+                frame += 480;
+                clock.confirm(frame + target, std::time::Duration::from_millis(10));
+            }
+            clock.confirm(
+                frame + target + stall,
+                std::time::Duration::from_millis(200),
+            );
+            while let n @ 1.. = clock.recovery_chunk(frame, playing) {
+                frame += n as u64;
+            }
+            assert_eq!(clock.recovered, skipped, "{stall} {playing}");
+            // Nobody hears 0.3 %, and nothing is left out later either.
+            let (mut at, mut through) = (frame as f64, clock.through as f64);
+            for _ in 0..12_000 {
+                assert!((clock.ratio() - 1.).abs() <= 0.003);
+                assert_eq!(clock.recovery_chunk(at as u64, playing), 0);
+                let next = at + 480. * clock.ratio();
+                assert!(clock.can_render(at as u64, next as usize - at as usize));
+                at = next;
+                through += 480.;
+                clock.confirm(through as u64, std::time::Duration::from_millis(10));
+            }
+            assert_eq!(clock.gaps, 0);
+            let late = through - at - target as f64;
+            assert!(late.abs() < 200., "{late} frames late after two minutes");
         }
     }
     #[test]

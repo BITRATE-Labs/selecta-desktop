@@ -23,7 +23,7 @@ impl Desk {
             "settings" | "midi_pickup" | "midi_options" | "deck_setting" | "speakers" | "pads" => {
                 self.preferences(cmd, v)
             }
-            "bank" | "pad" | "midi_view" => self.pad_input(cmd, v),
+            "bank" | "pad" | "midi_view" | "midi_faders" => self.pad_input(cmd, v),
             "library" | "add_rows" | "desktop_closed" | "importing" | "grid_next" | "grid_done"
             | "row" | "demos" | "wanted" | "refuse" | "borrowed_row" | "borrowed_discard" => {
                 self.files(cmd, v)
@@ -109,10 +109,6 @@ impl Desk {
         );
         let mode = self.core.mode.lock();
         let session = mode.session()?;
-        ensure!(
-            session.status.lock().role == Actor::Solo,
-            "Leave the room to preview auto cues"
-        );
         if v["library"] == true {
             let clip = self.core.lib.load(preview.id)?;
             session.live.lock().listen_to_library_cue(preview, clip)?;
@@ -131,7 +127,7 @@ impl Desk {
             if m.op != Op::Wheel {
                 *filter = Default::default();
             } else if let Some(now) = v["turn_ms"].as_f64() {
-                let Some(distance) = filter.motion_at(
+                let Some((distance, glide)) = filter.motion_at(
                     std::time::Duration::try_from_secs_f64(now / 1000.)?,
                     self.jog,
                     v["platter"] == true,
@@ -140,6 +136,7 @@ impl Desk {
                     return Ok(Value::Null);
                 };
                 m.value = distance;
+                m.glide = Some(glide);
             }
         }
         core.control_in(self, m, selecta_desk::ShareOnce::requested(v)?)?;
@@ -252,6 +249,10 @@ impl Desk {
                 Value::Null
             }
             "pad" => return self.pad_gesture(v),
+            "midi_faders" => {
+                self.faders = field(v, "decks")?;
+                Value::Null
+            }
             "midi_view" => {
                 core.pad_view(v)?;
                 Value::Null

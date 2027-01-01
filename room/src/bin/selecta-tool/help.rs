@@ -45,6 +45,11 @@ pub fn explain(name: &str, args: &[String]) -> Result<Value> {
             Ok(json!({"tool":tool}))
         }
         ("midi", []) => Ok(mcp::midi_targets()),
+        ("pack", []) => Ok(json!({
+            "preview":"pack DATA",
+            "apply":"pack --apply DATA",
+            "DATA":"A Data folder of Selecta. Its Takes folder holds the recordings."
+        })),
         (_, []) => {
             let mut playlist = json!({
                 "preview":"playlist ACTION ...",
@@ -84,6 +89,7 @@ pub fn explain(name: &str, args: &[String]) -> Result<Value> {
                 bail!("Unknown command. Run SelectaTool help")
             }
             playlist["read"] = json!(reads);
+            playlist["pack"] = json!("pack [--apply] DATA (make older recordings smaller)");
             playlist["live"] = json!("mcp [--profile DIR] (stdio MCP server for agents)");
             playlist["help"] = json!(["help COMMAND", "help mcp [TOOL]", "help midi"]);
             playlist["notes"] = json!(

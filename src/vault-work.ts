@@ -1,11 +1,12 @@
 // The account plan records intent. Presence comes from the exact file IDs
 // returned by the Vault and from a fresh look at this computer each run.
 import type { Library, Song } from "./api";
-import type { Folder, Stored } from "./selecta-data";
+import type { Folder, Stored, Usage } from "./selecta-data";
 import type { Moves } from "./selecta-vault";
 import {
   checkpoint,
   transferLabel,
+  type Skip,
   type Batch,
   type FileBatch,
 } from "./sync-pause.ts";
@@ -13,6 +14,8 @@ import {
 export type Plan = {
   whole: boolean;
   paused: boolean;
+  /** Also sync long recordings. */
+  long: boolean;
   uploads: string[];
   downloads: string[];
   playlists: string[];
@@ -26,6 +29,7 @@ export type PlanEdit = Partial<Plan> & {
 export const emptyPlan: Plan = {
   whole: false,
   paused: false,
+  long: false,
   uploads: [],
   downloads: [],
   playlists: [],
@@ -42,7 +46,7 @@ export function checking(plan: Plan) {
     : "Checking " + count + " playlists…";
 }
 
-export type Shelf = { folders: Folder[]; complete: boolean };
+export type Shelf = { folders: Folder[]; complete: boolean; usage?: Usage };
 
 const exact = /^(?!0{64})[a-f0-9]{64}$/;
 const local = (t: Song) =>
@@ -58,6 +62,8 @@ export function candidates(lib: Library) {
     (t) => local(t) && !bundled.has(t.id) && !t.id.startsWith("ref:"),
   );
 }
+/** The desktop leaves these out of a sync by the same rule. */
+export const long = (t: Song) => Number(t.meta?.TotalTime) > 20 * 60;
 
 type Work = {
   signal: AbortSignal;
@@ -68,7 +74,13 @@ type Work = {
   change: (edit: PlanEdit) => Promise<void>;
   transfer: (job: FileBatch, batch: Batch) => Promise<Moves>;
   lists: (lib: Library) => { key: string; ids: string[] }[];
-  follow: (keys: string[]) => Promise<void>;
+  /** What a playlist left out, and whether any file went up with it. */
+  follow: (
+    keys: string[],
+    folders: Folder[],
+  ) => Promise<{ skipped: Skip[]; uploaded: boolean }>;
+  /** Everything left out of this look, once it is complete. */
+  skipped: (rows: Skip[]) => void;
 };
 const owns = (shelf: Shelf) =>
   new Set(
@@ -84,7 +96,7 @@ async function resolveUploads(
   shelf: Shelf,
 ) {
   const { message } = work;
-  let missing = 0;
+  const missing: Skip[] = [];
   const already = owns(shelf);
   const wanted = new Set(plan.uploads);
   const tracks = candidates(lib).filter((t) => plan.whole || wanted.has(t.id));
@@ -99,21 +111,29 @@ async function resolveUploads(
       id = await work.resolve(id).catch(() => "");
     }
     if (!exact.test(id)) {
-      missing++;
+      const name = [t.artist, t.title].filter(Boolean).join(" - ");
+      missing.push({ id: t.id, name, reason: "missing" });
       continue;
     }
     if (!already.has(id)) ids.add(id);
   }
-  return { wanted, ids, missing };
+  return { already, ids, missing };
 }
 
-async function syncPlaylists(plan: Plan, work: Work, lib: Library) {
+async function syncPlaylists(
+  plan: Plan,
+  work: Work,
+  lib: Library,
+  shelf: Shelf,
+) {
   const chosen = new Set(plan.playlists);
   const lists = work.lists(lib).filter((l) => plan.whole || chosen.has(l.key));
-  if (lists.length) {
-    work.message("Syncing playlists…");
-    await work.follow(lists.map((l) => l.key));
-  }
+  if (!lists.length) return;
+  work.message("Syncing playlists…");
+  return work.follow(
+    lists.map((l) => l.key),
+    shelf.folders,
+  );
 }
 
 function reportProblems(failed: number, missing: number, shelf: Shelf) {
@@ -142,7 +162,14 @@ export async function reconcile(plan: Plan, work: Work) {
   let shelf = await work.list();
   await checkpoint(signal);
   let failed = 0,
-    missing = 0;
+    missing = 0,
+    moved = false;
+  // Exact files that went up, and entries that came down.
+  const arrived = new Set<string>();
+  const skipped = new Map<string, Skip>();
+  const skip = (rows: Skip[] = []) => {
+    for (const row of rows) skipped.set(row.id, row);
+  };
   const transfer = async (job: FileBatch, batch: Batch) => {
     await checkpoint(signal);
     message(transferLabel(batch));
@@ -151,9 +178,9 @@ export async function reconcile(plan: Plan, work: Work) {
     if (state.transfers.some((t) => t.step === "stopped"))
       throw new Error("Sync stopped");
     failed += state.transfers.filter((t) => t.step === "failed").length;
-    message("Checking Vault…");
-    shelf = await work.list();
-    await checkpoint(signal);
+    for (const t of state.transfers) if (t.step === "done") arrived.add(t.key);
+    moved ||= arrived.size > 0;
+    skip(state.skipped);
   };
   async function downloadFiles() {
     const byEntry = new Map<string, Stored>();
@@ -173,23 +200,21 @@ export async function reconcile(plan: Plan, work: Work) {
         },
       );
     }
-    const here = new Set(
-      shelf.folders.flatMap((f) =>
-        f.entries.filter((t) => t.here).map((t) => t.entry),
-      ),
+    const downloaded = plan.downloads.filter(
+      (key) => arrived.has(key) || byEntry.get(key)?.here,
     );
-    const downloaded = plan.downloads.filter((key) => here.has(key));
     if (downloaded.length) await work.change({ downloaded });
     missing += plan.downloads.filter((key) => !byEntry.has(key)).length;
   }
   async function uploadFiles(lib: Library) {
     const {
       ids,
-      wanted,
+      already,
       missing: unresolved,
     } = await resolveUploads(plan, work, lib, shelf);
     await checkpoint(signal);
-    missing += unresolved;
+    missing += unresolved.length;
+    skip(unresolved);
     const send = [...ids];
     // Bound the queue and its progress reports for a large collection.
     const limit = 500;
@@ -204,11 +229,10 @@ export async function reconcile(plan: Plan, work: Work) {
         },
       );
     }
-    const present = owns(shelf);
-    const uploaded = plan.uploads.filter((id) => present.has(id));
+    const uploaded = plan.uploads.filter(
+      (id) => already.has(id) || arrived.has(id),
+    );
     if (uploaded.length) await work.change({ uploaded });
-    missing += plan.uploads.length - uploaded.length;
-    for (const id of ids) if (!wanted.has(id) && !present.has(id)) missing++;
   }
   if (plan.downloads.length) await downloadFiles();
   await checkpoint(signal);
@@ -217,8 +241,17 @@ export async function reconcile(plan: Plan, work: Work) {
     await checkpoint(signal);
     if (plan.whole || plan.uploads.length) await uploadFiles(lib);
     await checkpoint(signal);
-    await syncPlaylists(plan, work, lib);
+    const lists = await syncPlaylists(plan, work, lib, shelf);
+    skip(lists?.skipped);
+    moved ||= !!lists?.uploaded;
   }
   await checkpoint(signal);
+  if (moved) {
+    // Friend sharing and the open window work from this list.
+    message("Checking Vault…");
+    shelf = await work.list();
+    await checkpoint(signal);
+  }
+  work.skipped([...skipped.values()]);
   reportProblems(failed, missing, shelf);
 }

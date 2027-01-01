@@ -237,7 +237,7 @@ fn explicit_master_wav_contains_the_final_bus_without_line_cue_or_replay() {
         .samples()
         .map(Result::unwrap)
         .collect();
-    assert!(!root.join("moves.jsonl").exists());
+    assert!(!root.join("moves.jsonl.gz").exists());
     assert_eq!(recorded.len(), frames.len() * 2);
     for (pair, expected) in recorded.as_chunks::<2>().0.iter().zip(frames) {
         for k in 0..2 {

@@ -163,6 +163,7 @@ impl Clock {
         }
         peer.left = None;
         peer.rtt_usual = None;
+        peer.pace = Default::default();
         peer.since = self.now;
         peer.before = peer.receiving.total;
         peer.ports = ports;
