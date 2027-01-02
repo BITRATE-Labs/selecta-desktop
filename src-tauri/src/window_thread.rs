@@ -196,7 +196,6 @@ pub fn drive(w: &WebviewWindow) {
     if !hidden() {
         return;
     }
-    std::panic::set_hook(Box::new(|info| note(&info.to_string())));
     let w = w.clone();
     thread::spawn(move || {
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&w))).is_err() {
@@ -220,6 +219,7 @@ pub fn drive(w: &WebviewWindow) {
 #[ignore = "the window of the test below"]
 fn window() {
     let root = env::var_os(ROOT).expect("run the test below");
+    std::panic::set_hook(Box::new(|info| note(&info.to_string())));
     let exe = env::current_exe().unwrap().into_os_string();
     crate::launch(&[exe, "--lab".into(), root, "look".into()]).unwrap();
 }
