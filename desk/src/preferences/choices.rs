@@ -47,6 +47,12 @@ pub struct Saved {
     values: Values,
 }
 
+impl Saved {
+    pub(super) fn value(&self, key: &str) -> Value {
+        self.values.get(key).cloned().unwrap_or_default()
+    }
+}
+
 fn base(key: &str) -> &str {
     key.split_once('@').map_or(key, |(k, _)| k)
 }
@@ -610,6 +616,9 @@ impl State {
             })
         {
             saved.settle(&CHANGES);
+            store.changed(&saved);
+        }
+        if saved.steady_master() {
             store.changed(&saved);
         }
         // Existing Selecta presets paired Smart Snap with live loading.

@@ -11,6 +11,8 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub(super) const FILE: &str = "decks.json";
+
 struct File {
     latest: Arc<Mutex<Saved>>,
     pending: Sender<Option<Sender<()>>>,
@@ -65,7 +67,7 @@ fn save(path: &Path, value: &Saved) -> Result<()> {
 }
 
 pub(crate) fn open(root: &Path) -> Result<Profile> {
-    let path = root.join("decks.json");
+    let path = root.join(FILE);
     let fault = Arc::new(Mutex::new(None));
     let mut value = read(&path, &mut fault.lock())?;
     Midi::import_preferences(root, &mut value);
@@ -204,27 +206,43 @@ mod tests {
     }
 
     #[test]
-    fn new_profiles_start_compressed_and_keep_an_explicit_opt_out() {
+    fn new_profiles_start_uncompressed_and_keep_an_explicit_choice() {
         let root = tempfile::tempdir().unwrap();
         let p = open(root.path()).unwrap();
         let out = p.get().offline().mix.board.output;
-        assert!(out.compressor && out.ceiling <= -1.);
+        assert!(out.limiter && out.ceiling <= -1.);
         assert_eq!((out.headroom, out.makeup, out.threshold), (4., 0., -6.));
-        assert!(out.upward && out.multiband && out.rider);
-        assert_eq!((out.rider_max, out.lift_max), (2., 2.));
+        assert!(!out.compressor && !out.upward && !out.multiband && out.rider);
+        assert_eq!((out.rider_max, out.lift_max), (0., 2.));
         p.output(MasterBus {
-            compressor: false,
-            upward: false,
-            multiband: false,
-            rider_max: 0.,
+            compressor: true,
+            upward: true,
+            multiband: true,
+            rider_max: 2.,
             ..out
         });
         p.flush();
         drop(p);
         let p = open(root.path()).unwrap();
-        let opted_out = p.get().offline().mix.board.output;
-        assert!(!opted_out.compressor && !opted_out.upward && !opted_out.multiband);
-        assert_eq!(opted_out.rider_max, 0.);
+        let chosen = p.get().offline().mix.board.output;
+        assert!(chosen.compressor && chosen.upward && chosen.multiband);
+        assert_eq!(chosen.rider_max, 2.);
+    }
+
+    #[test]
+    fn reset_master_reaches_the_defaults_in_the_mix_and_in_the_profile() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("Data");
+        fs::create_dir(&root)?;
+        let desk = Desk::open(root, dir.path().into(), "reset".into(), true)?;
+        for (op, value) in [("compressor", 1.), ("ceiling", -3.), ("reset_output", 0.)] {
+            let change = json!({"op":op,"side":0,"value":value});
+            desk.dispatch(json!({"cmd":"control","change":change}))?;
+        }
+        let planned = desk.mode.lock().session()?.planned();
+        assert_eq!(planned.output, MasterBus::performance());
+        assert_eq!(desk.preferences.get().output, MasterBus::performance());
+        Ok(())
     }
 
     #[test]
@@ -266,13 +284,6 @@ mod tests {
             } else {
                 MasterBus {
                     eq: old.eq,
-                    response: old.response,
-                    threshold: old.threshold,
-                    headroom: old.headroom,
-                    ceiling: old.ceiling,
-                    compressor: false,
-                    limiter: false,
-                    rider: false,
                     ..MasterBus::performance()
                 }
             };

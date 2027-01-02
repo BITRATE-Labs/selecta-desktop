@@ -62,6 +62,7 @@ function LimitFlashing() {
 
 function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
   const minimum = useSetting("record.minimumBars");
+  const repeats = useSetting("record.repeats");
   const review = useSetting("record.review");
   const [error, warn] = useState("");
   const [busy, setBusy] = useState(false);
@@ -138,6 +139,11 @@ function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
             Sets count tracks heard on Master. Session history keeps every load.
           </p>
         </Row>
+        <Switch
+          k="record.repeats"
+          checked={repeats}
+          change={(v) => setSetting("record.repeats", v)}
+        />
         {info && (
           <Row id="record.folder">
             <div className="settingLine">

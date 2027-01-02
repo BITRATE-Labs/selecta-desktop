@@ -14,6 +14,7 @@
   color: var(--ink);
 }
 .updatePanel .amber {
+  background: none;
   color: var(--amber);
 }
 .updateBuilds {
@@ -82,14 +83,57 @@ dialog .updatePanel label:not(.check) {
 .updateActions .check {
   margin: 0 auto 0 0;
 }
-.updateProgress {
-  display: grid;
-  gap: 0.6rem;
-  font-variant-numeric: tabular-nums;
-}
-.updateProgress progress {
+.updateBar,
+.updateSteps progress {
   width: 100%;
   accent-color: var(--accent);
+}
+.updateSteps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.updateSteps li {
+  display: grid;
+  grid-template-columns: 1.6rem 1fr auto;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  color: var(--muted);
+}
+.updateSteps li::before {
+  content: "";
+  justify-self: center;
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 1px solid currentcolor;
+  border-radius: 50%;
+}
+.updateSteps li[data-state="done"]::before {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.updateSteps li:is([data-state="now"], [data-state="next"]) {
+  color: var(--ink);
+}
+.updateSteps li[data-state="now"]::before {
+  width: 1.1rem;
+  height: 1.1rem;
+  border: 2px solid #406461;
+  border-top-color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .updateSteps li[data-state="now"]::before {
+    animation: busy-turn 0.85s linear infinite;
+  }
+}
+.updateSteps li[data-state="failed"] {
+  color: var(--amber);
+}
+.updateSteps progress {
+  grid-column: 2 / -1;
 }
 .updateActions {
   flex-wrap: wrap;
