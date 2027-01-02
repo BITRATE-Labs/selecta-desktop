@@ -61,6 +61,9 @@ pub struct ClockWait {
 pub struct RoomClock {
     pub through: u64,
     pub target: u64,
+    /// How far the device may play past `through`. The room thread allows it
+    /// while it has a sure mix to go back to (`stage::ahead`).
+    pub free: u64,
     pub held: u64,
     pub gaps: u64,
     pub during_play: u64,
@@ -125,7 +128,7 @@ impl RoomClock {
             }
             self.primed = true;
         }
-        if ahead < n as u64 || self.catching {
+        if self.through + self.free < frame + n as u64 || self.catching {
             self.held += n as u64;
             self.gaps += u64::from(!self.short);
             self.short = true;
@@ -244,8 +247,32 @@ impl Live {
     /// fade over in 5 ms. Returns the replaced mix, to drop once the device
     /// has the lock again.
     pub fn become_exact(&mut self, exact: Mixer) -> Result<Mixer> {
-        let mut old = self.mix.become_exact(exact)?;
+        let old = self.mix.become_exact(exact)?;
         self.exact = Some(self.mix.frame);
+        Ok(self.fade_from(old))
+    }
+    /// Room control thread only. Moves that came late are in `next`, which has
+    /// mixed them where they belong, up to this same frame. A recording has
+    /// them from here on, as they were heard.
+    pub fn correct(&mut self, next: Mixer, late: impl Iterator<Item = Event>) -> Result<Mixer> {
+        ensure!(
+            next.frame == self.mix.frame,
+            "The two mixes are at different frames"
+        );
+        let old = self.mix.take_over(next);
+        if let Some(r) = &mut self.recorder {
+            let (at, board) = (self.mix.frame, self.mix.heard_board());
+            late.for_each(|e| r.event(Event { at, board, ..e }));
+        }
+        Ok(self.fade_from(old))
+    }
+    /// A piece of the room's voice this mix is already past.
+    pub fn note_voice(&mut self, s: &Spoken) {
+        if let Some(r) = &mut self.recorder {
+            r.voice(s);
+        }
+    }
+    fn fade_from(&mut self, mut old: Mixer) -> Mixer {
         let mut tail = Box::new([Output::default(); Ramp::FRAMES as usize]);
         let mut at = 0;
         while at < tail.len() {
@@ -257,7 +284,7 @@ impl Live {
             tail: Some(tail),
             left: Ramp::FRAMES,
         };
-        Ok(old)
+        old
     }
 }
 

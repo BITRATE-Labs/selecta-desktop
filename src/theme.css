@@ -28,7 +28,15 @@
 :root[data-palette] * {
   scrollbar-color: var(--desk-edge) var(--desk-under);
 }
-:root[data-palette] .wave.loaded {
+:root[data-theme="light"] .phrasePin,
+:root[data-theme="light"] .markerIcons,
+:root[data-theme="light"] .editorShow[data-phase] strong {
+  filter: brightness(0.5);
+}
+:root[data-theme="light"] .editorStrip .editorNeedle[data-new] {
+  color: #75e5d8;
+}
+:root[data-palette] :is(.wave.loaded, .editorStrip) {
   background: #090d13;
 }
 :root[data-palette] .bankKeys button.assigned:not(.hit):not(:active) {

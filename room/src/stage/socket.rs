@@ -323,7 +323,7 @@ fn accept_lane<S: Transport>(
         profile,
     )?;
     port.relay_admission = relay_admission;
-    port.backfill = hello.backfill && !hello.skip && !port.listener;
+    port.backfill = hello.backfill && !hello.skip;
     port.callouts = hello.callouts;
     port.chat_and_pins = hello.chat_and_pins;
     port.squeeze = hello.squeeze && !hello.bulk && ws.get_ref().relayed();
@@ -703,6 +703,44 @@ mod tests {
         .encode();
         assert!(matches!(pump.decode(copy.to_vec())?, Input::Page(9, b, _) if b == copy));
         Ok(())
+    }
+
+    // The clock left this out for a listener, who then got every move and all
+    // the sound played so far before hearing anything.
+    #[test]
+    fn a_listening_desktop_can_get_earlier_audio_after_it_joined() -> Result<()> {
+        let door = TcpListener::bind("127.0.0.1:0")?;
+        let std::net::SocketAddr::V4(addr) = door.local_addr()? else {
+            bail!("Unexpected loopback address")
+        };
+        let host = Route {
+            coded: false,
+            room: None,
+            network: Build::default().network,
+            addr,
+            key: random(),
+            admission: random(),
+        };
+        let guest = Route {
+            key: edge::listen_key(host.admission),
+            ..host
+        };
+        let dialing =
+            thread::spawn(move || dial(guest, [1; 16], "", None, bounded(4).0, Duration::ZERO));
+        let (tx, rx) = bounded(4);
+        let mut lanes = vec![];
+        for bulk in [false, true] {
+            let (lane, tx) = (door.accept()?.0, tx.clone());
+            thread::spawn(move || server(lane, host, tx));
+            let Input::Open { port, .. } = rx.recv_timeout(Duration::from_secs(5))? else {
+                bail!("Expected a new lane")
+            };
+            assert!(port.bulk == bulk && port.listener && port.backfill);
+            lanes.push(port);
+        }
+        // The guest hangs up only now. Before, its first lane could end while
+        // the second was still opening.
+        dialing.join().unwrap().map(drop)
     }
 
     #[test]

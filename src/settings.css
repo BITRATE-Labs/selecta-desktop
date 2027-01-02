@@ -362,7 +362,7 @@ button.resetSetting {
   align-items: center;
   gap: 10px;
 }
-.settingRow:has(> .resetSetting) > :first-child {
+.settingRow > :first-child {
   flex: 1;
   min-width: 0;
 }

@@ -4,7 +4,7 @@ import { inEmptyRoom, leaveAndRestart } from "./empty-room";
 import type { MenuItem } from "./menu-actions";
 import { Pop } from "./pop";
 import { settingsSaved } from "./settings-store";
-import { localSession } from "./update-approval";
+import { busyDesk } from "./update-approval";
 import {
   flushProfileStorage,
   profileStorage,
@@ -168,7 +168,7 @@ function ProfileDialog({
           ...(desktop && { tracks: trackStorage(localStorage) }),
         });
       // Music and a recording keep their own refusal.
-      if (desktop && s && inEmptyRoom(s.room) && !localSession(s))
+      if (desktop && s && inEmptyRoom(s.room) && !busyDesk(s))
         await leaveAndRestart(start);
       else await start();
     } catch (e) {

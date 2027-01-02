@@ -10,6 +10,8 @@ import {
   wavePoints,
   waveSections,
   nearestNote,
+  sectionLabelLeft,
+  visibleSections,
   waveNotes,
   sectionHint,
 } from "../src/wave-markers.ts";
@@ -96,11 +98,13 @@ test("overview chooses the closest visible mark within eight CSS pixels", () => 
   assert.equal(hit(199), 20000);
   assert.equal(hit(192, { w: 1000 }), 10000);
   assert.equal(hit(208, { w: 1000 }), 10500);
-  assert.equal(hit(106, { points: [{ at: 10000 }, { at: 11000 }] }), 11000);
+  const points = [{ at: 30000 }, { at: 31000 }];
+  assert.equal(hit(306, { points }), 31000);
 });
 
-test("hidden marks and suppressed automatic points cannot steal clicks", () => {
-  assert.equal(hit(105), 10000);
+test("hidden marks and crowded estimates cannot steal clicks", () => {
+  assert.equal(hit(102), 10000);
+  assert.equal(hit(105), 10500);
   assert.equal(hit(207), 20000);
   assert.equal(hit(300, { markers: false }), undefined);
   assert.equal(hit(500, { drop: 50000 }), undefined);
@@ -184,10 +188,8 @@ test("hover and save share the visible bass hit even with its drop off-screen", 
   assert.equal(nearestSection(lane, x, 10).at, 22000);
   assert.match(nearestSection(lane, x, 10).hint, /^Bass · .*drop$/);
   assert.equal(nearestSection(lane, x, 30), undefined);
-  assert.equal(
-    nearestSection(lane, (at) => at / 100, 105),
-    undefined,
-  );
+  const estimate = nearestSection(lane, (at) => at / 100, 105);
+  assert.equal(estimate.at, 10500, "a cue beside it doesn't hide it");
 });
 
 test("stacked playhead keeps the playing sample under the same pixel at every zoom", () => {
@@ -301,23 +303,67 @@ test("private places are not cue clicks, including a ranged place on an overview
   assert.equal(waveClick(d, 0, 100, 3, false, undefined), 100);
 });
 
-test("short lanes split hot and memory flags without crossing on the shortest lanes", () => {
-  const close = {
-    ...song,
-    notes: { ...song.notes, places: [{ key: "place", at: 151 }] },
-  };
-  assert.equal(plan(close, 50)[0].bottom, false);
-  const [bottom, top] = plan(close, 49);
-  assert.equal(bottom.bottom, true);
-  assert.equal(top.bottom, false);
-  assert.equal(bottom.note, "Fade slowly");
+test("every tag stands at the top, and short lanes drop the text that doesn't fit", () => {
+  const [pad] = plan(song, 49);
+  assert.equal(pad.note, "Fade slowly");
+  assert.equal(nearestNote([pad], (x) => x, 120, 5, 49).at, 100);
   assert.equal(
-    nearestNote([bottom], (x) => x, 120, 5, 49),
+    nearestNote([pad], (x) => x, 120, 40, 49),
     undefined,
   );
-  assert.equal(nearestNote([bottom], (x) => x, 120, 40, 49).at, 100);
-  assert.equal(plan(close, 20)[0].note, "");
-  assert.equal(plan(close, 15)[0].width, 0);
+  assert.equal(plan(song, 15)[0].width, 0);
+});
+
+test("a pad's tag has its number, and a plain memory cue needs no tag", () => {
+  const cue = (key, at, more) => ({ key, at, slot: null, ...more });
+  const star = { ink: "red", icon: "star" };
+  const rows = plan({
+    source: {
+      cues: [
+        cue("plain", 50, { art: { ink: "red", icon: "mark" } }),
+        cue("named", 100, { name: "Mix" }),
+        cue("pad", 200, { slot: 2 }),
+        cue("chosen", 300, { slot: 3, art: star }),
+        cue("loop icon", 350, { slot: 4, art: { ink: "gold", icon: "loop" } }),
+        cue("loop", 400, { slot: 5, end: 420 }),
+        cue("colored loop", 450, {
+          ...{ slot: 6, end: 470, art: { ink: "#ff8c00", icon: "loop" } },
+        }),
+      ],
+    },
+  });
+  assert.deepEqual(
+    rows.map((n) => [n.key, n.sign, n.width > 0]),
+    [
+      ["plain", "▼", false],
+      ["named", "▼", true],
+      ["pad", "3", true],
+      ["chosen", undefined, true],
+      ["loop icon", undefined, true],
+      ["loop", "6", true],
+      ["colored loop", "7", true],
+    ],
+  );
+});
+
+test("an estimated phrase stays beside a cue, however close", () => {
+  const sections = waveSections(
+    [{ at: 10000, kind: "phrase", origin: "estimated" }],
+    true,
+    false,
+  );
+  for (const at of [10000, 10090, 10500, 10800])
+    for (const cues of [{ points: [{ at }] }, { points: [], cue: at }]) {
+      const marks = { ...lane, sections, ...cues };
+      assert.equal([...visibleSections(marks, (x) => x / 100)].length, 1);
+    }
+});
+
+test("a phrase name keeps its side until something covers it", () => {
+  for (const px of [499, 480, 300, 20])
+    assert.equal(sectionLabelLeft(px, 60, []), px + 7);
+  assert.equal(sectionLabelLeft(300, 60, [[310, 320]]), 233);
+  assert.equal(sectionLabelLeft(40, 60, [[50, 60]]), undefined);
 });
 
 test("coincident markers keep all visible names and suppress hidden text", () => {

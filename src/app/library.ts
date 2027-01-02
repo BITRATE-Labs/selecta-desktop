@@ -13,6 +13,7 @@ import { reconcilePlays } from "../music";
 import { keepLibrary, useSameLibrary } from "../same-library";
 import { useSameLayout } from "../same-layout";
 import { browse } from "../rekordbox";
+import { takeEarly } from "../early";
 import { withTrackTags } from "../track-tags";
 import { withAnswer, type Answer } from "../library-answer";
 import { openKnownTracks, useEnrichment } from "../enrichment";
@@ -108,10 +109,9 @@ export function useLibraryRead(
       new Promise((resolve) => setTimeout(resolve, 1000)),
     ]);
     try {
-      const response = await send<Library | Answer>(
-        "library",
-        catalog && !whole ? { since: generation } : {},
-      );
+      const response = await (catalog
+        ? send<Library | Answer>("library", whole ? {} : { since: generation })
+        : (takeEarly<Library>("library") ?? send<Library>("library")));
       if (serial !== request.current) return;
       const small = "tracks" in response;
       const next =

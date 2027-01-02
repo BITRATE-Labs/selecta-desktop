@@ -41,7 +41,7 @@ import {
 } from "./api";
 import { browserMusic } from "./browser-music";
 import { tracksFor } from "./library-tracks";
-import { openStore, OpenBeatport, info } from "./beatport";
+import { downloadable, openStore, OpenBeatport, info } from "./beatport";
 import { savedChoice, suggestedId } from "./beatport-choice";
 import type { Point } from "./crate";
 import { saveAddition } from "./track-drag";
@@ -695,6 +695,7 @@ function trackDetails(actions: TrackActions, removeRow: ReactNode) {
           {song.unavailable ? "Find a local copy…" : "Beatport source…"}
         </button>
       )}
+      {downloadable(song) && loadButtons(actions)}
       {song.unavailable ? (
         <p role="status">{song.unavailable}</p>
       ) : (

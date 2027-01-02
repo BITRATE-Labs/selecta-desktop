@@ -11,8 +11,6 @@ export function autoplayBlock(
 ) {
   if (performance) return "Paused in Performance";
   if (withDjs(s.room)) return "Off with another DJ";
-  if (!s.deck_settings.smart_load)
-    return "Turn on Smart deck loading to use Autoplay";
   if (autoMix) return "Paused by Auto Mix";
 }
 
@@ -96,7 +94,8 @@ export function useAutoplay(
   dropped: ReturnType<typeof useDropAlign>,
   autoMix: boolean,
 ) {
-  const enabled = useSetting("load.practicePlay");
+  const wanted = useSetting("load.practicePlay");
+  const enabled = wanted && !!s?.deck_settings.smart_load;
   const performing = useSetting("record.performance");
   const pending = useRef<Pending | undefined>(undefined);
   const latest = useRef<Snapshot | undefined>(undefined);
