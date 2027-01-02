@@ -16,6 +16,7 @@ import {
   useContext,
   useRef,
   useEffect,
+  useLayoutEffect,
   useSyncExternalStore,
   useState,
   type CSSProperties,
@@ -35,7 +36,9 @@ import {
   type Defaults,
 } from "./settings-values";
 import {
+  followDesk,
   getSetting,
+  savedKeys,
   seen,
   setSettings,
   subscribeSettings,
@@ -167,23 +170,23 @@ export const presetDefaults = (preset: Preset, view: View) =>
 export const initial = Object.fromEntries(
   views.map((view) => [view, presetDefaults("keyboard", view)]),
 ) as Record<View, Layout>;
-export function resetView(preset: Preset, view: View) {
-  reset(
-    layoutKeys
-      .filter((k) => rules["view." + k].per === "page")
-      .map((k) => layoutKey(k, preset, view)),
-  );
-}
-function lastView(preset: Preset): View {
+const own = "own ";
+/** Nothing for review while it follows the view of the desk. */
+function lastView(preset: Preset): View | undefined {
   try {
     const current =
       localStorage.getItem(bookKey(preset) + ".mode") ??
       JSON.parse(localStorage.getItem(bookKey(preset)) ?? "null")?.mode;
+    // Up to 0.8.9 "stack" was saved for review without a choice.
+    if (preset === "review")
+      return views.find(
+        (v) => current === own + v || (current === v && v !== "stack"),
+      );
     if (views.includes(current)) return current;
   } catch {
     // Each preset can recover independently.
   }
-  return preset === "practice" ? "mix" : "stack";
+  if (preset !== "review") return preset === "practice" ? "mix" : "stack";
 }
 /** True once: before the first colour chosen here or copied from Rekordbox. */
 function firstWaveColor() {
@@ -237,25 +240,44 @@ export function useLayout(reviewing = false, scale = 1) {
     () =>
       Object.fromEntries(presets.map((p) => [p, lastView(p)])) as Record<
         Preset,
-        View
+        View | undefined
       >,
   );
-  const view = modes[preset];
+  const deskView = modes[selected] ?? "stack";
+  const view = modes[preset] ?? deskView;
+  useLayoutEffect(() => followDesk(selected), [selected]);
   const read = () => page(preset, view);
   const saved = useSyncExternalStore(subscribeSettings, read, read);
   const [expanded, expandLibrary] = useState(false);
-  const layout = useDeskFit(saved, preset, view, scale, expanded);
+  const layout = useDeskFit(saved, preset, selected, view, scale, expanded);
   useEffect(() => {
     try {
       localStorage.setItem(layoutPreset, selected);
       for (const p of presets)
-        localStorage.setItem(bookKey(p) + ".mode", modes[p]);
+        localStorage.setItem(
+          bookKey(p) + ".mode",
+          (modes[p] && p === "review" ? own : "") + (modes[p] ?? ""),
+        );
     } catch {
       complain("Window preferences could not be saved");
     }
   }, [selected, modes]);
   const selectView = (mode: View) =>
-    navigate((current) => ({ ...current, [preset]: mode }));
+    navigate((current) => ({
+      ...current,
+      [preset]: preset !== selected && mode === deskView ? undefined : mode,
+    }));
+  const resetView = () => {
+    if (preset !== "review")
+      return reset(
+        layoutKeys
+          .filter((k) => rules["view." + k].per === "page")
+          .map((k) => layoutKey(k, preset, view)),
+      );
+    // All of review goes, so that every view is the desk's again.
+    reset(savedKeys().filter((key) => /@review(\.|$)/.test(key)));
+    navigate((current) => ({ ...current, review: undefined }));
+  };
   const patchAt = (
     p: Preset,
     v: View,
@@ -288,7 +310,7 @@ export function useLayout(reviewing = false, scale = 1) {
   const setPrefs = (values: Record<string, unknown>) => {
     const next = checkPrefs(values);
     const at = next.preset ?? preset;
-    const target = next.mode ?? modes[at];
+    const target = next.mode ?? modes[at] ?? deskView;
     checkRules(next.layout, page(at, target));
     if (next.preset) selectPreset(at);
     if (next.mode) navigate((current) => ({ ...current, [at]: target }));
@@ -310,7 +332,9 @@ export function useLayout(reviewing = false, scale = 1) {
     patch,
     style,
     selectView,
+    resetView,
     preset,
+    selected,
     selectPreset,
     setPrefs,
     expandLibrary,
@@ -367,6 +391,7 @@ export function LayoutPanel({
   layout,
   patch,
   selectView,
+  resetView,
   close,
   tab,
   go,
@@ -376,6 +401,7 @@ export function LayoutPanel({
   layout: Layout;
   patch: Update;
   selectView: (mode: View) => void;
+  resetView: () => void;
   close: () => void;
   tab: Pane;
   go: (p: Pane) => void;
@@ -762,12 +788,12 @@ export function LayoutPanel({
         </button>
         <button
           data-id="resetView"
-          disabled={layout.locked}
+          disabled={layout.locked && preset !== "review"}
           className="bare"
-          onClick={() => resetView(preset, view)}
+          onClick={resetView}
         >
           <Icon name="reset" />
-          Reset {viewName[view]}
+          Reset {preset === "review" ? presetNames.review : viewName[view]}
         </button>
         <span className="grow" />
         <button className="primary" onClick={close}>
@@ -873,21 +899,26 @@ export function prefRows(layout: Layout, view: View, preset: Preset) {
     row("mode", { type: "choice", values: views }, view),
     row("preset", { type: "choice", values: chosenPresets }, preset),
     ...layoutKeys.map((k) => row(k, layoutRule(k), layout[k])),
-    ...(["record.minimumBars", "record.review"] as const).map((key) => {
+    ...recordingKeys.map((key) => {
       const listed = rules[key];
       return {
         key,
         label: listed.label,
         section: "recording",
         level: "full" as const,
-        ...(key === "record.review"
-          ? { type: "bool" }
-          : { type: "number", min: listed.min, max: listed.max }),
+        ...(key === "record.minimumBars"
+          ? { type: "number", min: listed.min, max: listed.max }
+          : { type: "bool" }),
         value: getSetting(key),
       };
     }),
   ];
 }
+const recordingKeys = [
+  "record.minimumBars",
+  "record.repeats",
+  "record.review",
+] as const;
 /** Checks every value first; throws naming the first that does not fit. */
 export function checkPrefs(values: Record<string, unknown>) {
   const out: {
@@ -900,7 +931,7 @@ export function checkPrefs(values: Record<string, unknown>) {
     recording: {},
   };
   for (const [name, v] of Object.entries(values)) {
-    if (name === "record.minimumBars" || name === "record.review") {
+    if (recordingKeys.some((k) => k === name)) {
       if (!accepts(name, v))
         throw Error(name + " does not fit. See GET /settings");
       out.recording[name] = v;

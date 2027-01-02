@@ -22,39 +22,50 @@ export const OpenCueMenu = createContext<
   ((target: Request) => void) | undefined
 >(undefined);
 const AtCue = createContext<Focus | undefined>(undefined);
-export function useHotPads(
+/** Nothing on a track that is not the DJ's own to edit. */
+export function useCueActions(
   side: Side,
   song: Song | undefined,
   rev: number,
   locked: boolean,
 ) {
   const open = useContext(OpenCueMenu);
+  if (!song || !open || locked || song.remote || "roomGrid" in song) return;
+  return (
+    e: MouseEvent<HTMLButtonElement>,
+    hit: Pick<CueHit, "cue" | "hotKey" | "remove">,
+  ) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const key = !e.clientX && !e.clientY;
+    open({
+      side,
+      id: song.id,
+      rev,
+      hit: {
+        ...hit,
+        x: key ? box.left : e.clientX,
+        y: key ? box.bottom : e.clientY,
+      },
+    });
+  };
+}
+export function padColor(m: Marker) {
+  const { ink } = look(m);
+  return {
+    "--color": cueColor(ink),
+    "--color-ink": cueText(ink),
+  } as CSSProperties;
+}
+export function useHotPads(...deck: Parameters<typeof useCueActions>) {
+  const actions = useCueActions(...deck);
   return (hot?: Marker) => {
     if (!hot) return {};
-    const { ink } = look(hot);
-    const style = {
-      "--color": cueColor(ink),
-      "--color-ink": cueText(ink),
-    } as CSSProperties;
     const onContextMenu = (e: MouseEvent<HTMLButtonElement>) => {
       e.preventDefault();
       e.stopPropagation();
-      if (!song || !open || locked || song.remote || "roomGrid" in song) return;
-      const box = e.currentTarget.getBoundingClientRect();
-      const key = !e.clientX && !e.clientY;
-      open({
-        side,
-        id: song.id,
-        rev,
-        hit: {
-          cue: hot.at,
-          hotKey: hot.key,
-          x: key ? box.left : e.clientX,
-          y: key ? box.bottom : e.clientY,
-        },
-      });
+      actions?.(e, { cue: hot.at, hotKey: hot.key });
     };
-    return { style, onContextMenu };
+    return { style: padColor(hot), onContextMenu };
   };
 }
 export function useInitialCue(side: Side, d: Deck, library: boolean) {

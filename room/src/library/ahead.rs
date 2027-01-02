@@ -7,7 +7,8 @@ use std::{
 };
 
 const TOTAL: usize = 90_000_000; // original cache budget in stereo frames
-const MAX_AHEAD: usize = 10 * 60 * RATE as usize;
+/// The longest track to read ahead, where memory for a longer one is not sure.
+pub const MAX_AHEAD: usize = 10 * 60 * RATE as usize;
 
 #[derive(PartialEq, Eq)]
 struct FileState {
@@ -29,6 +30,11 @@ struct Ready {
     stamp: FileState,
     clip: Arc<Clip>,
 }
+impl Ready {
+    fn long(&self) -> bool {
+        self.clip.frames() > MAX_AHEAD
+    }
+}
 #[derive(Default)]
 pub(super) struct Cache {
     played: VecDeque<Arc<Clip>>,
@@ -36,17 +42,19 @@ pub(super) struct Cache {
 }
 
 impl Cache {
+    // One long mix read ahead has room of its own. The tracks beside it
+    // neither push it out nor are read for nothing.
     fn frames(&self) -> usize {
-        self.played
-            .iter()
-            .chain(self.ahead.iter().map(|r| &r.clip))
-            .map(|x| x.frames())
-            .sum()
+        let ahead = self.ahead.iter().filter(|r| !r.long()).map(|r| &r.clip);
+        self.played.iter().chain(ahead).map(|x| x.frames()).sum()
     }
-    fn stage(&mut self, ready: Ready, preferred: &[Id]) {
-        self.ahead.retain(|x| x.clip.id != ready.clip.id);
+    /// `plan` is what this request reads, the likeliest first.
+    fn stage(&mut self, ready: Ready, plan: &[Id]) {
+        let id = ready.clip.id;
+        self.ahead.retain(|x| {
+            x.clip.id != id && (!x.long() || !ready.long() && plan.contains(&x.clip.id))
+        });
         self.ahead.push_front(ready);
-        // Keep rows earlier in this request ahead of neighbouring rows.
         // Only evict unreferenced edits outside the most recent deck loads.
         while self.frames() > TOTAL && self.played.len() > DECKS {
             let Some(pos) = self
@@ -59,13 +67,17 @@ impl Cache {
             };
             self.played.remove(pos);
         }
-        while self.ahead.len() > 3 || (!self.ahead.is_empty() && self.frames() > TOTAL) {
-            let i = self
-                .ahead
-                .iter()
-                .rposition(|r| !preferred.contains(&r.clip.id))
-                .unwrap_or(self.ahead.len() - 1);
-            self.ahead.remove(i);
+        loop {
+            let crowded = self.ahead.len() > 3;
+            let short = self.ahead.iter().filter(|r| !r.long()).count();
+            if !crowded && (short <= 1 || self.frames() <= TOTAL) {
+                break;
+            }
+            let rank = |r: &Ready| plan.iter().position(|id| *id == r.clip.id);
+            let last = (0..self.ahead.len())
+                .filter(|&i| crowded || !self.ahead[i].long())
+                .max_by_key(|&i| (rank(&self.ahead[i]).unwrap_or(plan.len()), i));
+            self.ahead.remove(last.unwrap());
         }
     }
 }
@@ -90,10 +102,11 @@ impl Library {
             cache.played.pop_back();
         }
         while cache.frames() > TOTAL {
-            if cache.ahead.pop_back().is_none() {
-                if cache.played.len() <= 1 {
-                    break;
-                }
+            if let Some(i) = cache.ahead.iter().rposition(|r| !r.long()) {
+                cache.ahead.remove(i);
+            } else if cache.played.len() <= 1 {
+                break;
+            } else {
                 cache.played.pop_back();
             }
         }
@@ -119,16 +132,18 @@ impl Library {
     pub fn preload_while(
         &self,
         entry: &Entry,
-        preferred: &[Id],
+        longest: usize,
+        plan: &[Id],
         current: &dyn Fn() -> bool,
     ) -> Result<()> {
-        self.prepare(entry, Some(preferred), current).map(drop)
+        self.prepare(entry, Some((longest, plan)), current)
+            .map(drop)
     }
 
     fn prepared_or_decode(
         &self,
         entry: &Entry,
-        speculative: bool,
+        speculative: Option<usize>,
         current: &dyn Fn() -> bool,
     ) -> Result<(Arc<Clip>, Option<FileState>)> {
         let staged = {
@@ -139,7 +154,7 @@ impl Library {
                 .position(|r| r.clip.id == entry.id)
                 .and_then(|i| cache.ahead.remove(i))
         };
-        let stamp = if speculative || staged.is_some() {
+        let stamp = if speculative.is_some() || staged.is_some() {
             Some(FileState::read(&entry.path)?)
         } else {
             None
@@ -147,10 +162,9 @@ impl Library {
         let clip = if let Some(r) = staged.filter(|r| Some(&r.stamp) == stamp.as_ref()) {
             r.clip
         } else {
-            let clip = if speculative {
-                decode_bounded_while(entry, MAX_AHEAD, current)?
-            } else {
-                decode_deck(entry, current)?
+            let clip = match speculative {
+                Some(longest) => decode_bounded_while(entry, longest, current)?,
+                None => decode_deck(entry, current)?,
             };
             if let Some(before) = &stamp {
                 ensure!(
@@ -166,7 +180,7 @@ impl Library {
     pub(super) fn prepare(
         &self,
         entry: &Entry,
-        ahead: Option<&[Id]>,
+        ahead: Option<(usize, &[Id])>,
         current: &dyn Fn() -> bool,
     ) -> Result<Arc<Clip>> {
         ensure!(current(), "Selection changed");
@@ -195,20 +209,20 @@ impl Library {
             return Ok(c);
         }
         let needed = || current() || Arc::strong_count(&gate) > 1;
-        let (clip, stamp) = self.prepared_or_decode(entry, ahead.is_some(), &needed)?;
+        let (clip, stamp) = self.prepared_or_decode(entry, ahead.map(|a| a.0), &needed)?;
         ensure!(needed(), "Selection changed");
         clip.find_loudness(entry.loudness());
         if entry.takes_grid() {
             self.measure(&clip);
             ensure!(needed(), "Selection changed");
         }
-        if let Some(preferred) = ahead {
+        if let Some((_, plan)) = ahead {
             self.cache.lock().stage(
                 Ready {
                     stamp: stamp.context("Missing preload stamp")?,
                     clip: clip.clone(),
                 },
-                preferred,
+                plan,
             );
         } else {
             self.remember(clip.clone());
@@ -306,7 +320,7 @@ mod tests {
         let path = dir.path().join("light.wav");
         let entry = make_song(&path, 24000)?;
         let lib = Library::default();
-        lib.preload_while(&entry, &[], &|| true)?;
+        lib.preload_while(&entry, MAX_AHEAD, &[], &|| true)?;
         let prepared = lib.cache.lock().ahead[0].clip.clone();
         assert!(lib.cached(entry.id).is_none() && lib.list().is_empty());
         assert!(lib.load(entry.id).is_err());
@@ -316,7 +330,7 @@ mod tests {
         assert!(lib.cache.lock().ahead.is_empty());
         let another = Library::default();
         another.entries.write().insert(entry.id, entry.clone());
-        another.preload_while(&entry, &[], &|| true)?;
+        another.preload_while(&entry, MAX_AHEAD, &[], &|| true)?;
         let changed = make_song(&path, 27000)?;
         assert_ne!(entry.id, changed.id);
         assert!(
@@ -330,13 +344,50 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn a_long_mix_read_ahead_stays_until_the_deck_takes_it() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mix.wav");
+        std::fs::write(&path, [])?;
+        let ready = |n: u8, minutes: usize| -> Result<Ready> {
+            let clip = Clip::paged(Id([n; 32]), minutes * 60 * RATE as usize, vec![])?;
+            Ok(Ready {
+                stamp: FileState::read(&path)?,
+                clip: Arc::new(clip),
+            })
+        };
+        let mut cache = Cache::default();
+        let kept =
+            |cache: &Cache| -> Vec<_> { cache.ahead.iter().map(|r| r.clip.id.0[0]).collect() };
+        let plan = |ids: &[u8]| -> Vec<_> { ids.iter().map(|n| Id([*n; 32])).collect() };
+        cache.stage(ready(1, 60)?, &plan(&[1]));
+        // The pointer rests on other rows while the mix is selected.
+        for n in [2, 3, 4, 5] {
+            cache.stage(ready(n, 9)?, &plan(&[n, 1, 6]));
+            assert!(kept(&cache).contains(&1) && kept(&cache)[0] == n);
+        }
+        // A neighbour comes after both, and a load needs room too.
+        cache.stage(ready(6, 9)?, &plan(&[5, 1, 6]));
+        assert_eq!(kept(&cache), [6, 5, 1]);
+        for _ in 0..DECKS {
+            cache.played.push_front(ready(7, 9)?.clip);
+        }
+        cache.stage(ready(8, 9)?, &plan(&[8, 1, 9]));
+        assert_eq!(kept(&cache), [8, 1]);
+        // One long mix at a time, and only while it is wanted.
+        cache.stage(ready(9, 60)?, &plan(&[9, 1]));
+        assert_eq!(kept(&cache), [9, 8]);
+        cache.stage(ready(2, 9)?, &plan(&[2, 3]));
+        assert_eq!(kept(&cache), [2]);
+        Ok(())
+    }
+    #[test]
     fn interrupted_audio_is_never_a_shorter_edit() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let entry = make_song(&dir.path().join("no.wav"), 24000)?;
         let lib = Library::default();
         let calls = std::cell::Cell::new(0);
         assert!(
-            lib.preload_while(&entry, &[], &|| {
+            lib.preload_while(&entry, MAX_AHEAD, &[], &|| {
                 calls.set(calls.get() + 1);
                 calls.get() < 6
             })
@@ -362,7 +413,7 @@ mod tests {
         let background = lib.clone();
         let pending = thread::spawn(move || {
             let count = std::cell::Cell::new(0);
-            background.preload_while(&entry, &[], &|| {
+            background.preload_while(&entry, MAX_AHEAD, &[], &|| {
                 let n = count.get() + 1;
                 count.set(n);
                 if n == 5 {
@@ -402,7 +453,7 @@ mod tests {
         let preload = Library::default();
         preload.entries.write().insert(entry.id, entry.clone());
         let t = Instant::now();
-        preload.preload_while(&entry, &[], &|| true)?;
+        preload.preload_while(&entry, MAX_AHEAD, &[], &|| true)?;
         let ahead_ms = t.elapsed().as_secs_f64() * 1000.;
         let t = Instant::now();
         let warm = preload.load(entry.id)?;

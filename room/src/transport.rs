@@ -41,8 +41,9 @@ impl Transport {
     fn ready(self, d: &Deck, who: Actor) -> bool {
         match self {
             Self::Play => d.ready() && !d.offered && !d.playing && !d.holding && !d.jog.moving(),
-            Self::Stop { .. } | Self::SwapBass { .. } => d.ready(),
-            Self::Unload => true,
+            Self::SwapBass { .. } => d.ready(),
+            // A deck that still loads can have a start to take back.
+            Self::Stop { .. } | Self::Unload => true,
             Self::Fade { .. } => who == Actor::Solo && d.ready() && !d.holding && !d.jog.moving(),
         }
     }

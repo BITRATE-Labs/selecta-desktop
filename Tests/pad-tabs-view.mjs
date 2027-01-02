@@ -58,7 +58,7 @@ const setup =
     return {bad,width:Math.round(box.width),labels,selected:tabs.filter(t=>t.ariaPressed==="true").map(t=>t.dataset.bank)};
   };
 }`;
-const pins = ["jump", "hot", "loop", "sampler"];
+const pins = ["jump", "hot", "memory", "loop", "sampler"];
 const click = async (name) =>
   e(
     "document.querySelector('.padTabEditor [aria-label=\"" +
@@ -95,7 +95,7 @@ async function equalPadSizes() {
   }
   await until('document.querySelectorAll(".bankModes").length===2');
   const sizes = {};
-  for (const bank of pins) {
+  for (const bank of pins.filter((k) => k !== "memory")) {
     await e(`[0,1].forEach(i=>switchMode(i,"${bank}"))`);
     await until(`document.querySelectorAll(".bank.${bank}").length===2`);
     sizes[bank] = await e(`[0,1].map(i=>{
@@ -106,8 +106,8 @@ async function equalPadSizes() {
     for (const [tabs, ...keys] of sizes[bank]) {
       assert.equal(keys.length, 8);
       assert.ok(
-        keys[3][0] + keys[3][2] - keys[0][0] > tabs[2] + 40,
-        `${bank} should use the space beyond the pinned tabs`,
+        keys[3][0] + keys[3][2] - keys[0][0] > tabs[2] - 5,
+        `${bank} should use all the space below the pinned tabs`,
       );
     }
     if (bank === "jump") await shot("two-deck-jump");
@@ -117,6 +117,24 @@ async function equalPadSizes() {
       `Keep both pad banks still on ${bank}`,
     );
   }
+  // Memory fills the same grid. Without a cue only its last place is used.
+  await e(
+    '[0,1].forEach(i=>modeRow(i).querySelector("[data-bank=memory]").click())',
+  );
+  await until('document.querySelectorAll(".bank.memory").length===2');
+  const last = await e(`[0,1].map(i=>{
+    const keys=modeRow(i).parentElement.querySelectorAll(".bankKeys button");
+    const r=keys[0].getBoundingClientRect();
+    return [keys.length,r.x,r.y,r.width,r.height];
+  })`);
+  assert.deepEqual(
+    last,
+    sizes.jump.map((side) => [1, ...side[8]]),
+  );
+  await e(
+    '[0,1].forEach(i=>modeRow(i).querySelector("[data-bank=sampler]").click())',
+  );
+  await until('!document.querySelector(".bank.memory")');
   await e("padActions.length=0");
 }
 async function widePads() {
@@ -132,9 +150,10 @@ async function widePads() {
   await press("options-Decks");
   await press("pref-widePads");
   await until(
-    "padOrder(0).join()==='main,hot,loop' && padOrder(1).join()==='main,hot,loop'",
+    "padOrder(0).join()==='main,hot,loop,memory' && padOrder(1).join()==='main,hot,loop,memory'",
   );
   await press("edit-wide-pad-tabs");
+  await click("Move Memory cue to menu");
   await click("Move Loop up");
   await click("Add Key shift to tabs");
   await shot("extra-pad-order");
@@ -194,7 +213,7 @@ try {
   const start = await check("jump", pins);
   await e('selectMode("fx2")');
   const added = await check("fx2", [...pins, "fx2"]);
-  assert.ok(added.width > start.width, JSON.stringify({ start, added }));
+  assert.ok(added.width >= start.width, JSON.stringify({ start, added }));
   assert.deepEqual(await e("tabsOn(1)"), pins);
   assert.deepEqual(
     await e(
@@ -226,7 +245,7 @@ try {
   await click("Move Pad FX 2 up");
   await shot("customize");
   await save();
-  const chosen = ["jump", "hot", "fx2", "sampler"];
+  const chosen = ["jump", "hot", "memory", "fx2", "sampler"];
   await check("keyboard", [...chosen, "keyboard"]);
   assert.deepEqual(await e("tabsOn(1)"), chosen);
   assert.equal(await e("snap.pads.pages[0]"), 1);

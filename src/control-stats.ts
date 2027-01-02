@@ -3,9 +3,6 @@ export type Transport = (typeof transports)[number];
 export function transportValid(value: unknown): value is Transport {
   return transports.some((t) => t === value);
 }
-export function transportDefault(): Transport {
-  return "snap";
-}
 
 export type Point = { x: number; y: number; at: number };
 export function nearMiss(

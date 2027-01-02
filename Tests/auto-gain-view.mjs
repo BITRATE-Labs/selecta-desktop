@@ -11,11 +11,11 @@ const setup =
   `
 {
  const raw=__TAURI_INTERNALS__.invoke;
- const timing={attack_ms:250,recovery_db_s:2,hold_s:5};
- const fresh=()=>({eq:{low:0,mid:0,high:0},multiband:true,
-  upward:true,lift_threshold:-22,lift_max:2,lift_ratio:1.5,lift_attack_ms:300,lift_release_ms:4,lift_makeup:0,
-  compressor:true,threshold:-6,ratio:4,attack_ms:1.5,release_ms:160,makeup:0,
-  limiter:true,clip:true,ceiling:-1.5,recovery_ms:120,headroom:4,rider:true,rider_max:2,response:{...timing}});
+ const timing={attack_ms:250,recovery_db_s:0.5,hold_s:5};
+ const fresh=()=>({eq:{low:0,mid:0,high:0},multiband:false,
+  upward:false,lift_threshold:-22,lift_max:2,lift_ratio:1.5,lift_attack_ms:300,lift_release_ms:4,lift_makeup:0,
+  compressor:false,threshold:-6,ratio:4,attack_ms:1.5,release_ms:160,makeup:0,
+  limiter:true,clip:true,ceiling:-1.5,recovery_ms:200,headroom:4,rider:true,rider_max:0,response:{...timing}});
  const board=snap.view.board;
  board.output=fresh();
  Object.assign(snap.view.levels,{rider:1.25,rider_state:"cutting",limiting:0.5,compression:1.1});
@@ -72,10 +72,10 @@ try {
   await e(
     'find("bus-rider-recovery").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))',
   );
-  await until("snap.view.board.output.response.recovery_db_s===2");
+  await until("snap.view.board.output.response.recovery_db_s===0.5");
   assert.deepEqual(await e("commands"), [
     ["rider_recovery", 1.5],
-    ["rider_recovery", 2],
+    ["rider_recovery", 0.5],
   ]);
   await click("bus-limiter");
   await until('!!find("limiter-cancel")');
@@ -95,17 +95,13 @@ try {
   await click("bus-reset");
   await until('!!find("rider-status")');
   await until(
-    'find("bus-lift-max")?.value==="2" && find("bus-rider-max")?.value==="2" && !!document.querySelector(".splitReadings")',
+    'find("bus-rider-max")?.value==="0" && !find("bus-threshold") && !find("bus-lift-max") && !document.querySelector(".splitReadings")',
   );
-  await click("bus-upward");
-  await click("bus-full");
-  await until(
-    '!find("bus-lift-threshold")&&!document.querySelector(".splitReadings")',
-  );
+  await click("bus-compressor");
   await click("bus-upward");
   await click("bus-split");
   await until(
-    '!!find("bus-lift-threshold")&&!!document.querySelector(".splitReadings")',
+    'find("bus-threshold")?.value==="-6" && find("bus-lift-max")?.value==="2" && !!document.querySelector(".splitReadings")',
   );
   for (const [w, h] of [
     [1440, 900],

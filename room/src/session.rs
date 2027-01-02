@@ -129,6 +129,14 @@ impl Coordinator {
                     self.role == Actor::Solo,
                     "Only the room clock can move decks together"
                 );
+                if matches!(press.action, Transport::Stop { .. } | Transport::Unload) {
+                    let board = self.planned();
+                    for &edit in &press.decks {
+                        if press.action.eligible(&board, self.role, edit) {
+                            self.take_back(&board, edit.0);
+                        }
+                    }
+                }
                 let timed = matches!(
                     press.action,
                     Transport::SwapBass {
@@ -176,14 +184,30 @@ impl Coordinator {
             self.faults.scripted || target.is_none(),
             "Scheduling disabled"
         );
-        let m = m.resolve(&self.planned());
+        let board = self.planned();
+        let m = m.resolve(&board);
+        if who == Actor::Solo {
+            self.leave_beat(&m)?;
+            let board = self.planned();
+            let now = self.live.lock().mix.frame;
+            let d = &board.decks[m.side];
+            if matches!(m.op, Op::Pause | Op::ReturnCue) && (d.id, d.rev) == (m.id, m.rev) {
+                self.take_back(&board, m.side);
+            }
+            if m.op == Op::Seek && self.coming(m.side).is_some() {
+                self.early.stop(m.side);
+            } else if self.early.keep(&board, who, m, now) {
+                return Ok(());
+            }
+        }
         ensure!(
             !m.next_beat
                 || target.is_none() && matches!(m.op, Op::Play | Op::Pause | Op::Fader | Op::Low),
             "Only transport and mixer buttons can snap to the beat"
         );
-        let timed =
-            (target.is_none() && (m.next_beat || m.hot_cue || m.op == Op::Play)).then_some(&m);
+        let timed = (target.is_none()
+            && (m.next_beat || m.hot_cue || matches!(m.op, Op::Play | Op::Seek)))
+        .then_some(&m);
         self.seated(timed, target, |seat| {
             if seat.desk.role == Actor::Solo && who != Actor::System {
                 seat.press(who, m)
@@ -191,6 +215,43 @@ impl Coordinator {
                 seat.happen(who, m)
             }
         })?
+    }
+    /// As in a room, a deck whose start waits for its beat does not start once
+    /// it is sent elsewhere.
+    fn leave_beat(&mut self, m: &Change) -> Result<()> {
+        use Op::*;
+        let leaves = matches!(
+            m.op,
+            Seek | Jump | BeatJump | CueLoop | CueOn | ReturnCue | Scrub | ScrubTo | Select
+        ) || m.op == Keyboard && m.value > 0.;
+        if !leaves || m.hot_cue {
+            return Ok(());
+        }
+        let (d, waits) = {
+            let mix = &self.live.lock().mix;
+            let starts = |e: Event| {
+                let c = e.change;
+                let partner = c.partner.is_some() && c.partner_side() == m.side;
+                e.at > mix.frame && c.op == Play && (c.side == m.side || partner)
+            };
+            (mix.board.decks[m.side], mix.pending().any(starts))
+        };
+        if d.playing || !waits || m.op != Select && (m.id, m.rev) != (d.id, d.rev) {
+            return Ok(());
+        }
+        let press = DeckPress {
+            action: Transport::Stop { sampler: false },
+            decks: vec![(m.side, d.id, d.rev)],
+            input: m.input,
+        };
+        self.seated(None, None, |seat| seat.transport(&press))?
+    }
+    /// Whatever would still start this deck does not.
+    fn take_back(&mut self, board: &Board, side: usize) {
+        self.early.stop(side);
+        if !board.decks[side].playing {
+            self.waits.retain(|w| !w.plays(side));
+        }
     }
     /// The decks now, or at the next beat. No sound goes on meanwhile.
     pub(super) fn seated<T>(
@@ -232,7 +293,7 @@ impl Coordinator {
         seat.follow(at);
         seat.at = at;
         if let Some(m) = timed {
-            let wait = seat.board.press_delay(m)?;
+            let wait = seat.delay(m)?;
             seat.at += wait;
             seat.board.advance(wait);
         }
@@ -388,6 +449,15 @@ impl Coordinator {
             ready.marks = d.first_grid(self.lib.first_grid(d.id));
             ready.match_gain = self.lib.match_gain(c);
             self.commit(Actor::System, ready, None)?;
+            let now = self.live.lock().mix.frame;
+            for (who, m, until) in self.early.due(&self.planned(), now) {
+                if self.seated(None, None, |seat| seat.too_late(&m, until))? {
+                    continue;
+                }
+                if let Err(e) = self.commit(who, m, None) {
+                    self.notice(e.to_string());
+                }
+            }
         }
         Ok(())
     }

@@ -79,6 +79,8 @@ export type Activity = {
   task: {
     active: boolean;
     checking: boolean;
+    /** Downloaded, not in the library yet. */
+    unsaved: string[];
     cancelling: boolean;
     bytes: number;
     current: string;

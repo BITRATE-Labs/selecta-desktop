@@ -147,6 +147,81 @@ fn each_sparse_profile_keeps_the_sound_it_last_used_even_if_notes_were_skipped()
 }
 
 #[test]
+fn a_saved_strip_moves_to_the_new_defaults_once_unless_its_dynamics_were_chosen() -> Result<()> {
+    let was = MasterBus::banded();
+    let mut tone = Tone::default();
+    tone.set(0, 2.)?;
+    for (saved, moves) in [
+        (was, true),
+        (MasterBus { eq: tone, ..was }, true),
+        (MasterBus { ratio: 3., ..was }, false),
+        (
+            MasterBus {
+                headroom: 2.,
+                ..was
+            },
+            false,
+        ),
+        (MasterBus::default(), false),
+    ] {
+        let about = json!({"shown":"0.8.9","done":[master::CHOICE]});
+        let file = Saved::parse(&serde_json::to_vec(&json!({"about":about,"output":saved}))?)?;
+        let p = Profile::new(file, Box::new(Memory));
+        let now = MasterBus {
+            eq: saved.eq,
+            ..MasterBus::performance()
+        };
+        assert_eq!(p.get().output, if moves { now } else { saved });
+        // Somebody who asks for the old sound again keeps it.
+        p.output(was);
+        let bytes = serde_json::to_vec(&p.current.lock().saved)?;
+        let again = Profile::new(Saved::parse(&bytes)?, Box::new(Memory));
+        assert_eq!(again.get().output, was);
+    }
+    Ok(())
+}
+
+#[test]
+fn new_defaults_taken_from_0_8_4_to_0_8_9_move_on_unless_a_value_was_set_later() -> Result<()> {
+    let open = |about: &Value, output: Option<MasterBus>| -> Result<_> {
+        let mut file = json!({"about":about});
+        if let Some(output) = output {
+            file["output"] = json!(output);
+        }
+        let file = Saved::parse(&serde_json::to_vec(&file)?)?;
+        Ok(Profile::new(file, Box::new(Memory)).get().output)
+    };
+    for shown in ["0.8.1", "0.8.3"] {
+        let was = open(&json!({"shown":shown}), None)?;
+        // What "Use new defaults" set in 0.8.4 to 0.8.7, then in 0.8.8 and 0.8.9.
+        for (rider_max, lift_threshold, lift_max) in [(1., -36., 1.), (2., -22., 2.)] {
+            let mut used = MasterBus {
+                multiband: true,
+                upward: true,
+                rider_max,
+                lift_threshold,
+                lift_max,
+                lift_ratio: 1.5,
+                lift_attack_ms: 300.,
+                lift_release_ms: 4.,
+                lift_makeup: 0.,
+                ..was
+            };
+            used.eq.set(0, 2.)?;
+            let about = json!({"shown":"0.8.9","done":[master::CHOICE]});
+            let now = MasterBus {
+                eq: used.eq,
+                ..MasterBus::performance()
+            };
+            assert_eq!(open(&about, Some(used))?, now, "{shown} {lift_max}");
+            used.headroom = 2.;
+            assert_eq!(open(&about, Some(used))?, used);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn window_import_distinguishes_a_legacy_setup_from_a_new_native_save() -> Result<()> {
     let initial = Saved::parse(br#"{"sync":true}"#)?;
     for from in [Some("0.8.0"), None] {
@@ -320,13 +395,16 @@ fn old_floats_compare_after_decoding_and_one_invalid_field_does_not_erase_the_ch
     old["confirm_close"] = json!(false);
     old["studio"] = json!("broken");
     old["solo_fader"] = json!(true);
+    old["smart_load"] = json!(true);
+    old["jog_breaks_sync"] = json!(false);
     old["output"]["threshold"] = json!(-22.);
     old["last"] = json!([{"sync":true,"lock":true},{},{},{}]);
     let mut saved = Saved::parse(&serde_json::to_vec(&old).unwrap()).unwrap();
     assert_eq!(saved.values.len(), 3);
     assert_eq!(saved.values["confirm_close"], false);
     assert_eq!(saved.values["output"], old["output"]);
-    let expected: Settings = saved.section("");
+    let mut expected: Settings = saved.section("");
+    (expected.smart_load, expected.jog_breaks_sync) = (true, false);
     assert!(expected.load(0).sync && expected.load(0).lock);
     saved
         .first_reading(&json!({"first":{"view.waveColor":"rgb"},"from":"0.8.0"}))
@@ -353,7 +431,7 @@ fn app_writes_neither_claim_nor_unchoose_a_setting() {
     f.set(k, &json!(true), true);
     assert!(f.chosen(k));
     assert_eq!(f.values[k], true);
-    assert!(f.about.unwrap().by.is_empty());
+    assert!(!f.about.unwrap().by.contains_key(k));
 }
 
 #[test]
@@ -406,7 +484,7 @@ fn bad_window_edits_are_rejected_as_a_unit_and_damaged_fields_repair_alone() {
         "display.colors":{"light":{"text":"#113355"},"dark":{"accent":"#cafeba"}},
         "view.colorA@keyboard.mix":"#198fe3",
         "view.vocalColor":"#0055FF",
-        "decks.padTabs":["fx2","hot","jump","sampler","fx","loop","keyboard","key"],
+        "decks.padTabs":["fx2","hot","memory","jump","sampler","fx","loop","keyboard","key"],
         "voice.key":"F13", "headset.pair":1,
         "controller.custom":{"a.low":"manual","mix.cross":"assist"},
         "browse.columns@0":{"fields":["artist","bpm"],"numbers":false},
@@ -441,4 +519,81 @@ fn joining_prompts_are_optional_and_boolean() {
     }
     v["unexpected"] = false.into();
     assert!(!can_start_room(&v));
+}
+
+/// How 0.8.9 loaded when nobody had chosen anything.
+const LOADS_BEFORE: [(&str, Value); 3] = [
+    ("load.mode", Value::Bool(true)),
+    ("load.practicePlay", Value::Bool(true)),
+    ("load.firstAtZero", Value::Bool(true)),
+];
+
+#[test]
+fn a_new_profile_loads_paused_and_stays_that_way() -> Result<()> {
+    let mut file = Saved::default();
+    file.first_reading(&json!({"first":{},"from":null}))?;
+    for _ in 0..2 {
+        let profile = Profile::new(file, Box::new(Memory));
+        let s = profile.get();
+        assert!(!s.smart_load && !s.snap_cue && !s.phrase_call && !s.sync);
+        assert!(!s.jog_breaks_sync);
+        assert!(!profile.practice_start());
+        for (key, _) in LOADS_BEFORE {
+            assert!(profile.value(key).is_null());
+            assert_eq!(REGISTRY[key]["default"], false, "{key}");
+        }
+        assert_eq!(REGISTRY["view.transport"]["default"], "wide");
+        let saved = profile.current.lock().saved.clone();
+        file = Saved::parse(&serde_json::to_vec(&saved)?)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_profile_of_0_8_9_keeps_how_its_decks_load() -> Result<()> {
+    let done: Vec<_> = CHANGES
+        .iter()
+        .filter(|r| r.get("value").is_none())
+        .map(|r| r["id"].clone())
+        .collect();
+    let about = json!({"from":null,"shown":"0.8.9","done":done});
+    // Nothing chosen, apart from a CUE button that must not change others.
+    let file = json!({"about":about,"snap_cue":true});
+    let mut file = Saved::parse(&serde_json::to_vec(&file)?)?;
+    for _ in 0..2 {
+        let profile = Profile::new(file, Box::new(Memory));
+        let s = profile.get();
+        assert!(s.smart_load && !s.jog_breaks_sync && !s.phrase_call);
+        assert!(profile.practice_start());
+        for (key, value) in LOADS_BEFORE {
+            assert_eq!(profile.value(key), value, "{key}");
+        }
+        for (p, v) in PRESETS.iter().flat_map(|p| VIEWS.map(|v| (p, v))) {
+            assert_eq!(profile.value(&format!("view.transport@{p}.{v}")), "snap");
+        }
+        let saved = profile.current.lock().saved.clone();
+        assert!(!saved.chosen("load.mode") && !saved.chosen("smart_load"));
+        assert!(saved.about.as_ref().unwrap().told.is_empty());
+        file = Saved::parse(&serde_json::to_vec(&saved)?)?;
+    }
+    // Every choice stays, also on one page.
+    let file = json!({"about":about,"smart_load":false,"jog_breaks_sync":true,
+        "load.mode":false,"load.practicePlay":false,"load.firstAtZero":false,
+        "view.transport@keyboard.mix":"minimal"});
+    let profile = Profile::new(Saved::parse(&serde_json::to_vec(&file)?)?, Box::new(Memory));
+    let s = profile.get();
+    assert!(!s.smart_load && s.jog_breaks_sync && !profile.practice_start());
+    for (key, _) in LOADS_BEFORE {
+        assert_eq!(profile.value(key), false, "{key}");
+    }
+    assert_eq!(profile.value("view.transport@keyboard.mix"), "minimal");
+    assert_eq!(profile.value("view.transport@keyboard.stack"), "snap");
+    // So does a profile that comes straight from 0.8.0.
+    let old = json!({"smart_load":true,"jog_breaks_sync":false});
+    let mut old = Saved::parse(&serde_json::to_vec(&old)?)?;
+    old.first_reading(&json!({"first":{},"from":"0.8.0"}))?;
+    let profile = Profile::new(old, Box::new(Memory));
+    assert!(profile.get().smart_load && profile.practice_start());
+    assert_eq!(profile.value("load.mode"), true);
+    Ok(())
 }

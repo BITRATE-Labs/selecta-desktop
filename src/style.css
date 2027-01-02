@@ -1259,7 +1259,7 @@ footer[data-without~="wrap"] > .footerDisplay {
 .toast {
   position: fixed;
   z-index: 22;
-  bottom: 35px;
+  bottom: var(--toast-bottom, 35px);
   max-width: min(83vw, 750px);
   left: 50%;
   transform: translateX(-50%);
@@ -1284,9 +1284,14 @@ footer[data-without~="wrap"] > .footerDisplay {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-/* A later message goes above, so Undo stays where it is. */
-body:has(.undoToast) :is(.toast:not(.undoToast), .roomToast) {
-  margin-bottom: 3.9em;
+/* A later message goes above, so Undo stays where it is. The body hands the
+   room down as a value. With "body:has(a) b", Edge styles the whole window
+   again for every element that comes or goes, from the first message on. */
+body:has(.undoToast) {
+  --undo-room: 3.9em;
+}
+:is(.toast:not(.undoToast), .roomToast) {
+  margin-bottom: var(--undo-room, 0);
 }
 /* Half of a small screen. */
 @media (max-width: 900px) {

@@ -257,7 +257,11 @@ pub struct Pads {
     pub banks: [Bank; DECKS],
     pub pages: [u8; DECKS],
     pub flash: [u32; DECKS],
+    /// Counts the choices of a mode or page, also of the same one again.
+    pub chosen: [u32; DECKS],
     pub quant: [bool; DECKS],
+    #[serde(skip)]
+    pub quant_hidden: bool,
     pub layer: [bool; DECKS],
     pub shift: [bool; DECKS],
     pub bend_only: [bool; DECKS],
@@ -368,6 +372,9 @@ pub trait Platform {
     fn jumps(&self) -> [[i16; 8]; 2];
     /// The change a hot cue pad makes, or None once a new cue is saved.
     fn hot_cue(&self, i: usize, d: &Deck, pad: usize, shift: bool) -> Result<Option<Change>>;
+    /// Something other than Play and Pause asked for a start of this deck, or
+    /// took back the one that was waiting.
+    fn starts(&self, _side: usize, _playing: bool) {}
     /// A control change was accepted and queued, from any input.
     fn noted(&self, _m: &Change) {}
 }
@@ -384,6 +391,9 @@ pub struct Core {
     pub practice_ids: Vec<Id>,
     /// What a listener pressed. The window asks to join, then sends it again.
     pub press: Mutex<Option<Change>>,
+    /// The last Play on each deck that stood still: its load, its starts
+    /// before, and the frame by which it starts or never does.
+    plays: Mutex<[(Id, u64, u32, u64); DECKS]>,
 }
 
 fn can_control(status: &Status, d: &Deck) -> bool {
@@ -472,6 +482,7 @@ impl Core {
             demo_ids,
             practice_ids,
             press: Mutex::default(),
+            plays: Mutex::default(),
         }
     }
     pub fn deck_setting(&self, v: &Value) -> Result<()> {
@@ -493,7 +504,6 @@ impl Core {
             p.layer_key = [false; 2];
             p.repeats = [None; DECKS];
             p.shift = [false; DECKS];
-            p.quant = [false; DECKS];
             p.beat_blocked = false;
             p.last_color_fx = ColorFx::Off;
         }
@@ -738,6 +748,11 @@ impl Core {
         }
         Ok(())
     }
+    /// Starts of this deck meet the beat that plays. Remembered for the deck.
+    pub fn quantize(&self, i: usize, on: bool) {
+        self.pads.lock().quant[i] = on;
+        self.preferences.quantize(i, on);
+    }
     /// Mirror the deck display choices on the controller.
     pub fn pad_view(&self, v: &Value) -> Result<()> {
         self.mode.lock().session()?;
@@ -751,12 +766,20 @@ impl Core {
         if let Some(palette) = v.get("palette") {
             p.palette = serde_json::from_value(palette.clone())?;
         }
+        // Without its button Quantize is off. Other display choices come with
+        // the same message and leave it alone.
+        if let Some(hidden) = v["reset"].as_bool().filter(|&x| x != p.quant_hidden) {
+            p.quant_hidden = hidden;
+            p.quant = if hidden {
+                [false; DECKS]
+            } else {
+                self.preferences.get().quantize()
+            };
+        }
+        drop(p);
         if let Some(i) = v["side"].as_u64() {
             ensure!(i < DECKS as u64, "Unknown deck");
-            p.quant[i as usize] = field(v, "quant")?;
-        }
-        if v["reset"] == true {
-            p.quant = [false; DECKS]
+            self.quantize(i as usize, field(v, "quant")?);
         }
         Ok(())
     }
@@ -784,6 +807,7 @@ impl Core {
         let mut p = self.pads.lock();
         p.banks[i] = bank;
         p.pages[i] = page;
+        p.chosen[i] += 1;
         self.preferences.bank(i, bank, page);
         Ok(())
     }
@@ -796,8 +820,11 @@ impl Core {
         page: u8,
         expected: Option<(Id, u64, Bank, u8)>,
     ) -> Result<Deck> {
-        let d = if bank == Bank::Sampler {
-            self.mode.lock().session()?.planned().decks[i]
+        let planned = self.mode.lock().session()?.planned().decks[i];
+        // A hot cue waits for its track, as Play does.
+        let waits = bank == Bank::Hot && planned.id != Id::default() && !planned.ready();
+        let d = if bank == Bank::Sampler || waits {
+            planned
         } else {
             self.prepared(i)?
         };

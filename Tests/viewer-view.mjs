@@ -169,6 +169,19 @@ try {
     `getComputedStyle(document.querySelector(".friendPointer")).opacity==="0"`,
   );
 
+  // Every step is drawn, also while the decks are parked.
+  await e("scene(2,0)");
+  await delay(300);
+  for (let x = 1; x < 9; x++)
+    assert.ok(
+      await e(`(async()=>{
+        const at=()=>document.querySelector(".friendPointer").style.transform, was=at();
+        point({target:0,x:0,y:0,click:false,places:[[control("channel1"),${x * 100},500],[0,1,1]]});
+        for(const end=performance.now()+400;performance.now()<end;await new Promise(requestAnimationFrame))if(at()!==was)return true;
+      })()`),
+      "pointer step " + x + " waits",
+    );
+
   await e("scene(0,0)");
   await until(count(".viewerEmpty") + "===1");
   await shot("empty");
