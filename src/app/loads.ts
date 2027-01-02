@@ -1,6 +1,6 @@
 import { creditOf } from "../display-credits";
 import { useAutoplay } from "../autoplay";
-import { playFromFriend } from "../friend-client";
+import { lookAgain, playFromFriend } from "../friend-client";
 import { isLocked } from "../control-choices";
 import { controlKey } from "../pickup-rules";
 import { MixHistory, loadedPick } from "../smart-load";
@@ -28,7 +28,9 @@ import {
   listening,
 } from "../api";
 import { painted } from "../motion";
-import { type EntryPoint } from "../beatport";
+import { downloadable, type EntryPoint } from "../beatport";
+import { BeatportStep } from "../beatport-load";
+import { showFetch } from "../deck-fetch";
 import { loadError } from "../deck";
 import { sharedOrigin } from "../shared-browser";
 import { fetchVaultTrack } from "../vault-state";
@@ -66,7 +68,11 @@ type Recovery = {
   linkRecording: (track: Song) => void;
   show: ShowPanel;
   openBeatport: (request: EntryPoint) => void;
+  downloadTrack: (song: Song, show: (state: string) => void) => Promise<Song>;
 };
+/** The file is not on this computer yet. */
+const comesLate = (t: Song) =>
+  !!t.vaultEntry || !!t.friendPlay || downloadable(t);
 
 function useOrigins(
   latest: RefObject<Snapshot | undefined>,
@@ -192,8 +198,13 @@ function recover(
   t: Song,
   requested: Side | undefined,
   now: Snapshot | undefined,
-  { linkRecording, show, openBeatport }: Recovery,
+  { linkRecording, show, openBeatport }: Omit<Recovery, "downloadTrack">,
 ) {
+  if (t.friendIssue) {
+    complain(t.title + " · " + t.unavailable);
+    lookAgain();
+    return true;
+  }
   if (
     t.unavailable &&
     providerReference(t.id) &&
@@ -204,6 +215,7 @@ function recover(
     show("link-recording");
     return true;
   }
+  if (downloadable(t)) return false;
   if (t.unavailable && t.beatport && !now?.review) {
     openBeatport({ track: t.beatport.id, deck: requested });
     return true;
@@ -236,8 +248,7 @@ function loadIntent(
   gesture: Gesture | undefined,
   prepareLoad: boolean,
 ): Intent {
-  const elsewhere =
-    !!sharedOrigin(t) || isComputer(t.id) || !!t.vaultEntry || !!t.friendPlay;
+  const elsewhere = !!sharedOrigin(t) || isComputer(t.id) || comesLate(t);
   const align =
     prepareLoad && gesture !== "paused" && gesture !== "stage" && !elsewhere;
   return { requested, gesture, align, elsewhere };
@@ -251,8 +262,8 @@ function liveReplacement(
   askReplace: AskReplace,
 ) {
   const d = (now.plan ?? now.view.board).decks[requested];
-  // Recheck a Vault selection once the file is actually available.
-  if (!d.playing || t.vaultEntry || t.friendPlay) return;
+  // Recheck the selection once the file is actually available.
+  if (!d.playing || comesLate(t)) return;
   if (getSetting("load.offMaster") && !inMix(now, requested)) {
     intent.replacement = { before: d.rev, mute: false, offMasterOnly: true };
     return;
@@ -319,6 +330,7 @@ function destination(
   shown: Side[],
   mixHistory: MixHistory,
   smartPicks: Map<Side, PickRequest>,
+  fetching: PendingSources,
   ask: () => boolean,
 ) {
   const { requested, gesture, elsewhere } = intent;
@@ -328,7 +340,13 @@ function destination(
     [...smartPicks.values()].some((p) => p.queue && p.until > performance.now())
   )
     return "blocked";
-  const free = requested ?? firstFreeDeck(now, shown);
+  const free =
+    requested ??
+    firstFreeDeck(
+      now,
+      shown.filter((i) => !fetching.has(i)),
+    ) ??
+    firstFreeDeck(now, shown);
   const smart = free === undefined && gesture && now.deck_settings.smart_load;
   const i =
     free ?? (smart ? smartDeck(now, shown, mixHistory, elsewhere) : undefined);
@@ -336,6 +354,7 @@ function destination(
     if (ask()) return "handled";
     if (smart || queue)
       complain("No deck is safe to replace. Pause a deck and try again.");
+    else if (gesture) complain("No free deck. Choose a deck.");
     return "blocked";
   }
   return { i, smart: !!smart, queue };
@@ -542,9 +561,16 @@ function beginSwap(
 // Only the newest request for that deck may re-enter the load flow.
 class PendingSources {
   private requests = new Map<Side, { swap?: SwapAnswer }>();
+  has(i: Side) {
+    return this.requests.has(i);
+  }
   cancel(i: Side) {
     this.requests.get(i)?.swap?.();
+    this.end(i);
+  }
+  private end(i: Side) {
     this.requests.delete(i);
+    showFetch(i);
   }
   clear() {
     for (const i of this.requests.keys()) this.cancel(i);
@@ -555,23 +581,34 @@ class PendingSources {
     now: Snapshot,
     latest: RefObject<Snapshot | undefined>,
     swap: SwapAnswer | undefined,
+    downloadTrack: Recovery["downloadTrack"],
     ready: (song: Song) => void,
+    failed: (error: unknown) => void,
   ) {
     const before = (now.plan ?? now.view.board).decks[i];
     const token = { swap };
     this.requests.set(i, token);
+    const { title } = creditOf(t);
+    const show = (state: string) => {
+      if (this.requests.get(i) === token) showFetch(i, state + " · " + title);
+    };
+    show("Downloading");
     let song: Song;
     try {
-      song = await (t.friendPlay ? playFromFriend(t, i) : fetchVaultTrack(t));
+      song = await (t.friendPlay
+        ? playFromFriend(t, i)
+        : t.vaultEntry
+          ? fetchVaultTrack(t)
+          : downloadTrack(t, show));
     } catch (e) {
       if (this.requests.get(i) === token) {
         this.cancel(i);
-        complain(e);
+        failed(e);
       }
       return;
     }
     if (this.requests.get(i) !== token) return;
-    this.requests.delete(i);
+    this.end(i);
     if (!sameDestination(now, latest.current, i, before)) {
       swap?.();
       complain(
@@ -610,7 +647,7 @@ function resolveLoad(
   row: Song | undefined,
   requested: Side | undefined,
   gesture: Gesture | undefined,
-  recovery: Recovery,
+  recovery: Omit<Recovery, "downloadTrack">,
 ) {
   if (!row || !acceptsGesture(gesture, now)) return;
   const t = supplied(row);
@@ -627,7 +664,7 @@ export function useLoads(
   dropped: DropMap,
   prepareLoad: boolean,
   autoMix: ReturnType<typeof useAutoMix>,
-  { linkRecording, show, openBeatport }: Recovery,
+  { linkRecording, show, openBeatport, downloadTrack }: Recovery,
 ) {
   const { replace, choice, askReplace, askAfterFetch, navigate, answer } =
     useReplacement();
@@ -685,6 +722,7 @@ export function useLoads(
           shown,
           mixHistory,
           smartPicks.current,
+          fetching,
           ask,
         );
       };
@@ -693,15 +731,27 @@ export function useLoads(
         return target === "handled" ? true : undefined;
       const { i } = target;
       fetching.cancel(i);
-      if (t.friendPlay && now.room && now.room.role !== "solo") {
-        complain("You can play a friend’s Vault track on solo decks.");
-        return;
-      }
       intent.swap = previous ? previous.swap : beginSwap(swaps, now, i, intent);
-      if (t.vaultEntry || t.friendPlay) {
+      if (comesLate(t)) {
         // A download can take a whole phrase. Never start a late track live.
-        void fetching.fetch(t, i, now, latest, intent.swap, (song) =>
-          put(i, song, "paused", { swap: intent.swap }),
+        void fetching.fetch(
+          t,
+          i,
+          now,
+          latest,
+          intent.swap,
+          downloadTrack,
+          (song) => put(i, song, "paused", { swap: intent.swap }),
+          (e) => {
+            if (e instanceof BeatportStep)
+              openBeatport({
+                track: t.beatport!.id,
+                deck: i,
+                problem: e.message,
+                downloads: e.downloads,
+              });
+            else complain(e);
+          },
         );
         return true;
       }
@@ -717,6 +767,7 @@ export function useLoads(
     },
     [
       openBeatport,
+      downloadTrack,
       autoplay,
       mixHistory,
       dropped,

@@ -522,6 +522,46 @@ fn two_members_become_friends_and_part() {
 
 #[test]
 #[ignore = "needs the website's desktop bridge"]
+fn friends_are_found_by_name_and_seen_while_they_play() {
+    let _turn = TURN.lock();
+    let web = Website::start();
+    let (app, other) = (web.signed_in("tess"), web.signed_in("uma"));
+    let here = |app: &App, playing: bool| {
+        app.selecta(json!({"op":"friend_here","member":app.me(),"playing":playing}))
+    };
+    assert_eq!(here(&app, false)["vault"]["all"], "browse");
+    here(&other, true);
+    let add = |app: &App, args: Value| app.selecta(json!({"op":"friend_add","args":args}));
+    assert_eq!(add(&app, json!({"text":"um"}))["choices"], json!([]));
+    let sent = add(&app, json!({"text":" UMA "}));
+    assert_eq!(sent["added"], json!({"displayName":"uma","state":"sent"}));
+    let request = json!({"op":"friend_cancel","requestId":sent["outgoing"][0]["requestId"]});
+    assert_eq!(app.selecta(request)["outgoing"], json!([]));
+
+    let link = other.selecta(json!({"op":"friend_link"}))["link"].clone();
+    add(&app, json!({"text":link}));
+    // Adding somebody who asked first makes friends at once.
+    let friends = add(&other, json!({"text":"tess"}));
+    assert_eq!(friends["added"]["state"], "friend");
+    let seen = |app: &App| app.selecta(json!({"op":"friends"}))["friends"][0]["here"].clone();
+    assert_eq!(
+        (seen(&app), seen(&other)),
+        (json!("playing"), json!("online"))
+    );
+    let appear = json!({"op":"friend_appear","hidden":true});
+    assert_eq!(other.selecta(appear)["hidden"], true);
+    assert_eq!(seen(&app), Value::Null);
+
+    let who = other.me();
+    let blocked = app.selecta(json!({"op":"friend_block","memberId":who}));
+    assert_eq!(blocked["friends"], json!([]));
+    assert_eq!(blocked["blocked"][0]["displayName"], "uma");
+    let open = app.selecta(json!({"op":"friend_unblock","memberId":who}));
+    assert_eq!(open["blocked"], json!([]));
+}
+
+#[test]
+#[ignore = "needs the website's desktop bridge"]
 fn a_new_empty_playlist_can_be_shared_by_one_private_link() {
     let _turn = TURN.lock();
     let web = Website::start();
@@ -713,26 +753,56 @@ fn a_long_file_reaches_a_group_and_a_friend_unchanged() {
     let friend = |app: &App, op: &str, args: Value| {
         app.selecta(json!({"op":format!("friend_vault_{op}"),"member":app.me(),"args":args}))
     };
-    let state = friend(
-        &owner,
-        "set",
-        json!({"expectedRevision":0,"change":{"all":"browse"}}),
+    // Nobody chose anything, so the friend may use every open track.
+    let state = friend(&owner, "state", json!({}));
+    assert_eq!(
+        (&state["all"], &state["revision"]),
+        (&json!("browse"), &json!(0))
     );
-    friend(
-        &owner,
-        "refresh",
-        json!({"expectedRevision":state["revision"],"expectedVersion":state["version"],
-            "digest":"ab".repeat(32),"total":1,"offset":0,"tracks":[{
-                "entryId":kept["entry"],"fileSha":song,"title":"Long","artist":"Example"}]}),
+    let said = |locked: Value, open: Value| {
+        let state = friend(&owner, "state", json!({}));
+        json!({"version":state["version"],"turn":state["turn"],"locked":locked,"tracks":open})
+    };
+    let tracks = |locked: Value, open: Value| friend(&owner, "tracks", said(locked, open));
+    let open = json!([{"entryId":kept["entry"],"fileSha":song,"title":"Long","artist":"Example"}]);
+    tracks(json!([]), open.clone());
+    let reference = json!({"fileSha":song});
+    let wanted = json!({"ownerId":owner.me(),"references":[reference]});
+    let found = friend(&guest, "match", wanted.clone());
+    let target = json!({"ownerId":owner.me(),"copyId":found[0],"reference":reference});
+    let heard = guest.desk.services.friend_audio(&target).unwrap();
+    let path = heard.path().to_owned();
+    assert!(fs::read(&path).unwrap() == bytes, "{found}");
+    drop(heard);
+    assert!(!path.exists());
+    let load = json!({"op":"friend_vault_play","member":guest.me(),"side":1,
+        "title":"My row","artist":"My name","args":target});
+    let row = guest.selecta(load.clone());
+    assert_eq!(
+        (&row["title"], &row["path"]),
+        (&json!("My row"), &json!(""))
     );
-    let found = friend(
-        &guest,
-        "list",
-        json!({"ownerId":owner.me(),"cursor":null,"search":""}),
-    );
-    let target = json!({"ownerId":owner.me(),"copyId":found["tracks"][0]["copyId"]});
-    let (ext, heard) = guest.desk.services.friend_audio(&target).unwrap();
-    assert!(ext == "wav" && heard == bytes, "{found}");
+
+    // The app itself refuses to open a private track, whatever the page asks.
+    let own = |lock: bool| {
+        let private = json!({"id":song,"private":lock});
+        owner.desk.library_request("privacy", &private).unwrap();
+    };
+    own(true);
+    let args = said(json!([]), open.clone());
+    let args = json!({"op":"friend_vault_tracks","member":owner.me(),"args":args});
+    assert!(owner.send("selecta", args).is_err());
+    tracks(json!([song]), json!([]));
+    assert_eq!(friend(&guest, "match", wanted.clone()), json!([null]));
+    assert!(guest.send("selecta", load.clone()).is_err());
+    own(false);
+    tracks(json!([]), open.clone());
+    // The owner is away for half a year, and nothing changes for the friend.
+    web.later(Duration::from_secs(80 * 24 * 3600));
+    guest.selecta(json!({"op":"friends"}));
+    web.later(Duration::from_secs(80 * 24 * 3600));
+    assert_eq!(friend(&guest, "match", wanted), found);
+    guest.selecta(load);
 }
 
 fn verify_viewer_access(owner: &App, viewer: &App) {

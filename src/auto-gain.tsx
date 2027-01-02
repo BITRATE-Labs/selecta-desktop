@@ -5,7 +5,11 @@ import { Icon } from "./icons";
 import { Amount, AutoGainMeter, riderStatus, Strip } from "./output-strip";
 
 type Response = NonNullable<MasterBus["response"]>;
-const timing: Response = { attack_ms: 250, recovery_db_s: 2, hold_s: 5 };
+const timing: Response = {
+  attack_ms: 250,
+  recovery_db_s: 0.5,
+  hold_s: 5,
+};
 
 type Chain = {
   m: MasterBus;
@@ -132,7 +136,7 @@ function Timing({ m, send }: Chain) {
         id="bus-rider-max"
         min={0}
         max={12}
-        home={2}
+        home={0}
         v={m.rider_max}
         set={send("rider_max")}
       />
@@ -387,7 +391,7 @@ function Peaks({ m, change, send, confirm, ask, group }: Chain & Confirmation) {
             min={20}
             max={800}
             inc={5}
-            home={120}
+            home={200}
             unit=" ms"
             v={m.recovery_ms}
             set={send("recovery")}

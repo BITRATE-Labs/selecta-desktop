@@ -20,7 +20,7 @@ If one drive disappears, the app checks the bytes of an identical copy in anothe
 
 ## Use a Beatport track
 
-Open **Library → Beatport** or double-click a missing Beatport row in a playlist. In **Library**, paste a Beatport track link or type the track number and press Enter. This searches your computer. The track number on the details panel opens its page in your browser.
+Load a missing Beatport row like any other track. If you are signed in and your plan allows it, the deck shows the download and then holds the track, stopped. If not, **Library → Beatport** opens at that track with the reason. In **Library**, paste a Beatport track link or type the track number and press Enter. This searches your computer. The track number on the details panel opens its page in your browser.
 
 **Playlists** shows saved Beatport lists and the Beatport entries in your own and linked Rekordbox playlists. Search by playlist or folder. **Need files** shows lists with missing or unresolved entries. The count includes repeats. Open the main library to see the other tracks in a mixed playlist. You can also paste the link for a saved playlist, chart or release into **Library**.
 
@@ -80,7 +80,7 @@ Select a file and drag the preview slider to a section you recognize. Press **Pr
 
 ### Online options
 
-Drag a missing Beatport entry onto a deck to open its file options. Choose a local copy or sign in to check download access. Once the track is linked, press **Load on Deck** to finish. The original deck stays selected only for that recording.
+Drag a missing Beatport entry onto a deck, double-click it or press Load on your controller. The track downloads in your chosen quality, ahead of other downloads, and loads on that deck. If the deck changed in the meantime, it keeps what it has and the file stays in your library. When the Beatport window opens instead, sign in or choose a local copy, then press **Load on Deck** to finish. The original deck stays selected only for that recording.
 
 Choose **Library → Beatport → Sign in → Sign in to Beatport**. Beatport’s own sign-in page opens in a small window. Type or paste your details there and follow anything else the page asks for. The window closes by itself when you’re done. Selecta doesn’t read or save your password.
 

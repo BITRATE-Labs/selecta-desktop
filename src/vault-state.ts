@@ -1,3 +1,4 @@
+import { connectCircle } from "./friend-circle";
 import { readVrdexAccount } from "./vrdex-account.ts";
 import { useSyncExternalStore } from "react";
 import { assistantSession } from "./assistant/session";
@@ -86,9 +87,9 @@ function publish(next: Partial<Cloud>) {
   const previous = cloud.shelf;
   cloud = { ...cloud, ...next };
   if (cloud.member) {
-    pauseFriends(
-      !cloud.planReady || cloud.sessionPaused || cloud.plan.paused || suspended,
-    );
+    // Saying which tracks are open moves no files, so the saved pause of the
+    // sync doesn't stop it. A pause of all background work does.
+    pauseFriends(!cloud.planReady || cloud.sessionPaused || suspended);
     if (cloud.shelf !== previous) updateFriendShelf();
   }
   for (const fn of observers) fn();
@@ -267,6 +268,11 @@ export function vaultAccount(info: Status) {
   readVrdexAccount(info);
   assistantSession(info);
   const { member, friendAccess, signInToShare } = sharingSession(info);
+  const { scopes = [] } = info;
+  connectCircle(
+    scopes.includes("friends:read") ? member : undefined,
+    scopes.includes("friends:write"),
+  );
   if (member === cloud.member && cloud.ready) {
     // Friend permissions can change without ending the signed-in session.
     // Keep the user's local transfer pause and the queue intact.

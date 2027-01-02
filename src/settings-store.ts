@@ -1,5 +1,6 @@
 // One cache for the window. The desk owns the file, the change list and
 // controller settings. Importing this module never starts a desk or a request.
+import { takeEarly } from "./early.ts";
 import { localStorage } from "./window-storage.ts";
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -106,7 +107,7 @@ export async function openSettings(
   query: Request = (op) => send<Snapshot>("settings", op),
   legacy?: Pick<Storage, "getItem">,
 ) {
-  const snapshot = await query({});
+  const snapshot = await (takeEarly<Snapshot>("settings") ?? query({}));
   const hasDesk = !!snapshot?.defaults;
   let next = snapshot;
   if (!snapshot?.about) {
@@ -132,7 +133,17 @@ export function testingDefaults(on: boolean) {
   }
 }
 
-export function defaultFor(key: string) {
+// Review looks like the desk. Only a choice made in review differs.
+let desk = "keyboard";
+export function followDesk(preset: string) {
+  if (desk === preset) return;
+  desk = preset;
+  publish({ ...current });
+}
+const onDesk = (key: string) => key.replace(/@review(?=\.|$)/, "@" + desk);
+export function defaultFor(key: string): unknown {
+  const own = onDesk(key);
+  if (own !== key) return getSetting(own);
   return current.defaults[key] ?? defaultValue(key, desktop, testing);
 }
 export function getSetting<K extends WindowKey>(
@@ -359,7 +370,11 @@ function undoValues(id: string) {
   const values: Values = {};
   for (const key of settingKeys(row.key)) {
     if (!canReset(key) || chosen(key)) continue;
-    const value = Object.hasOwn(told.old, key) ? told.old[key] : row.was;
+    const value = Object.hasOwn(told.old, key)
+      ? told.old[key]
+      : onDesk(key) === key
+        ? row.was
+        : undefined;
     if (value !== undefined && !same(value, getSetting(key)))
       values[key] = value;
   }

@@ -3,6 +3,7 @@ import { candidateBuild } from "./flags";
 import { version as appVersion } from "../package.json";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -21,6 +22,8 @@ import { complain, type Room, type Snapshot } from "./api";
 import { Icon } from "./icons";
 import { TitleLogo } from "./title-logo";
 import { request } from "./window-tools";
+import { here, type Point } from "./crate";
+import { openWindowMenu, WindowMenuList, type OpenedMenu } from "./window-menu";
 import { useUpdates } from "./updates";
 import { useUnseenNotes } from "./whats-new";
 import { JoinAttention, JoinRequests } from "./join-requests";
@@ -36,9 +39,22 @@ function isBar(e: MouseEvent) {
   );
 }
 
+function below(button: Element): Point {
+  const { left, bottom } = button.getBoundingClientRect();
+  return { x: left, y: bottom };
+}
+
+// One after the other: two at once can arrive in the wrong order.
+let named = Promise.resolve();
+function nameWindow(roomTitle: string) {
+  named = named
+    .then(() => invoke<void>("caption", { action: { roomTitle } }))
+    .catch(complain);
+}
+
 // Keep the window menu on click. Once the pointer travels, hand the move
 // to the same native title-bar drag as the rest of the caption.
-function WindowMenu() {
+function WindowMenu({ open }: { open: (at: Point) => void }) {
   const start = useRef<{ x: number; y: number } | null>(null);
   const moved = useRef(false);
   return (
@@ -65,11 +81,11 @@ function WindowMenu() {
         start.current = null;
       }}
       onClick={(e) => {
-        if (!moved.current || e.detail === 0) request("menu");
+        if (!moved.current || e.detail === 0) open(below(e.currentTarget));
       }}
       onContextMenu={(e) => {
         e.preventDefault();
-        request("contextMenu");
+        open(below(e.currentTarget));
       }}
     >
       <TitleLogo />
@@ -84,13 +100,35 @@ const spare =
     " ",
   );
 // Renders nothing until a newer version is known. Never forces a restart.
-function UpdateButton({ open }: { open: () => void }) {
-  const { state, restarting } = useUpdates();
+function UpdateButton({
+  open,
+  notes,
+}: {
+  open: () => void;
+  /** Set after an update, until the notes have been open. */
+  notes?: () => void;
+}) {
+  const { state, flow, restarting } = useUpdates();
   const button = updateButton(state, restarting);
-  if (!button) return null;
-  const hint = button.label.includes(button.version)
-    ? button.label
-    : "Selecta " + button.version + " · " + button.label;
+  if (!button)
+    return notes ? (
+      <button
+        type="button"
+        className="updateButton bare"
+        data-id="title-updated"
+        aria-haspopup="dialog"
+        data-hint="What’s new"
+        onClick={notes}
+      >
+        <Icon name="check" size={15} />
+        Updated to {appVersion}
+      </button>
+    ) : null;
+  const hint =
+    flow?.hold ||
+    (button.label.includes(button.version)
+      ? button.label
+      : "Selecta " + button.version + " · " + button.label);
   return (
     <button
       type="button"
@@ -121,6 +159,8 @@ export function Caption({
   openNotes: () => void;
 }) {
   const unread = useUnseenNotes();
+  const [menu, showMenu] = useState<OpenedMenu>();
+  const closeMenu = useCallback(() => showMenu(undefined), []);
   const desktop = "__TAURI_INTERNALS__" in window;
   const notesLabel = "What’s new in Selecta " + appVersion;
   const group = s.room?.group;
@@ -133,14 +173,12 @@ export function Caption({
   useEffect(() => {
     const old = document.title;
     if (title) document.title = title + " | Selecta";
-    if ("__TAURI_INTERNALS__" in window && title)
-      void invoke("caption", { action: { roomTitle: title } }).catch(complain);
+    if (desktop && title) nameWindow(title);
     return () => {
       document.title = old;
-      if ("__TAURI_INTERNALS__" in window && title)
-        void invoke("caption", { action: { roomTitle: "" } }).catch(complain);
+      if (desktop && title) nameWindow("");
     };
-  }, [title]);
+  }, [title, desktop]);
   const header = useBarFit(".captionSpace", s?.review ? 56 : 96, spare);
   useEffect(() => {
     if (!desktop) return;
@@ -161,7 +199,8 @@ export function Caption({
       if (e.altKey && e.code === "Space" && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) request("menu");
+        const button = document.querySelector('[data-id="window-menu"]');
+        if (!e.repeat && button) openWindowMenu(below(button), showMenu);
       }
     };
     window.addEventListener("keydown", altSpace, true);
@@ -178,13 +217,14 @@ export function Caption({
       }}
       onContextMenu={(e) => {
         if (!desktop || !isBar(e)) return;
-        e.preventDefault();
-        request("contextMenu");
+        // Under the bar, where the window buttons cannot cover it.
+        const { y } = below(e.currentTarget);
+        openWindowMenu({ x: here(e).x, y }, showMenu);
       }}
     >
       <div className="brand">
         {desktop ? (
-          <WindowMenu />
+          <WindowMenu open={(at) => openWindowMenu(at, showMenu)} />
         ) : (
           <span className="webMark" aria-hidden="true">
             <TitleLogo />
@@ -208,7 +248,8 @@ export function Caption({
       {children}
       <JoinRequests bar />
       <JoinAttention />
-      <UpdateButton open={openUpdate} />
+      <UpdateButton open={openUpdate} notes={unread ? openNotes : undefined} />
+      {menu && <WindowMenuList menu={menu} close={closeMenu} />}
     </header>
   );
 }

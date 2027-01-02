@@ -18,6 +18,7 @@ rows = {
         {"ID": 5, "FileType": 20, "FolderPath": "/v4/catalog/tracks/00/"},
         {"ID": 6, "FileType": "20", "FolderPath": "/v4/catalog/tracks/100013",
          "AnalysisDataPath": "../other.DAT"},
+        {"ID": 7, "FileType": 1, "FolderPath": r"\\Server\Music\Away.wav"},
     ],
     "cue": [{"ID": 3, "ContentID": 1, "InMsec": 1234, "Kind": 1}],
     "playlist": [{"ID": 42, "Name": "Repeat", "Attribute": 0}],
@@ -50,6 +51,7 @@ assert items["rb:2"]["fields"]["Colour"] == "Aqua"
 assert items["rb:2"]["fields"]["BitsPerSample"] == "24"
 assert "Colour" not in items["rb:1"]["fields"]
 assert items["rb:6"]["fields"]["BeatportID"] == "100013"
+assert [items[f"rb:{n}"]["fields"]["Kind"] for n in (1, 2, 7)] == ["Streaming", "WAV", "WAV"]
 assert snapshot["analysis"] == {"rb:1": "grid/one.DAT"}
 for number in (2, 3, 4, 5):
     assert "BeatportID" not in items[f"rb:{number}"]["fields"]
@@ -58,6 +60,23 @@ for key, row in items.items():
     assert ("issue" in row) == (key != "rb:2")
 stored = json.dumps(snapshot)
 assert "/v4/" not in stored and "ticket" not in stored
+
+# A hot cue's colour is its ColorTableIndex and a memory cue's is its Color.
+# Without one, or with an unknown number, Selecta's own look stays.
+looks = [
+    (1, -1, -1, 42, ("#e62828", "mark")), (9, -1, 255, 1, ("#305aff", "mark")),
+    (5, 90, 255, 62, ("#6473ff", "loop")), (0, -1, 0, None, ("#ff3d9a", "mark")),
+    (0, 90, 7, 0, ("#a24dff", "loop")), (1, -1, -1, None, None), (2, -1, 255, 0, None),
+    (3, -1, 255, 21, None), (5, 90, 255, 36, None), (6, -1, 3, 63, None),
+    (0, -1, -1, 42, None), (0, 90, 255, 0, None), (0, -1, 8, None, None),
+]
+rows["cue"] = [
+    {"ID": n, "ContentID": 1, "InMsec": n, "OutMsec": end, "Kind": kind, "Color": color, "ColorTableIndex": index}
+    for n, (kind, end, color, index, _) in enumerate(looks)
+]
+cues = reader["build_index"](fetch)["items"]["rb:1"]["cues"]
+assert [(c["art"]["ink"], c["art"]["icon"]) if "art" in c else None for c in cues] == [look[-1] for look in looks]
+rows["cue"] = rows["cue"][:1]
 print("Beatport reader kept cues and order, distinguished other providers and dropped raw references.")
 
 # Sequence numbers restart within each folder. Top-level playlists and

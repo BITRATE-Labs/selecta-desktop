@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, useSyncExternalStore } from "react";
 import type { Keep } from "./selecta-vault";
 import { send } from "./api";
+import type { Person } from "./selecta-data";
 import { startVault } from "./vault-state";
 import { Icon } from "./icons";
 import { SelectaMark } from "./selecta-mark";
@@ -227,7 +228,8 @@ export function SelectaSignIn({
 type Selection = {
   playlistKey?: string;
   keep?: Keep;
-  friends?: boolean;
+  /** The playlists this friend shares. */
+  friend?: Person;
   vault?: boolean;
   whole?: boolean;
 };
@@ -285,10 +287,8 @@ export function useSelectaAccount(open: () => void, available: boolean) {
     };
   }, [available]);
 }
-export function openFriends() {
-  if (browserMusic.selectaService)
-    return browserMusic.selectaService("selecta");
-  select?.({ friends: true });
+export function openSharedBy(friend: Person) {
+  select?.({ friend });
 }
 export function openVault({ whole = false }: { whole?: boolean } = {}) {
   if (browserMusic.selectaService)

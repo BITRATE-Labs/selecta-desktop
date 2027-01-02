@@ -639,6 +639,8 @@ export type Snapshot = {
     banks: DeckSlots<PadBank>;
     pages: DeckSlots<number>;
     flash: DeckSlots<number>;
+    /** Counts the choices of a mode or page, also of the same one again. */
+    chosen: DeckSlots<number>;
     quant: DeckSlots<boolean>;
     lead: Side | null;
     layer: DeckSlots<boolean>;

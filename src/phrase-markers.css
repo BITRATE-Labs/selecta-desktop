@@ -112,6 +112,7 @@ dialog:has(> .markerRemoval) {
 }
 .editorShow .phrasePin {
   flex: none;
+  margin-inline: 3.5px;
 }
 .editorShow[aria-expanded="true"] {
   background: #273647;

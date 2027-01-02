@@ -45,10 +45,6 @@ impl Desk {
             analysis: Option<rhythm::Analysis>,
         }
         if let Ok(offer) = serde_json::from_slice::<Borrowed>(analysis) {
-            ensure!(
-                self.core.mode.lock().session()?.status.lock().role == Actor::Solo,
-                "Friend playback is for solo decks"
-            );
             let mut entry = offer.borrowed;
             let clip = Clip::with_wave(entry.id, data, wave)?;
             if let Some(marks) = offer
