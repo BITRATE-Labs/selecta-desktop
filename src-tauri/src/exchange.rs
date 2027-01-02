@@ -35,6 +35,7 @@ fn color(value: &str) -> Option<String> {
 }
 
 pub use selecta_desk::catalog::Cue;
+use selecta_desk::catalog::{CueStyle, Ink, Symbol};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -121,6 +122,19 @@ fn frame(m: &Fields, key: &str) -> Option<u64> {
         .filter(|x| (0.0..=86400.).contains(x))
         .map(|x| (x * HZ).round() as u64)
 }
+/// The look of a cue whose colour a Rekordbox XML export carries. The export
+/// also writes Rekordbox's own green or orange on a cue without a colour.
+fn tint(m: &Fields, looped: bool) -> Option<CueStyle> {
+    let [r, g, b] = ["Red", "Green", "Blue"].map(|k| get(m, k).parse::<u8>().ok());
+    let rgb = u32::from_be_bytes([0, r?, g?, b?]);
+    let own = if looped { 0xff8c00 } else { 0x28e214 };
+    if [own, 0x3ceb50, 0].contains(&rgb) {
+        return None;
+    }
+    let ink = Ink::Custom(format!("#{rgb:06x}").try_into().ok()?);
+    let icon = if looped { Symbol::Loop } else { Symbol::Mark };
+    Some(CueStyle::new(ink, icon))
+}
 pub(crate) fn point(m: &Fields) -> Option<Cue> {
     let at = frame(m, "Start")?;
     let kind = match get(m, "Type") {
@@ -150,7 +164,7 @@ pub(crate) fn point(m: &Fields) -> Option<Cue> {
         end,
         slot,
         kind: kind.into(),
-        art: None,
+        art: tint(m, end.is_some()),
         ..Default::default()
     })
 }
@@ -678,6 +692,30 @@ fn wave_colour(settings: &str) -> &'static str {
         "rgb"
     } else {
         "3band"
+    }
+}
+#[test]
+fn an_xml_export_brings_cue_colors_but_not_rekordboxs_own() {
+    let look = |kind: &str, num: &str, rgb: &str| {
+        let xml = format!(
+            r#"<DJ_PLAYLISTS><COLLECTION><TRACK><POSITION_MARK Type="{kind}" Num="{num}" Start="1" End="2" {rgb}/></TRACK></COLLECTION></DJ_PLAYLISTS>"#
+        );
+        let doc = read_document(xml.as_bytes()).unwrap();
+        serde_json::json!(doc.songs[0].cues[0].art)
+    };
+    let red = r#"Red="230" Green="40" Blue="40""#;
+    let green = r#"Red="40" Green="226" Blue="20""#;
+    let orange = r#"Red="255" Green="140" Blue="0""#;
+    let art = |ink: &str, icon: &str| serde_json::json!({"ink":ink,"icon":icon});
+    assert_eq!(look("0", "0", red), art("#e62828", "mark"));
+    assert_eq!(look("4", "1", green), art("#28e214", "loop"));
+    for (kind, num, rgb) in [
+        ("0", "0", green),
+        ("4", "1", orange),
+        ("0", "-1", ""),
+        ("0", "0", r#"Red="300" Green="0" Blue="0""#),
+    ] {
+        assert!(look(kind, num, rgb).is_null());
     }
 }
 #[test]

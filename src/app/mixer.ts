@@ -1,5 +1,5 @@
 import { blocked } from "../control-choices";
-import { pressAll } from "../play-press";
+import { pressAll, pressOn, pressPlay } from "../play-press";
 import { useAutoMix } from "../use-auto-mix";
 import {
   sides,
@@ -40,7 +40,6 @@ function paused(s: Snapshot, i: Side) {
 export function mixerCommands(
   s: Snapshot | undefined,
   pair: [Side, Side],
-  q: (side: Side) => boolean,
   autoMix: ReturnType<typeof useAutoMix>,
   cancelStarts: (unload: boolean) => void,
 ) {
@@ -70,25 +69,29 @@ export function mixerCommands(
           return [side, d.id, d.rev];
         }),
         on: a.low >= b.low ? pair[1] : pair[0],
-        next_beat: mine.some(q),
       });
     } else if (mine.length === 1) {
       const i = mine[0];
       const d = s.view.board.decks[i];
-      act(i, d, "low", Number(d.low === 0), q(i));
+      act(i, d, "low", Number(d.low === 0));
     }
   }
 
   function stopAll(unload = false) {
     if (!s || s.review) return;
     cancelStarts(unload);
-    const b = s.view.board;
+    // Also a track chosen a moment ago, which a room only plans yet.
+    const b = s.plan ?? s.view.board;
     if (autoMix.on) autoMix.toggle();
     const sampler = !unload && !!b.sampler?.mask;
     const decks = sides.flatMap((side) => {
-      const { id, owner, length, rev } = b.decks[side];
-      if (id === blank || owner !== s.room?.role || (!unload && !length))
+      const { id, owner, rev } = b.decks[side];
+      if (id === blank) return [];
+      if (owner !== s.room?.role) {
+        // Another DJ's deck plays on. This DJ's start on it does not come.
+        if (pressOn(side)?.playing) pressPlay(s, side);
         return [];
+      }
       return [[side, id, rev]];
     });
     if (!decks.length && !sampler) return;

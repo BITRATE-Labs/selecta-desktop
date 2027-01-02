@@ -206,6 +206,7 @@ impl Sampler {
         (cue, post, contribution)
     }
 }
+#[derive(Clone)]
 struct PreparedSound {
     clip: Arc<Clip>,
     // An input request can already refer to this cut before it reaches
@@ -213,7 +214,7 @@ struct PreparedSound {
     queued: Arc<()>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Kit {
     prepared: HashMap<SampleCut, PreparedSound>,
     voices: [Option<Arc<Clip>>; 16],

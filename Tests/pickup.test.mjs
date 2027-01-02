@@ -45,8 +45,9 @@ test("manual keeps mouse edits, hardware locks mapped targets, unplug restores s
   }
 });
 test("live load respects individual policy, muted starts and disconnects", () => {
+  const live = { ...defaults, live: true };
   const p = {
-    ...defaults,
+    ...live,
     mute: true,
     policy: "manual",
     custom: { "a.pitch": "assist" },
@@ -57,5 +58,6 @@ test("live load respects individual policy, muted starts and disconnects", () =>
   assert.equal(liveLoadMode({ ...p, mute: false }, mapped, 1), "paused");
   assert.equal(liveLoadMode(p, [], 0), "muted");
   assert.equal(liveLoadMode({ ...p, live: false }, [], 0), "paused");
-  assert.equal(liveLoadMode(defaults, mapped, 0), "current");
+  assert.equal(liveLoadMode(live, mapped, 0), "current");
+  assert.equal(liveLoadMode(defaults, [], 0), "paused");
 });

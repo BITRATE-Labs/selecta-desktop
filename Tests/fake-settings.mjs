@@ -1,4 +1,15 @@
+import { settingKeys } from "../src/settings-values.ts";
 import pkg from "../package.json" with { type: "json" };
+
+// How a profile from before paused loads, or one with the Selecta style, starts.
+export const selectaStyle = {
+  "load.mode": true,
+  "load.practicePlay": true,
+  "load.firstAtZero": true,
+  ...Object.fromEntries(
+    settingKeys("view.transport").map((key) => [key, "snap"]),
+  ),
+};
 
 // Minimal desk for headless view checks. Rust tests exercise the real migration,
 // change list, native guards and disk persistence.
@@ -6,13 +17,14 @@ export function fakeSettings(
   op,
   storage = globalThis.localStorage,
   version = pkg.version,
+  given = {},
 ) {
   const key = "test.settings";
   const state = JSON.parse(storage.getItem(key) || "null") ?? {
     version,
     defaults: { analysis_bpm: { min: 90, max: 200 } },
     about: null,
-    values: {},
+    values: { ...given },
   };
   // The browser fixture injects this function with toString(), so its helpers
   // travel with it.
@@ -57,5 +69,6 @@ export function fakeSettings(
   return state;
 }
 
-// View fixtures evaluate this code in the app, without Node imports.
-export const browserSettings = `(op)=> (${fakeSettings})(op,localStorage,${JSON.stringify(pkg.version)})`;
+// View fixtures evaluate this code in the app, without Node imports. Only
+// ?fresh starts with the shipped defaults.
+export const browserSettings = `(op)=> (${fakeSettings})(op,localStorage,${JSON.stringify(pkg.version)},new URLSearchParams(location.search).has("fresh")?{}:${JSON.stringify(selectaStyle)})`;

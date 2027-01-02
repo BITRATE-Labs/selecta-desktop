@@ -271,6 +271,9 @@ group.received += 100;
 assert(!checkRoom(115));
 assert(!checkRoom(999));
 assert(checkRoom(1000));
+// A friend's mouse moves the pointers, not the desk.
+group.pointers = [{ role: "dj-2", seq: 1 }];
+assert(!checkRoom(1000));
 sample.view.board.decks[0].fader = 0.8;
 assert(checkRoom(1001));
 group.phase = "reconnecting";

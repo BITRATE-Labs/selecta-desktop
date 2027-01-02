@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     io::Read,
     process::{Command, Stdio},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -73,8 +74,8 @@ fn parts(path: &Path) -> [PathBuf; 3] {
 pub fn fingerprint(db: &Path) -> Result<String> {
     let mut hash = Sha256::new();
     // A new number reads the library again, for fields the saved index lacks:
-    // v7 includes Spotify and TIDAL track IDs.
-    hash.update(b"second-rise-catalog-v7");
+    // v8 includes the colors of cues.
+    hash.update(b"second-rise-catalog-v8");
     hash.update(db.as_os_str().as_encoded_bytes());
     // Opening the application can change the shared-memory read marks.
     // Only a change to the database or its write-ahead log changes the index.
@@ -208,22 +209,44 @@ pub fn index_from(
         "Unknown or incomplete collection index"
     );
     let len = index.items.len();
-    for (i, item) in index.items.values_mut().enumerate() {
-        if i % 64 == 0 {
-            progress(i, len)?
+    let (done, stop) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let mut rows: Vec<_> = index.items.values_mut().collect();
+    std::thread::scope(|threads| {
+        for part in rows.chunks_mut(len.div_ceil(8).max(1)) {
+            threads.spawn(|| {
+                for item in part {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    check_file(item);
+                    done.fetch_add(1, Ordering::Relaxed);
+                }
+            });
         }
-        if !item.issue.is_empty() {
-            continue;
+        loop {
+            let seen = done.load(Ordering::Relaxed);
+            if let Err(e) = progress(seen, len) {
+                stop.store(true, Ordering::Relaxed);
+                return Err(e);
+            }
+            if seen == len {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let path = Path::new(get(&item.fields, "Location"));
-        if !safe_audio(path) {
-            item.issue = "This entry needs a supported local audio file".into();
-        } else if !path.is_file() {
-            item.issue = "Original file unavailable. Connect its drive and refresh.".into();
-        }
-    }
-    progress(len, len)?;
+    })?;
     Ok(index)
+}
+fn check_file(item: &mut Exported) {
+    if !item.issue.is_empty() {
+        return;
+    }
+    let path = Path::new(get(&item.fields, "Location"));
+    if !safe_audio(path) {
+        item.issue = "This entry needs a supported local audio file".into();
+    } else if !path.is_file() {
+        item.issue = "Original file unavailable. Connect its drive and refresh.".into();
+    }
 }
 pub fn read(
     app: &Path,

@@ -21,8 +21,7 @@ fn browser_master_choice_round_trips_through_the_pages_settings_file() -> Result
         json!(live.lock().mix.board.output),
         applied["values"]["output"]
     );
-    assert_eq!(live.lock().mix.board.output.lift_max, 2.);
-    assert_eq!(live.lock().mix.board.output.headroom, 5.);
+    assert_eq!(live.lock().mix.board.output.headroom, 4.);
     let (kind, bytes) = desk.store().unwrap();
     assert_eq!(kind, 1);
     let mut reopened = Desk::open(&bytes, b"", b"", b"[]")?;

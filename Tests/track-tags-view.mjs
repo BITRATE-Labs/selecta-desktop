@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import process from "node:process";
+import { contrast } from "../src/color-value.ts";
 import {
   installDesk,
   openWindow,
@@ -51,6 +52,18 @@ try {
   });
   await until("!!" + row(0));
   await menu(0);
+  // The menu opens outside the desk and still has the colors of its decks.
+  const decks = await e(`(()=>{
+    const hex=c=>"#"+c.match(/[\\d.]+/g).map(v=>(+v).toString(16).padStart(2,"0")).join("");
+    return [...document.querySelectorAll(".libraryMenu [data-load] b")].map(b=>{
+      const s=getComputedStyle(b);
+      return [hex(s.color),hex(s.backgroundColor)];
+    });
+  })()`);
+  assert.equal(decks.length, 4);
+  // A clear background reads as eight digits and is never a deck's color.
+  for (const [ink, color] of decks)
+    assert.ok(color.length === 7 && contrast(ink, color) >= 4.5, color);
   await button("tag-tracks");
   await button("dnb-tags");
   await click('.tagOption [aria-label="Jungle"]');

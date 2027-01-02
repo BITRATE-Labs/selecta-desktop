@@ -378,3 +378,28 @@ fn measure(desk: &Arc<Desk>, key: &str, ids: &[Id], wav: bool) -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_review_keeps_quantize_and_the_pad_pages() -> Result<()> {
+    let (_root, desk) = agent::tests::desk("review-pads");
+    record(&desk, KEY, &ids(&desk), 2, true)?;
+    for hidden in [false, true] {
+        desk.pad_view(&json!({"reset":hidden, "palette":vec![[9, 8, 7]; DECKS]}))?;
+        if !hidden {
+            desk.quantize(1, false);
+        }
+        desk.bank(0, Bank::Loop, 1)?;
+        desk.pads.lock().shift[0] = true;
+        let chosen = |desk: &Desk| {
+            let p = desk.pads.lock();
+            (p.quant, p.quant_hidden, p.banks[0], p.pages[0], p.palette)
+        };
+        let before = chosen(&desk);
+        assert_eq!(before.0[0], !hidden);
+        desk.dispatch(json!({"cmd":"review", "key":KEY}))?;
+        assert!(chosen(&desk) == before && !desk.pads.lock().shift[0]);
+        desk.dispatch(json!({"cmd":"offline"}))?;
+        assert!(chosen(&desk) == before, "back at the decks");
+    }
+    Ok(())
+}

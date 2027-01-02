@@ -1640,9 +1640,6 @@ dialog:has(.duplicateTracks) {
   border-radius: 6px;
   box-shadow: 0 8px 24px #0008;
 }
-.libraryMenu .trackOptions button.bare[data-load] {
-  color: var(--color);
-}
 .trackOptions kbd {
   margin-left: auto;
 }
@@ -1681,7 +1678,7 @@ dialog:has(.duplicateTracks) {
 }
 .trackOptions button[data-load] b {
   background: var(--color);
-  color: #071017;
+  color: var(--color-ink);
   border-radius: 3px;
   min-width: 18px;
   text-align: center;
