@@ -657,7 +657,12 @@ export function App({
   };
   const desk = (
     <OpenSampler.Provider value={review ? null : editSample}>
-      <DeskProviders s={s} preset={preset} shown={shown}>
+      <DeskProviders
+        s={s}
+        preset={preset}
+        shown={shown}
+        mapping={modal === "mapping"}
+      >
         <TextScale.Provider value={textSize.scale}>
           <MixProvider
             board={b}

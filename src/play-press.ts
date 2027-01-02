@@ -96,8 +96,8 @@ export function pressPlay(s: Snapshot, i: Side) {
   const d = s.view.board.decks[i];
   const playing = !willPlay(s, i);
   const done = act(i, d, playing ? "play" : "pause");
-  if (d.id === blank || s.review) return;
-  follow(s, i, begin(s, i, playing), done);
+  if (d.id !== blank && !s.review) follow(s, i, begin(s, i, playing), done);
+  return done;
 }
 function follow(s: Snapshot, i: Side, press: Press, done: Promise<unknown>) {
   void done.then((taken) => {

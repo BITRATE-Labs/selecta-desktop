@@ -257,6 +257,8 @@ pub struct Pads {
     pub banks: [Bank; DECKS],
     pub pages: [u8; DECKS],
     pub flash: [u32; DECKS],
+    /// Counts the choices of a mode or page, also of the same one again.
+    pub chosen: [u32; DECKS],
     pub quant: [bool; DECKS],
     #[serde(skip)]
     pub quant_hidden: bool,
@@ -805,6 +807,7 @@ impl Core {
         let mut p = self.pads.lock();
         p.banks[i] = bank;
         p.pages[i] = page;
+        p.chosen[i] += 1;
         self.preferences.bank(i, bank, page);
         Ok(())
     }

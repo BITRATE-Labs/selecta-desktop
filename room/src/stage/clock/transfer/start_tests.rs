@@ -49,7 +49,8 @@ fn ready(tempos: [f64; 2], sync: bool, cue: f64) -> Result<Clock> {
     let mut c = room();
     for (i, bpm) in tempos.into_iter().enumerate() {
         let key = select(&mut c, OWNER, i, 71 + i as u8)?;
-        publish(&mut c, key, 0..48)?;
+        publish(&mut c, key, 0..0)?;
+        arrive(&mut c, key);
         let d = &mut c.board.decks[i];
         d.marks.bpm = bpm;
         d.marks.grid = if i == 0 { 311. } else { cue };
@@ -233,7 +234,8 @@ fn sync_survives_a_jump_to_a_marker_near_the_start_and_a_replay() -> Result<()> 
 fn on_its_way(tempos: [f64; 2], sync: bool, cue: f64, gridless: bool) -> Result<(Clock, Key)> {
     let mut c = room();
     let lead = select(&mut c, OWNER, 0, 71)?;
-    publish(&mut c, lead, 0..48)?;
+    publish(&mut c, lead, 0..0)?;
+    arrive(&mut c, lead);
     let d = &mut c.board.decks[0];
     (d.marks.bpm, d.marks.grid) = (tempos[0], 311.);
     d.pos = 311.;
@@ -273,6 +275,7 @@ fn on_its_way(tempos: [f64; 2], sync: bool, cue: f64, gridless: bool) -> Result<
     assert!(!c.board.decks[1].ready());
     Ok((c, key))
 }
+/// The whole track at once, for every DJ.
 fn arrive(c: &mut Clock, key: Key) {
     let b = media::pack(key, 0, &vec![[0.125, -0.5]; PAGE]);
     let digest = media::digest(&b);
@@ -283,7 +286,6 @@ fn arrive(c: &mut Clock, key: Key) {
         p.has.insert(key, vec![true; 48]);
     }
     c.apply_ready();
-    assert!(c.board.decks[1].ready());
 }
 /// What the desk sends for Play and for a hot cue while the track loads.
 fn press_loading(c: &mut Clock, sync: bool, quantize: bool, hot: Option<f64>) -> Result<()> {
