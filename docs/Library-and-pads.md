@@ -36,7 +36,7 @@ Click the star next to a track title to add it to **Favorites**. To star several
 
 Enter a tempo to see the range menu. A search for **174** starts at **±6%**. Turn it down for closer matches or use **Custom** to choose a fractional tolerance. Each pane remembers its own range when you clear the tempo. Use the filter icon if a narrow pane only has space for search.
 
-When you play solo on desktop, Selecta automatically prepares up to three local tracks based on your selection, the pointer and the current sort order. It checks each file again before loading it. To stop these reads for the session, open **Background work** in the bottom bar and pause **Local track preloading**. You can still load tracks immediately. Room previews have their own sharing controls.
+On desktop, Selecta automatically prepares up to three local tracks based on your selection, the pointer and the current sort order, also in a room. Other DJs receive nothing until you load a track. It checks each file again before loading it. To stop these reads for the session, open **Background work** in the bottom bar and pause **Local track preloading**. You can still load tracks immediately. Room previews have their own sharing controls.
 
 ## Where do the beats and cues go?
 

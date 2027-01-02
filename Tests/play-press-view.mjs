@@ -103,10 +103,44 @@ try {
       assert.ok(!(await e("seen().join()")).includes("dim"));
       await press();
       await until("look()==='dark'");
-      assert.deepEqual(await e("desk.log.map(c=>c.op)"), ["play", "stop"]);
+      assert.deepEqual(await e("desk.log.map(c=>c.op)"), ["play", "pause"]);
       await e("new Promise(done=>setTimeout(done,3300))");
       assert.equal(await e("look()"), "dark", "the start was taken back");
     }
+    // A press on a track that is still loading waits for it in the same way.
+    const stopAll = () =>
+      e("document.querySelector('[data-id=stop-all]').click()");
+    const load = async (decode) => {
+      await e(
+        `desk.decode=${decode};desk.loaded.delete(songs[3].id);__TAURI_INTERNALS__.invoke('desk',{req:{cmd:'control',change:{op:'select',side:0,id:songs[3].id}}})`,
+      );
+      await until(
+        "!first().length&&!!document.querySelector('[data-midi=\"a.sync\"]:disabled')&&!button().disabled",
+      );
+    };
+    for (const taken of [undefined, presses.mouse, stopAll]) {
+      await rest();
+      await load(1900);
+      await presses.mouse();
+      await until("look()==='lit waiting'");
+      if (!taken && !room) await shot("loading");
+      await taken?.();
+      await until("first().length>0");
+      await until(`look()==='${taken ? "dark" : "lit sounds"}'`);
+      await e("new Promise(done=>setTimeout(done,400))");
+      assert.equal(await e("look()"), taken ? "dark" : "lit sounds");
+    }
+    // The desk gives up after two seconds. The button says so, and the next
+    // press is a new start.
+    await rest();
+    await load(3200);
+    await presses.mouse();
+    await until("look()==='lit waiting'");
+    await e("new Promise(done=>setTimeout(done,2250))");
+    assert.equal(await e("look()"), "dark", "no start is waiting any more");
+    await presses.mouse();
+    await until("look()==='lit waiting'");
+    await until("look()==='lit sounds'");
     await rest();
     await e("desk.wait=2000");
     await presses.keyboard();
@@ -162,7 +196,7 @@ try {
   const waiting = await reads();
   assert.ok(waiting > 2 * resting, waiting + " reads, at rest " + resting);
 
-  // Another DJ's start is theirs to take back.
+  // On a deck of another DJ this DJ's start can be taken back too.
   await navigate("library=20&room");
   await until("!!window.button?.()&&!button().disabled");
   await rest();
@@ -170,11 +204,23 @@ try {
     'desk.wait=900;first().owner="dj-2";snap.room.group.settings.open_control=true;snap.token++',
   );
   await until("!button().disabled");
-  await presses.keyboard();
-  await until("look()==='lit waiting'");
-  await presses.keyboard();
-  await until("look()==='lit sounds'");
-  assert.deepEqual(await e("desk.log.map(c=>c.op)"), ["play"]);
+  for (const back of [
+    presses.keyboard,
+    () => e("document.querySelector('[data-id=stop-all]').click()"),
+  ]) {
+    await e("desk.log=[]");
+    await presses.keyboard();
+    await until("look()==='lit waiting'");
+    await back();
+    await until("look()==='dark'");
+    await e("new Promise(done=>setTimeout(done,1300))");
+    assert.equal(await e("look()"), "dark");
+    // Stop all also stops this DJ's own decks.
+    assert.deepEqual(await e("desk.log.map(c=>c.op).filter(op=>op!=='stop')"), [
+      "play",
+      "pause",
+    ]);
+  }
   assert.deepEqual(edge.logs, []);
   console.log(
     "Play shows at once from mouse, keyboard and controller, waits visibly, can be taken back and recovers from a refusal, alone and in a room.",

@@ -1,6 +1,7 @@
 // Four playing decks may not make the window build its layers again on every
-// frame. On a large screen that alone takes half of a 120 Hz frame. A line that
-// moves by its style, or a graph that changes its painted area, brings it back.
+// frame or beat, nor draw its tiles again on every frame. On a large screen that
+// alone takes half of a 120 Hz frame. A line that moves by its style, a graph
+// that is part of the page, or a label that just fits its box brings it back.
 import assert from "node:assert/strict";
 import console from "node:console";
 import process from "node:process";
@@ -39,16 +40,24 @@ try {
     }),
   );
   await call("Tracing.start", {
-    traceConfig: { includedCategories: ["blink", "devtools.timeline"] },
+    traceConfig: {
+      includedCategories: [
+        "blink",
+        "devtools.timeline",
+        "disabled-by-default-devtools.timeline",
+      ],
+    },
   });
   await delay(3000);
   await call("Tracing.end");
   await ended;
   const frames = counts.Layerize;
   const layers = counts["PaintArtifactCompositor::Update"] ?? 0;
-  console.log({ frames, layers });
+  const tiles = counts.RasterTask ?? 0;
+  console.log({ frames, layers, tiles });
   assert.ok(frames > 30, "The window draws");
-  assert.ok(layers < frames / 2, `Layers built in ${layers} of ${frames}`);
+  assert.ok(layers < 15, `Layers built ${layers} times in 3 seconds`);
+  assert.ok(tiles < frames + 60, `${tiles} tiles drawn in ${frames} frames`);
 } finally {
   await dispose();
 }

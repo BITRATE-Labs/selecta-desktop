@@ -129,6 +129,14 @@ impl Coordinator {
                     self.role == Actor::Solo,
                     "Only the room clock can move decks together"
                 );
+                if matches!(press.action, Transport::Stop { .. } | Transport::Unload) {
+                    let board = self.planned();
+                    for &edit in &press.decks {
+                        if press.action.eligible(&board, self.role, edit) {
+                            self.take_back(&board, edit.0);
+                        }
+                    }
+                }
                 let timed = matches!(
                     press.action,
                     Transport::SwapBass {
@@ -176,7 +184,20 @@ impl Coordinator {
             self.faults.scripted || target.is_none(),
             "Scheduling disabled"
         );
-        let m = m.resolve(&self.planned());
+        let board = self.planned();
+        let m = m.resolve(&board);
+        if who == Actor::Solo {
+            let now = self.live.lock().mix.frame;
+            let d = &board.decks[m.side];
+            if matches!(m.op, Op::Pause | Op::ReturnCue) && (d.id, d.rev) == (m.id, m.rev) {
+                self.take_back(&board, m.side);
+            }
+            if m.op == Op::Seek && self.coming(m.side).is_some() {
+                self.early.stop(m.side);
+            } else if self.early.keep(&board, who, m, now) {
+                return Ok(());
+            }
+        }
         ensure!(
             !m.next_beat
                 || target.is_none() && matches!(m.op, Op::Play | Op::Pause | Op::Fader | Op::Low),
@@ -191,6 +212,13 @@ impl Coordinator {
                 seat.happen(who, m)
             }
         })?
+    }
+    /// Whatever would still start this deck does not.
+    fn take_back(&mut self, board: &Board, side: usize) {
+        self.early.stop(side);
+        if !board.decks[side].playing {
+            self.waits.retain(|w| !w.plays(side));
+        }
     }
     /// The decks now, or at the next beat. No sound goes on meanwhile.
     pub(super) fn seated<T>(
@@ -388,6 +416,12 @@ impl Coordinator {
             ready.marks = d.first_grid(self.lib.first_grid(d.id));
             ready.match_gain = self.lib.match_gain(c);
             self.commit(Actor::System, ready, None)?;
+            let now = self.live.lock().mix.frame;
+            for (who, m, _) in self.early.due(&self.planned(), now) {
+                if let Err(e) = self.commit(who, m, None) {
+                    self.notice(e.to_string());
+                }
+            }
         }
         Ok(())
     }

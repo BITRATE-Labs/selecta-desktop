@@ -221,7 +221,8 @@ pub struct Place {
     pub loop_out: f64,
 }
 /// How a performance gesture originated. Independent of the DJ who sent it.
-/// This field is descriptive only and must never affect control permissions.
+/// It never gives control. An assistant's move stays Unknown: what was
+/// approved for a stopped deck must not move one that started since.
 #[derive(
     Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
 )]
@@ -354,7 +355,19 @@ impl Change {
     /// between the two clicks. Play remains an explicit, single-start action.
     pub fn resolve(mut self, board: &Board) -> Self {
         if let Some(d) = board.decks.get(self.side) {
+            if self.op == Op::AlignPoint && self.point_passed(board) {
+                return self;
+            }
             match self.op {
+                // A load can start its deck while the DJ clicks a place on it.
+                // The assistant's start was approved for a stopped deck only.
+                Op::AlignPoint
+                    if d.playing
+                        && self.overview_snap.is_some()
+                        && self.input != InputSource::Unknown =>
+                {
+                    self.overview_snap = Some(OverviewSnap::Playing);
+                }
                 Op::TogglePart if matches!(self.value, 1. | 2. | 4. | 8. | 16.) => {
                     self.op = Op::Parts;
                     self.value = parts::toggle(d.parts, self.value as u8) as f64;
@@ -400,6 +413,48 @@ impl Change {
             }
         }
         self
+    }
+
+    /// The moment to align to can pass, and a deck can stop, while the press
+    /// is on its way. Both leave a place to go to.
+    fn point_passed(&mut self, board: &Board) -> bool {
+        let d = &board.decks[self.side];
+        let Some(point) = self.align else {
+            return false;
+        };
+        let Some(lead) = board.decks.get(point.leader) else {
+            return false;
+        };
+        let (own, their) = (board.base_speed(self.side), board.base_speed(point.leader));
+        if (lead.id, lead.rev) != (point.id, point.rev) || !(own > 0. && their > 0.) {
+            return false;
+        }
+        let late = lead.pos - point.at;
+        let now = self.value + late * own / their;
+        if self.overview_snap.is_none() {
+            // A start can still come in on the same beat.
+            if lead.playing && late > 0. && late <= 2. * HZ * their {
+                self.value = now;
+                self.align = Some(Alignment {
+                    at: lead.pos,
+                    ..point
+                });
+                return true;
+            }
+            return false;
+        }
+        // The DJ clicked a place, and nobody asked for a start.
+        let stopped =
+            !lead.playing || !d.playing && self.overview_snap == Some(OverviewSnap::Playing);
+        if !stopped || self.input == InputSource::Unknown || !(0. ..d.length as f64).contains(&now)
+        {
+            return false;
+        }
+        self.op = Op::Seek;
+        self.value = now;
+        self.align = None;
+        self.overview_snap = None;
+        true
     }
 
     pub fn new(side: usize, op: Op, value: f64) -> Self {
@@ -1068,7 +1123,7 @@ pub struct Prepared {
 pub const BASS_ALPHA: f32 = 0.020727342;
 const TREBLE_ALPHA: f32 = 0.2502384;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Equalizer {
     low: Stereo,
     body: Stereo,
@@ -1180,7 +1235,7 @@ impl Settle {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Voice {
     wet: Equalizer,
     bypass: Equalizer,
@@ -1426,7 +1481,7 @@ impl Voice {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Mixer {
     /// Room moves carry the canonical board on the shared frame axis.
     pub lockstep: bool,
@@ -1480,7 +1535,7 @@ impl Mixer {
     /// Go on as `next`, which mixed the same moves up to the same frame.
     /// Queued moves, the headphones, meters and the local microphone stay.
     /// Returns the mixer this was.
-    pub(crate) fn become_exact(&mut self, mut next: Self) -> Result<Self> {
+    pub fn become_exact(&mut self, mut next: Self) -> Result<Self> {
         ensure!(
             (next.frame, next.seq) == (self.frame, self.seq),
             "The two mixes are at different moves"
@@ -1495,6 +1550,17 @@ impl Mixer {
         std::mem::swap(&mut next.room_mic.next, &mut self.room_mic.next);
         next.room_mic.end = self.room_mic.end;
         Ok(std::mem::replace(self, next))
+    }
+    /// Go on as `next`, which has the moves this mix had not heard of. It
+    /// brings its own queue. What belongs to this computer stays.
+    pub(crate) fn take_over(&mut self, mut next: Self) -> Self {
+        next.kit.take_samples(&mut self.kit);
+        next.phones = self.phones;
+        next.levels = self.levels;
+        std::mem::swap(&mut next.mic, &mut self.mic);
+        // The old mix only fades out. A move left in its queue would hold it.
+        self.pending.clear();
+        std::mem::replace(self, next)
     }
     /// The board as this computer can play it again from a recording. A deck
     /// whose Studio span a listener has not prepared is on Instant.

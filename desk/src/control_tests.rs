@@ -613,6 +613,22 @@ fn the_display_hears_of_a_planned_stop_before_it_happens() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn the_display_outwaits_a_block_of_mixing_but_no_longer() {
+    let core = ready();
+    let mode = core.mode.lock();
+    let live = mode.session().unwrap().live.clone();
+    drop(mode);
+    let mixing = live.lock();
+    assert!(core.motion().is_none(), "Never waits for a stuck mixer");
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| (0..1000).any(|_| core.motion().is_some()));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        drop(mixing);
+        assert!(asked.join().unwrap());
+    });
+}
+
 /// Mouse, menu, keys and controllers all take the smooth way back.
 #[test]
 fn every_tempo_reset_glides_and_a_released_lock_does_not() -> Result<()> {
@@ -627,5 +643,133 @@ fn every_tempo_reset_glides_and_a_released_lock_does_not() -> Result<()> {
         core.control(&host, Change::new(0, op, value).on(&deck))?;
         assert_eq!(host.noted.borrow().last().unwrap().value, sent);
     }
+    Ok(())
+}
+
+#[test]
+fn a_loading_deck_takes_presses_and_ignores_a_hand() -> Result<()> {
+    let core = ready();
+    let host = Host::default();
+    let deck = core.prepared(0)?;
+    let live = core.mode.lock().session()?.live.clone();
+    live.lock().mix.board.decks[0].length = 0;
+    for (op, sent) in [
+        (Op::Play, true),
+        (Op::Lock, true),
+        (Op::Touch, false),
+        (Op::Wheel, false),
+    ] {
+        host.noted.borrow_mut().clear();
+        core.control(&host, Change::new(0, op, 1.).on(&deck))?;
+        assert_eq!(!host.noted.borrow().is_empty(), sent, "{op:?}");
+    }
+    // Not on the track before it.
+    let mut old = deck;
+    old.rev -= 1;
+    assert!(
+        core.control(&host, Change::new(0, Op::Play, 0.).on(&old))
+            .is_err()
+    );
+    Ok(())
+}
+
+/// Deck 1 with a chosen track whose audio comes with the returned step.
+fn loading() -> Result<(Core, Deck, impl Fn(&Core) -> Result<Deck>)> {
+    let core = ready();
+    let id = Id([4; 32]);
+    let entry = |n: u8| Entry {
+        id: Id([n; 32]),
+        path: format!("{n}.wav").into(),
+        title: format!("Track {n}"),
+        artist: String::new(),
+        key: String::new(),
+        marks: Marks::default(),
+        tagged: true,
+        has_grid: false,
+        meta: Default::default(),
+    };
+    for n in [4, 5] {
+        core.lib.entries.write().insert(Id([n; 32]), entry(n));
+    }
+    let deck = choose(&core, id)?;
+    let arrive = |core: &Core| {
+        for n in [4, 5] {
+            let audio = vec![[0.1; 2]; 480_000];
+            core.lib.remember(Arc::new(Clip::new(Id([n; 32]), audio)));
+        }
+        step(core, 30)
+    };
+    Ok((core, deck, arrive))
+}
+fn choose(core: &Core, id: Id) -> Result<Deck> {
+    let m = json!({"op":"select","side":0,"id":id});
+    core.control(&Host::default(), serde_json::from_value(m)?)?;
+    let d = step(core, 1)?;
+    assert!(d.id == id && !d.ready());
+    Ok(d)
+}
+fn step(core: &Core, blocks: usize) -> Result<Deck> {
+    let mode = core.mode.lock();
+    let s = mode.session()?;
+    for _ in 0..blocks {
+        s.pump();
+        s.live.lock().render(&mut [Output::default(); 480]);
+    }
+    s.pump();
+    Ok(s.planned().decks[0])
+}
+
+#[test]
+fn a_start_on_a_loading_deck_is_taken_back_for_good() -> Result<()> {
+    let page = |core: &Core, op: &str, d: &Deck| {
+        let m = json!({"op":op,"side":0,"value":0,"id":d.id,"rev":d.rev,"next_beat":false});
+        core.control(&Host::default(), serde_json::from_value(m)?)
+    };
+    let stop = |core: &Core, d: &Deck, unload: bool| {
+        let v = json!({"decks":[[0, d.id, d.rev]],"sampler":false,"unload":unload});
+        core.stop_all(&Host::default(), &v)
+    };
+    type Way<'a> = &'a dyn Fn(&Core, &Deck) -> Result<()>;
+    let ways: [(&str, Way); 6] = [
+        ("nothing", &|_, _| Ok(())),
+        ("second press", &|core, d| page(core, "pause", d)),
+        ("stop all", &|core, d| stop(core, d, false)),
+        ("unload", &|core, d| stop(core, d, true)),
+        ("another track", &|core, _| {
+            choose(core, Id([5; 32])).map(drop)
+        }),
+        ("a place", &|core, d| page(core, "seek", d)),
+    ];
+    for (name, way) in ways {
+        let (core, d, arrive) = loading()?;
+        page(&core, "play", &d)?;
+        assert!(core.starting(0, &d), "{name}");
+        step(&core, 1)?;
+        way(&core, &d)?;
+        let d = step(&core, 1)?;
+        assert_eq!(core.starting(0, &d), name == "nothing", "{name}");
+        let d = arrive(&core)?;
+        assert_eq!(d.ready(), name != "unload", "{name}");
+        assert_eq!(d.playing, name == "nothing", "{name}");
+        assert_eq!(d.starts, u32::from(d.playing), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_deck_whose_track_failed_says_why_and_keeps_no_press() -> Result<()> {
+    let (core, d, _) = loading()?;
+    core.mode
+        .lock()
+        .session()?
+        .refuse(d.id, "No such file".into());
+    step(&core, 1)?;
+    for op in [Op::Play, Op::CueOn] {
+        let refused = core
+            .control(&Host::default(), Change::new(0, op, 0.).on(&d))
+            .unwrap_err();
+        assert!(refused.to_string().contains("No such file"), "{refused}");
+    }
+    assert!(!core.starting(0, &d));
     Ok(())
 }

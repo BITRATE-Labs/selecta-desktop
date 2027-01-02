@@ -873,21 +873,26 @@ export function prefRows(layout: Layout, view: View, preset: Preset) {
     row("mode", { type: "choice", values: views }, view),
     row("preset", { type: "choice", values: chosenPresets }, preset),
     ...layoutKeys.map((k) => row(k, layoutRule(k), layout[k])),
-    ...(["record.minimumBars", "record.review"] as const).map((key) => {
+    ...recordingKeys.map((key) => {
       const listed = rules[key];
       return {
         key,
         label: listed.label,
         section: "recording",
         level: "full" as const,
-        ...(key === "record.review"
-          ? { type: "bool" }
-          : { type: "number", min: listed.min, max: listed.max }),
+        ...(key === "record.minimumBars"
+          ? { type: "number", min: listed.min, max: listed.max }
+          : { type: "bool" }),
         value: getSetting(key),
       };
     }),
   ];
 }
+const recordingKeys = [
+  "record.minimumBars",
+  "record.repeats",
+  "record.review",
+] as const;
 /** Checks every value first; throws naming the first that does not fit. */
 export function checkPrefs(values: Record<string, unknown>) {
   const out: {
@@ -900,7 +905,7 @@ export function checkPrefs(values: Record<string, unknown>) {
     recording: {},
   };
   for (const [name, v] of Object.entries(values)) {
-    if (name === "record.minimumBars" || name === "record.review") {
+    if (recordingKeys.some((k) => k === name)) {
       if (!accepts(name, v))
         throw Error(name + " does not fit. See GET /settings");
       out.recording[name] = v;

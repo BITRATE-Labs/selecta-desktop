@@ -2,6 +2,7 @@
 //! Snapshot a board before checking its controls. The session takes its own
 //! locks when queuing requests, so release the pad and status guards first.
 use super::*;
+use selecta_room::{DeckPress, Transport};
 
 impl Core {
     pub fn submit_control(
@@ -17,7 +18,9 @@ impl Core {
         follow_channel(s, &mut m);
         check_access(host, s, &m, approval)?;
         self.link_layers(host, s, &mut m)?;
-        check_playback(host, s, &m)?;
+        if !check_playback(host, s, &m)? {
+            return Ok(());
+        }
         m.solo_fader = self.allow_fader_lift(host, s, &m);
         if self.keep_listener_press(s, m) {
             return Ok(());
@@ -28,11 +31,62 @@ impl Core {
             self.request_deck_setting(s, m)?;
         } else if m.op == Op::Select {
             request_track(s, &mut m, approval)?;
+        } else if m.op == Op::Pause && silent(s, &m) {
+            // Nothing to stop yet but a start that waits. Every room clock
+            // ends that one with Stop, and at once.
+            let partner = m.partner.map(|p| (m.partner_side(), p.id, p.rev));
+            s.transport(DeckPress {
+                action: Transport::Stop { sampler: false },
+                decks: std::iter::once((m.side, m.id, m.rev))
+                    .chain(partner)
+                    .collect(),
+                input: m.input,
+            })?;
         } else {
             s.request(m)?;
         }
+        self.remember_start(s, &m);
         host.noted(&m);
         Ok(())
+    }
+
+    /// Remember a Play until its deck starts or something else is asked of it.
+    pub(super) fn remember_start(&self, s: &Session, m: &Change) {
+        let (until, board) = {
+            let mix = &s.live.lock().mix;
+            (mix.frame + 2 * u64::from(RATE), mix.forecast().2)
+        };
+        let partner = m.partner.map(|_| m.partner_side());
+        for i in std::iter::once(m.side).chain(partner) {
+            let d = &board.decks[i];
+            match m.op {
+                Op::Play if !d.playing && can_control(&s.status.lock(), d) => {
+                    self.plays.lock()[i] = (d.id, d.rev, d.starts, until);
+                }
+                Op::Pause
+                | Op::CueOn
+                | Op::ReturnCue
+                | Op::Seek
+                | Op::Jump
+                | Op::BeatJump
+                | Op::CueLoop
+                | Op::Unload => self.plays.lock()[i] = Default::default(),
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether this deck still waits for its Play: a second press on the
+    /// button takes it back.
+    pub fn starting(&self, i: usize, d: &Deck) -> bool {
+        let (id, rev, starts, until) = self.plays.lock()[i];
+        d.id != Id::default()
+            && (d.id, d.rev, d.starts) == (id, rev, starts)
+            && self
+                .mode
+                .lock()
+                .session()
+                .is_ok_and(|s| s.live.lock().mix.frame < until)
     }
 
     // Decided here for every way to load or start: mouse, keys, controller,
@@ -240,7 +294,10 @@ impl Core {
         // Don't remember a stale press or a gesture on somebody else's deck.
         let mut planned = s.planned();
         let status = s.status.lock();
-        if status.shared_control() {
+        let d = &planned.decks[m.side];
+        if !d.ready() && d.id != Id::default() && (d.id, d.rev) == (m.id, m.rev) {
+            // It waits for the track.
+        } else if status.shared_control() {
             planned.apply_shared(status.role, m)?;
         } else {
             planned.apply(status.role, m)?;
@@ -318,7 +375,24 @@ fn check_access(
     Ok(())
 }
 
-fn check_playback(host: &dyn Platform, s: &Session, m: &Change) -> Result<()> {
+/// Whether these decks of this DJ stand still.
+fn silent(s: &Session, m: &Change) -> bool {
+    let role = s.status.lock().role;
+    let (now, planned) = boards(s);
+    let partner = m.partner.map(|_| m.partner_side());
+    std::iter::once(m.side)
+        .chain(partner)
+        .all(|i| !now.decks[i].playing && planned.decks[i].owner == Some(role))
+}
+
+/// What sounds, and what it will be once every accepted move has happened.
+fn boards(s: &Session) -> (Board, Board) {
+    let mix = &s.live.lock().mix;
+    (mix.board, mix.forecast().2)
+}
+
+/// Whether there is anything to do.
+fn check_playback(host: &dyn Platform, s: &Session, m: &Change) -> Result<bool> {
     if !matches!(
         m.op,
         Op::Play
@@ -336,24 +410,49 @@ fn check_playback(host: &dyn Platform, s: &Session, m: &Change) -> Result<()> {
             | Op::ScrubTo
             | Op::Touch
     ) {
-        return Ok(());
+        return Ok(true);
     }
     ensure!(
         !host.checking(m.side) && (m.partner.is_none() || !host.checking(m.partner_side())),
         "Checking the selected file. Press again when it is ready."
     );
-    let sounding = s.live.lock().mix.board;
-    let current = sounding.decks[m.side];
+    let (sounding, planned) = boards(s);
+    // A room plans a load a moment before it is here.
+    let current = [planned, sounding]
+        .map(|b| b.decks[m.side])
+        .into_iter()
+        .find(|d| (d.id, d.rev) == (m.id, m.rev))
+        .unwrap_or_default();
     check_partner(host, &sounding, m)?;
+    // No record to hold.
+    if !current.ready() && matches!(m.op, Op::Wheel | Op::Scrub | Op::ScrubTo | Op::Touch) {
+        return Ok(false);
+    }
+    // A loading deck keeps the press until its track is there.
     ensure!(
-        (current.ready()
-            || (m.op == Op::Seek && !current.playing && s.status.lock().group.is_some()))
-            && current.rev == m.rev
-            && current.id == m.id,
+        current.id != Id::default(),
         "Edit not ready. Press again once loaded"
     );
+    if !current.ready()
+        && let Some(why) = load_error(s, m)
+    {
+        bail!(why)
+    }
     ensure!(host.running(), "Open a working audio output first");
-    Ok(())
+    Ok(true)
+}
+
+/// Why this load will never be ready.
+fn load_error(s: &Session, m: &Change) -> Option<String> {
+    let status = s.status.lock();
+    if let Some((id, rev, why)) = &status.loading_error[m.side]
+        && (*id, *rev) == (m.id, m.rev)
+    {
+        return Some(why.clone());
+    }
+    let load = status.group.as_ref()?.decks[m.side].as_ref()?;
+    (load.failed && load.card.id == m.id)
+        .then(|| "Track unavailable. Try another copy or reload it.".into())
 }
 
 fn check_partner(host: &dyn Platform, sounding: &Board, m: &Change) -> Result<()> {

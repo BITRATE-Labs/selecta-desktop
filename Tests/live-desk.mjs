@@ -34,6 +34,9 @@ export const live =
     if(desk.refuse==="later"){if(current())timers.delete(side);snap.room={...snap.room,notice:snap.room.notice+1,message:"Refused"};return;}
     // The room does not say that it waits for a beat. A desk alone knows.
     if(shared)await after(desk.wait);
+    // A press on a loading track waits for it.
+    const soon=performance.now()+2000;
+    while(!decks[side].length&&current()){if(performance.now()>soon){timers.delete(side);return;}await after(5);}
     if(!current())return;
     planned.set(side,playing);
     if(shared&&!playing){advance();stops.set(side,at+desk.lead*48);}

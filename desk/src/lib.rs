@@ -384,6 +384,9 @@ pub struct Core {
     pub practice_ids: Vec<Id>,
     /// What a listener pressed. The window asks to join, then sends it again.
     pub press: Mutex<Option<Change>>,
+    /// The last Play on each deck that stood still: its load, its starts
+    /// before, and the frame by which it starts or never does.
+    plays: Mutex<[(Id, u64, u32, u64); DECKS]>,
 }
 
 fn can_control(status: &Status, d: &Deck) -> bool {
@@ -472,6 +475,7 @@ impl Core {
             demo_ids,
             practice_ids,
             press: Mutex::default(),
+            plays: Mutex::default(),
         }
     }
     pub fn deck_setting(&self, v: &Value) -> Result<()> {

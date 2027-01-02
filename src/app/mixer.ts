@@ -1,5 +1,5 @@
 import { blocked } from "../control-choices";
-import { pressAll } from "../play-press";
+import { pressAll, pressOn, pressPlay } from "../play-press";
 import { useAutoMix } from "../use-auto-mix";
 import {
   sides,
@@ -82,13 +82,18 @@ export function mixerCommands(
   function stopAll(unload = false) {
     if (!s || s.review) return;
     cancelStarts(unload);
-    const b = s.view.board;
+    // Also a track chosen a moment ago, which a room only plans yet.
+    const b = s.plan ?? s.view.board;
     if (autoMix.on) autoMix.toggle();
     const sampler = !unload && !!b.sampler?.mask;
     const decks = sides.flatMap((side) => {
-      const { id, owner, length, rev } = b.decks[side];
-      if (id === blank || owner !== s.room?.role || (!unload && !length))
+      const { id, owner, rev } = b.decks[side];
+      if (id === blank) return [];
+      if (owner !== s.room?.role) {
+        // Another DJ's deck plays on. This DJ's start on it does not come.
+        if (pressOn(side)?.playing) pressPlay(s, side, false);
         return [];
+      }
       return [[side, id, rev]];
     });
     if (!decks.length && !sampler) return;

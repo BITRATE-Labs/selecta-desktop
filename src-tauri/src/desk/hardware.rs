@@ -6,6 +6,8 @@ mod holds;
 mod local;
 mod pads;
 mod panel;
+#[cfg(test)]
+mod start_tests;
 use std::time::{Duration, Instant};
 const PREVIEW: u8 = 1;
 const TOUCH: u8 = 2;
@@ -390,6 +392,16 @@ fn a_listeners_press_waits_for_the_window_and_a_knob_does_not() {
         assert_eq!(midi(name, value, true), Value::Null, "{name}");
     }
     assert!(!deck().playing && !deck().holding);
+    // Slip reverse on a stopped deck: nothing to do, and no complaint.
+    room(Access::Owner, true);
+    midi("reverse", 1., true);
+    midi("reverse", 0., false);
+    let trim = json!({"op":"trim","side":0,"id":id,"rev":deck().rev,"value":0.5});
+    desk.dispatch(json!({"cmd":"control","change":trim}))
+        .unwrap();
+    until("the trim did not land", &|| deck().trim == 0.5);
+    assert_eq!(status.lock().notice, 0);
+    room(Access::Listener, false);
     // Asking to join gives no right to a deck that another DJ holds.
     owner(Some(Actor::Dj(2)));
     assert_eq!(midi("play", 1., true), Value::Null);
@@ -757,7 +769,7 @@ impl Desk {
                     .mark_soon(&serde_json::json!({"side":i,"id":d.id,"rev":d.rev,"marks":marks}));
             }
             "play" => (
-                if d.playing && !d.holding {
+                if d.playing && !d.holding || self.starting(i, &d) {
                     Op::Pause
                 } else {
                     Op::Play
@@ -824,6 +836,8 @@ impl Desk {
             ),
             "beatwheel" => (Op::BeatJump, x),
             "slip" => (Op::Slip, if d.jog.slip { 0. } else { 1. }),
+            // Nothing turns around on a stopped or held record.
+            "reverse" if g.down && (!d.playing || d.jog.touch) => return Ok(()),
             "reverse" => (Op::Reverse, if g.down { 1. } else { 0. }),
             // An FLX10 position dump includes pitch for all four layers.
             // An empty deck has no transport to change.
