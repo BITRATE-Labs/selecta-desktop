@@ -7,6 +7,8 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
+import { fitCanvas } from "./fit-canvas";
+import { useDeskScheme } from "./theme-session";
 import { send, HZ, type EqPoint, type Frame } from "./api";
 export const basePoints: EqPoint[] = [
   63, 125, 250, 500, 1000, 2000, 4000, 8000,
@@ -52,6 +54,36 @@ function trace(height: (i: number) => number) {
   }
   path += " Q295 " + height(29).toFixed(2) + " 300 " + height(29).toFixed(2);
   return path;
+}
+/** A canvas, because a new path in the page makes the window paint again all
+ *  that shares a tile with it, as wide as the window. */
+function drawCurve(
+  canvas: HTMLCanvasElement,
+  accent: string,
+  [path, up, down]: string[],
+) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !path) return;
+  const { width, height } = canvas;
+  const scaled = (d: string) => {
+    const out = new Path2D();
+    out.addPath(new Path2D(d), { a: width / 300, d: height / 100 });
+    return out;
+  };
+  ctx.clearRect(0, 0, width, height);
+  ctx.globalAlpha = 0.14;
+  ctx.fillStyle = accent;
+  ctx.fill(scaled(path + " V100 H0 Z"));
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 1.6 * devicePixelRatio;
+  const line = (d: string, color: string) => {
+    ctx.strokeStyle = color;
+    ctx.stroke(scaled(d));
+  };
+  if (up) {
+    line(down, "#ffb260");
+    line(up, accent);
+  } else line(path, accent);
 }
 const busName = {
   master: "Master",
@@ -149,8 +181,7 @@ function runSpectrum(bus: Bus, targets: Set<Target>) {
   }
   function paint(now: number) {
     const dt = Math.max(0, now - last);
-    // The graph needs no more than 60 frames a second, and each one makes the
-    // window paint.
+    // The graph needs no more than 60 frames a second.
     if (dt < 12) {
       frame = requestAnimationFrame(paint);
       return;
@@ -232,15 +263,17 @@ const SpectrumPlot = memo(function SpectrumPlot({
   const area = useRef<HTMLDivElement>(null);
   const peak = useRef<HTMLOutputElement>(null);
   const rms = useRef<HTMLOutputElement>(null);
-  const higher = useRef<SVGPathElement>(null),
-    lower = useRef<SVGPathElement>(null);
-  const line = useRef<SVGPathElement>(null);
-  const fill = useRef<SVGPathElement>(null);
+  const curve = useRef<HTMLCanvasElement>(null);
+  // The canvas takes its colour from the page, so a new palette draws again.
+  const { tone, chosen } = useDeskScheme();
   useEffect(() => {
     const bins = area.current!.querySelectorAll("i");
     let previous: typeof quiet | undefined;
-    let base = "";
-    return subscribe(bus, {
+    let drawn = ["", "", ""];
+    const canvas = curve.current!;
+    const { color } = getComputedStyle(canvas);
+    const unfit = fitCanvas(canvas, () => drawCurve(canvas, color, drawn));
+    const leave = subscribe(bus, {
       // Update the readouts on the bus clock alongside the paths. Neither
       // plot needs a React render for a new level or a changing hover hint.
       display(next) {
@@ -256,19 +289,17 @@ const SpectrumPlot = memo(function SpectrumPlot({
         previous = next;
       },
       dynamics: () => latest.current,
-      draw(path, up, down) {
-        if (path !== base) {
-          line.current?.setAttribute("d", path);
-          fill.current?.setAttribute("d", path + " V100 H0 Z");
-          base = path;
-        }
-        if (higher.current && higher.current.getAttribute("d") !== up)
-          higher.current.setAttribute("d", up);
-        if (lower.current && lower.current.getAttribute("d") !== down)
-          lower.current.setAttribute("d", down);
+      draw(...next) {
+        if (next.every((path, i) => path === drawn[i])) return;
+        drawn = next;
+        drawCurve(canvas, color, drawn);
       },
     });
-  }, [bus, compact, latest]);
+    return () => {
+      leave();
+      unfit();
+    };
+  }, [bus, compact, latest, tone, chosen]);
   function caption() {
     return (
       <figcaption>
@@ -308,38 +339,7 @@ const SpectrumPlot = memo(function SpectrumPlot({
         role="img"
         aria-label="Output power by one-third octave from 20 Hz to 20 kHz"
       >
-        <svg
-          viewBox="0 0 300 100"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          {/* Fills the box, so that a new curve never changes the painted area.
-              That would make the window build its layers again. */}
-          <rect width="300" height="100" fill="#0000" />
-          <path ref={fill} fill="currentColor" fillOpacity=".14" />
-          <path
-            ref={line}
-            opacity={dynamics ? 0 : 1}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            vectorEffect="non-scaling-stroke"
-          />
-          {dynamics && (
-            <g fill="none" strokeWidth="1.6">
-              <path
-                ref={lower}
-                stroke="#ffb260"
-                vectorEffect="non-scaling-stroke"
-              />
-              <path
-                ref={higher}
-                stroke="currentColor"
-                vectorEffect="non-scaling-stroke"
-              />
-            </g>
-          )}
-        </svg>
+        <canvas ref={curve} aria-hidden="true" />
         {quiet.hints.map((hint, i) => (
           <i key={i} data-hint={hint} />
         ))}

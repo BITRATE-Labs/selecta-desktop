@@ -170,11 +170,13 @@ fn serve(mut stream: TcpStream, shared: &Shared, desk: &Weak<Desk>) -> Result<()
     } else {
         format!("{status} {}", body["error"].as_str().unwrap_or_default())
     };
-    // Never log a search or track id. Repeated identical reads log once.
+    // Never log a search or track id. Repeated identical reads of one endpoint
+    // log once.
     let endpoint = rest.split(['?', '/']).next().unwrap_or_default();
     let text = format!("agent {} /{endpoint}: {summary} -> {result}", req.method);
-    if req.method == "GET" && status == 200 {
-        crate::logs::changed("agent-read", &text);
+    let read = req.method == "GET" || endpoint == "do" && only_reads(&req.body);
+    if read && status == 200 {
+        crate::logs::changed(&format!("agent-read {} {endpoint}", req.method), &text);
     } else {
         crate::logs::line(&text);
     }
