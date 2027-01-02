@@ -499,7 +499,6 @@ function originalTempo(state: DeckState) {
     <button
       className="bare originalBpm"
       data-id={"tempo-reset" + i}
-      data-midi={cssSide(i) + ".reset"}
       data-shown={shown || undefined}
       disabled={readOnly || !shown}
       aria-label={

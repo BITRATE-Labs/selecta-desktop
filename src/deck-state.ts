@@ -123,7 +123,7 @@ function tempoReading({ s, i }: StripProps, d: Deck, known: boolean) {
 // Each strip uses one snapshot for the deck, its controls and the revision
 // sent by a gesture. Keep the original props and audio data by reference.
 export function deckState(props: StripProps) {
-  const { s, i, layout, stacked, quant } = props;
+  const { s, i, layout, stacked } = props;
   const d = s.view.board.decks[i];
   const ready = !!d.length;
   const { mine, locked, interruption, readOnly, noStart } = controls(
@@ -158,7 +158,7 @@ export function deckState(props: StripProps) {
     // The button follows the press, the rest of the deck the sound.
     lit: plays && !interruption,
     awaited: plays !== d.playing,
-    pressPlay: () => pressPlay(s, i, quant),
+    pressPlay: () => pressPlay(s, i),
     pending,
     ...progress,
     noWave: stacked || !layout.detail,

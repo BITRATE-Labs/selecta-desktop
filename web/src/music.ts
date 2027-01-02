@@ -13,6 +13,7 @@ import { lazy } from "react";
 import { virtualDJ } from "./virtualdj.ts";
 import type { Snapshot as VirtualSnapshot } from "./virtualdj-data.ts";
 import type { Song } from "../../src/api";
+import type { Names } from "../../src/friend-vault";
 import { periodicCheck } from "../../src/activity";
 import { coverCache } from "./cover";
 import { TemporaryFiles, type Source } from "./temporary-files";
@@ -237,16 +238,21 @@ let loading = 0;
 export const preparingMusic = () => loading > 0;
 // The id belongs to this one load, never a path or an available browser
 // file. Do not register a borrowed copy with the library or the cover cache.
-export function playBorrowed(file: File, side: number, check: () => void) {
-  return foreground(prepareBorrowed(file, side, check));
+export function playBorrowed(...load: Parameters<typeof prepareBorrowed>) {
+  return foreground(prepareBorrowed(...load));
 }
-async function prepareBorrowed(file: File, side: number, check: () => void) {
+async function prepareBorrowed(
+  file: File,
+  side: number,
+  check: () => void,
+  { title, artist }: Names,
+) {
   const row = (await job({ kind: "scan", file, name: file.name })).info as Row;
   check();
   const done = await job({ kind: "decode", file, row: JSON.stringify(row) });
   check();
   done.info.analysis = {
-    borrowed: row,
+    borrowed: { ...row, title, artist },
     side,
     analysis: done.info.analysis ?? null,
   };

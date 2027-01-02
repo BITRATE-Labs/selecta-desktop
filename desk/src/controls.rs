@@ -18,6 +18,11 @@ impl Core {
         check_access(host, s, &m, approval)?;
         self.link_layers(host, s, &mut m)?;
         check_playback(host, s, &m)?;
+        let quantize = m.input != InputSource::Unknown
+            && (m.op == Op::Play || m.hot_cue)
+            && self.pads.lock().quant[m.side]
+            && s.planned().asks_beat(m.side);
+        m.next_beat |= m.op == Op::Play && quantize;
         m.solo_fader = self.allow_fader_lift(host, s, &m);
         if self.keep_listener_press(s, m) {
             return Ok(());
@@ -28,6 +33,20 @@ impl Core {
             self.request_deck_setting(s, m)?;
         } else if m.op == Op::Select {
             request_track(s, &mut m, approval)?;
+        } else if starts_deck(s, &m, quantize) {
+            // A jump and a start, so that it meets the beat as Play does.
+            let jump = Change {
+                hot_cue: false,
+                ..m
+            };
+            s.request(jump)?;
+            s.request(Change {
+                op: Op::Play,
+                value: 0.,
+                loop_end: None,
+                next_beat: quantize,
+                ..jump
+            })?;
         } else {
             s.request(m)?;
         }
@@ -121,7 +140,7 @@ impl Core {
     }
 
     fn prepare_load(&self, host: &dyn Platform, s: &Session, m: &mut Change) -> Result<()> {
-        self.selection_marks(s, m)?;
+        self.selection_marks(m)?;
         if let Some(before) = m.smart_before {
             self.check_smart_load(s, m, before)?;
         }
@@ -141,17 +160,9 @@ impl Core {
         Ok(())
     }
 
-    fn selection_marks(&self, session: &Session, m: &mut Change) -> Result<()> {
+    fn selection_marks(&self, m: &mut Change) -> Result<()> {
         // Browser rows can be one library refresh behind. Prefer an explicit grid.
-        let entry = if let Some(entry) = self.lib.borrowed_entry(m.side, m.id) {
-            ensure!(
-                session.status.lock().role == Actor::Solo,
-                "Friend playback is for solo decks"
-            );
-            entry
-        } else {
-            self.lib.lookup(m.id)?
-        };
+        let entry = self.lib.loadable(m.id)?;
         let marks = m.marks.get_or_insert(entry.marks);
         // A selection made before analysis may still have the default grid.
         if marks.bpm == Marks::default().bpm && marks.grid == 0. && entry.gridded() {
@@ -228,8 +239,16 @@ impl Core {
             output: self.preferences.get().output,
             ..Default::default()
         };
-        personal.apply(Actor::Solo, m)?;
-        s.request(m)?;
+        let rest = MasterBus::RESET.map(|(op, value)| Change { op, value, ..m });
+        let rest = if m.op == Op::ResetOutput {
+            &rest[..]
+        } else {
+            &[]
+        };
+        for &m in [m].iter().chain(rest) {
+            personal.apply(Actor::Solo, m)?;
+            s.request(m)?;
+        }
         if remember {
             self.preferences.output(personal.output);
         }
@@ -249,6 +268,14 @@ impl Core {
         s.request(m)?;
         self.preferences.record(m);
         Ok(())
+    }
+}
+
+/// A hot cue on a stopped deck, with a beat to meet.
+fn starts_deck(s: &Session, m: &Change, quantize: bool) -> bool {
+    m.hot_cue && {
+        let d = s.planned().decks[m.side];
+        !d.playing && (quantize || d.follows(m.side))
     }
 }
 

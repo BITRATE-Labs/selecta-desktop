@@ -182,8 +182,9 @@ impl Coordinator {
                 || target.is_none() && matches!(m.op, Op::Play | Op::Pause | Op::Fader | Op::Low),
             "Only transport and mixer buttons can snap to the beat"
         );
-        let timed =
-            (target.is_none() && (m.next_beat || m.hot_cue || m.op == Op::Play)).then_some(&m);
+        let timed = (target.is_none()
+            && (m.next_beat || m.hot_cue || matches!(m.op, Op::Play | Op::Seek)))
+        .then_some(&m);
         self.seated(timed, target, |seat| {
             if seat.desk.role == Actor::Solo && who != Actor::System {
                 seat.press(who, m)
@@ -285,18 +286,13 @@ impl Coordinator {
             return Ok(());
         }
         if self.role == Actor::Solo
-            && let Some(clip) = self.lib.take_borrowed(i, d.id)
-        {
-            return self.completed_side(i, d, Ok(clip));
-        }
-        if self.role == Actor::Solo
             && let Some(track) = self.lib.arriving(d.id)
         {
             // Ready once the audio around its start is here. See `stream`.
             self.local[i] = Some(track.clip.clone());
             return Ok(());
         }
-        if self.lib.lookup(d.id).is_err() {
+        if self.lib.loadable(d.id).is_err() {
             if self.role != Actor::Solo {
                 self.send(Wire::Ready {
                     side: i,

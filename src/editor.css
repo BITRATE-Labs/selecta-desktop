@@ -279,13 +279,10 @@ dialog .markerForm input:not([type="checkbox"]) {
   font-size: 1.1em;
   font-weight: 650;
 }
-.markerTitle i {
+.markerTitle .cueSign {
   position: absolute;
-  left: 9px;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
+  left: 6px;
+  top: calc(50% - 10px);
 }
 dialog .markerForm .markerTitle input {
   padding-left: 32px;
@@ -340,6 +337,10 @@ dialog
   :is(.markerInk, .markerIcons)
   button:is(:hover, [aria-pressed="true"]) {
   border-color: #d4e4f7;
+}
+dialog .markerForm .markerIcons button {
+  min-width: 26px;
+  font-size: 15px;
 }
 .markerInk i {
   width: 22px;
@@ -639,7 +640,6 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   background: currentColor;
   clip-path: polygon(0 0, 100% 0, 50% 100%);
 }
-.editorPin.hot::before,
 .editorPin.start::before,
 .editorNeedle::after {
   top: auto;
@@ -779,6 +779,20 @@ dialog .editorPrecision .exactPosition input[type="number"] {
   color: #09121b;
   overflow: hidden;
 }
+.cueSign {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  font:
+    700 15px/1 "Segoe UI",
+    sans-serif;
+}
+:is(.editorShow, .markerTitle) .cueSign {
+  width: 20px;
+  height: 20px;
+  border-radius: 2px;
+}
 .editorTag svg {
   flex: none;
 }
@@ -808,20 +822,18 @@ dialog .editorPrecision .exactPosition input[type="number"] {
   inset: 0 auto 0 -5px;
   width: 9px;
 }
-.editorStrip .sectionPin[data-phase="start"] strong {
-  margin-left: 10px;
-}
 .editorStrip .sectionBass {
   top: auto;
   height: 10px;
   width: 2px;
   pointer-events: auto;
 }
+/* Above the time of a new marker and the deck's position. */
 .sectionPin strong {
-  width: max-content;
-  margin-left: 7px;
+  position: absolute;
+  bottom: 24px;
+  left: 7px;
   pointer-events: none;
-  display: block;
   padding: 2px 5px;
   font-size: 0.85em;
   white-space: nowrap;

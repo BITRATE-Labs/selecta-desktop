@@ -1,4 +1,5 @@
 import { useBarFit } from "./fit-bar";
+import { FriendsButton } from "./friends-pane";
 import { browserMusic } from "./browser-music";
 import { MonitorPicker } from "./desk-monitor";
 import { InstallStatus } from "./build-status";
@@ -100,6 +101,7 @@ function LibraryControls({
           </button>
         )}
       </div>
+      {!browserMusic.selectaFiles && <FriendsButton />}
       {browsing && !cloudOpen && (
         <div className="libraryLayoutSlot" ref={setLayoutSlot} />
       )}
@@ -281,7 +283,8 @@ function Autoplay({ s, autoMix }: { s: Snapshot; autoMix: boolean }) {
   const enabled = useSetting("load.practicePlay");
   const performance = useSetting("record.performance");
   const reason = autoplayBlock(s, performance, autoMix);
-  const active = enabled && !reason;
+  const smart = s.deck_settings.smart_load;
+  const active = enabled && smart && !reason;
   return (
     <button
       type="button"
@@ -291,9 +294,14 @@ function Autoplay({ s, autoMix }: { s: Snapshot; autoMix: boolean }) {
       aria-pressed={active}
       disabled={!!reason}
       data-hint={
-        reason ?? "Double-click to start a track when nothing is playing"
+        reason ??
+        "Double-click to start a track when nothing is playing" +
+          (smart ? "" : " · Turns on Smart deck loading")
       }
-      onClick={() => setSetting("load.practicePlay", !enabled)}
+      onClick={() => {
+        setSetting("load.practicePlay", !active);
+        if (!smart) issue("deck_setting", { setting: "smart_load", on: true });
+      }}
     >
       Autoplay
       <span aria-hidden="true">{active ? "On" : "Off"}</span>

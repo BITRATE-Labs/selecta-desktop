@@ -93,6 +93,7 @@ impl Plan {
 // One complex transform encodes both stereo channels. The symmetric gain in
 // each bin retains their relative phase. The instrument estimate is the exact
 // residual in the time domain, including the bass and wide stereo material.
+#[derive(Clone)]
 struct Spectrum {
     number: i64,
     bins: Vec<C>,
@@ -184,6 +185,7 @@ impl Estimate {
         }
     }
 }
+#[derive(Clone)]
 struct Tile {
     number: i64,
     data: Vec<Estimate>,
@@ -197,6 +199,7 @@ impl Default for Tile {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Reader {
     plan: &'static Plan,
     pub(super) detail: Option<detail::Span>,

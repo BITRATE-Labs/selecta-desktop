@@ -48,7 +48,6 @@ import {
   useSync,
 } from "./selecta-sync";
 import { PlaylistSave } from "./selecta-save";
-import { FriendsPanel } from "./selecta-people";
 import { PlaylistReview } from "./selecta-review";
 import { AccountTabs, PlaylistNav, type Tab } from "./selecta-navigation";
 import { AllowRest } from "./selecta-allow";
@@ -161,9 +160,11 @@ export function Selecta({
   openPlaylist: (key: string) => void;
 }) {
   const selection = useAccountSelection((request) => {
-    if (!request.vault || kind === "vault") return;
     if (job && !["browse", "search", "match"].includes(job)) return;
-    showPanel("vault");
+    if (request.friend) {
+      stop();
+      browse("shared", false, undefined, request.friend);
+    } else if (request.vault && kind !== "vault") showPanel();
   });
   const [reviewWhole, review] = useState(!!selection?.whole);
   const [keep, chooseKeep] = useState<Keep | undefined>(selection?.keep);
@@ -177,11 +178,7 @@ export function Selecta({
   const [page, setPage] = useState<Page>();
   const [friend, showFriend] = useState<Person>();
   const [kind, choose] = useState<Tab | undefined>(
-    keep || selection?.vault
-      ? "vault"
-      : selection?.friends
-        ? "friends"
-        : undefined,
+    keep || selection?.vault ? "vault" : undefined,
   );
   const syncing = useSync();
   const cloud = useVault();
@@ -239,6 +236,8 @@ export function Selecta({
     const key = selection?.playlistKey;
     const source = key && catalog?.selecta_links?.[key]?.source;
     if (source) open(source);
+    else if (selection?.friend)
+      browse("shared", false, undefined, selection.friend);
     else browse("owned");
   });
   const finished = useRef<() => void>(() => {});
@@ -317,7 +316,7 @@ export function Selecta({
       })
       .catch((e) => warn(String(e)));
   }
-  function showPanel(tab: "vault" | "friends") {
+  function showPanel() {
     stop();
     showFriend(undefined);
     warn("");
@@ -327,7 +326,7 @@ export function Selecta({
     selectGroup(undefined);
     select(undefined);
     show(undefined);
-    choose(tab);
+    choose("vault");
   }
   function reset() {
     resetSync();
@@ -459,7 +458,7 @@ export function Selecta({
   const searching = !!filter.trim() && !!page?.cursor && !problem && !selected;
   useEffect(() => {
     if (!searching || !page || job) return;
-    if (!kind || kind === "friends" || kind === "vault") return;
+    if (!kind || kind === "vault") return;
     run("search", async (signal) =>
       setPage(await playlistPage(signal, kind, group, friend, page)),
     );
@@ -609,15 +608,6 @@ export function Selecta({
     );
   }
   function reviewPanel(state: Status) {
-    if (kind === "friends" && state.member)
-      return (
-        <FriendsPanel
-          close={close}
-          member={state.member}
-          refused={refused}
-          playlists={(person) => browse("shared", false, undefined, person)}
-        />
-      );
     if (kind === "vault")
       return (
         <VaultPanel
@@ -690,12 +680,7 @@ export function Selecta({
           retry={() =>
             selected
               ? open(selected)
-              : browse(
-                  !kind || kind === "friends" ? "owned" : kind,
-                  false,
-                  group,
-                  friend,
-                )
+              : browse(kind ?? "owned", false, group, friend)
           }
         />
       );
@@ -716,7 +701,7 @@ export function Selecta({
   const blocked = !!job && job !== "search";
   const host = !keep && !reviewWhole ? libraryHost : null;
   const listing = !!page && !selected;
-  const area = kind === "vault" || kind === "friends" ? kind : "playlists";
+  const area = kind === "vault" ? kind : "playlists";
   const barred = !!state?.more?.includes(area + ":read");
   const paused = cloud.sessionPaused || cloud.plan.paused;
   return (

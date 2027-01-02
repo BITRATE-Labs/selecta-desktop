@@ -2,39 +2,40 @@ import type { Context } from "./wave-overlay";
 
 /** Every mark that stands on one position of a waveform. The order is the
  * layer, lowest first. Widths are CSS pixels, "small" on the whole-track
- * view. Thin, bold and top are saved points in the DJ's own color. The rules
- * are in docs/Indicators.md. */
+ * view. Thin, bold and top are saved points in the DJ's own color: a solid
+ * line with a head at the top edge. What Selecta found is a dashed corner
+ * that stands on the bottom edge. The rules are in docs/Indicators.md. */
 export const roles = {
   beat: { width: 1, ink: "#8fa6bf", shape: "line" },
   bar: { width: 2, ink: "#e4edf8", shape: "line" },
   bass: { width: 2, ink: "#64ffcd", shape: "foot" },
-  phrase: { width: 1, ink: "#aee6f0", shape: "line" },
-  inside: { width: 1, ink: "#c6cede", shape: "line" },
-  end: { width: 3, small: 2, ink: "#e2baff", shape: "bracket" },
-  thin: { width: 2, ink: "#f3f5ff", shape: "flags" },
-  bold: { width: 4, small: 3, ink: "#f3f5ff", shape: "flags" },
-  drop: { width: 6, small: 4, ink: "#e2baff", shape: "bracket" },
-  top: { width: 6, small: 4, ink: "#f3f5ff", shape: "flags" },
-  first: { width: 2, ink: "#78eade", shape: "flags" },
+  phrase: { width: 1, ink: "#aee6f0", shape: "corner" },
+  inside: { width: 1, ink: "#c6cede", shape: "corner" },
+  end: { width: 2, ink: "#e2baff", shape: "corner" },
+  drop: { width: 4, small: 3, ink: "#e2baff", shape: "corner" },
+  thin: { width: 2, ink: "#f3f5ff", shape: "head" },
+  bold: { width: 4, small: 3, ink: "#f3f5ff", shape: "head" },
+  top: { width: 6, small: 4, ink: "#f3f5ff", shape: "head" },
+  first: { width: 2, ink: "#78eade", shape: "cap" },
   // The first beat while nobody knows which one starts the bar.
-  unsure: { width: 2, ink: "#ffd187", shape: "flags" },
-  cue: { width: 2, ink: "#ffc354", shape: "flags" },
+  unsure: { width: 2, ink: "#ffd187", shape: "cap" },
+  cue: { width: 2, ink: "#ffc354", shape: "tip" },
   loop: { width: 2, ink: "#ffd060", shape: "line" },
   back: { width: 2, ink: "#f5b66b", shape: "arrow" },
   next: { width: 2, ink: "#73ebd2", shape: "arrow" },
   guide: { width: 2, ink: "#40abff", shape: "line" },
   jump: { width: 2, ink: "#ffd176", shape: "line" },
-  needle: { width: 2, ink: "#ffffff", shape: "flags" },
+  needle: { width: 2, ink: "#ffffff", shape: "line" },
 } as const;
 export type Role = keyof typeof roles;
 const order = Object.keys(roles);
 const isArrow = (role: Role) => roles[role].shape === "arrow";
 
-/** Saved points and drops by how much they matter. A flag never hides a mark
- * that matters more. */
-const ranks = ["thin", "bold", "drop", "top"];
+/** Saved points by how much they matter. A flag never hides a mark that
+ * matters more. */
+const ranks = ["thin", "bold", "top"];
 export const rank = (role: Role) => ranks.indexOf(role);
-const saved = (role: Role) => role !== "drop" && rank(role) >= 0;
+const saved = (role: Role) => rank(role) >= 0;
 
 /** Keeps every mark apart from the music, light or dark. */
 export const dark = "#070c14";
@@ -46,10 +47,10 @@ export type Mark = {
   ink?: string;
   /** Found by counting beats, not placed. */
   faint?: boolean;
-  /** Where a bracket or an arrow points: 1 is later. */
+  /** Where a corner or an arrow points: 1 is later. */
   turn?: number;
-  /** Which ends carry a flag. A tag takes the place of one. */
-  flags?: "top" | "bottom" | "none";
+  /** What a saved point carries at the top. A tag takes its place. */
+  head?: "memory" | "pad";
 };
 /** Marks on the same pixel, lowest first, at a device pixel of the track. */
 export type Stack = { column: number; marks: Mark[]; rank: number };
@@ -154,10 +155,29 @@ export function stackEdges(
   return spans;
 }
 
-function topOf(role: Role, h: number) {
+function topOf(role: Role, { h, overview }: Place) {
   const { shape } = roles[role];
-  // An arrow's line leaves the top to the mark it points out.
-  return shape === "arrow" ? h * 0.2 : shape === "foot" ? h - 14 : 0;
+  // An arrow's line leaves the top to the mark it points out. The top edge
+  // belongs to saved points.
+  return shape === "arrow"
+    ? h * 0.2
+    : shape === "foot"
+      ? h - 14
+      : shape === "corner"
+        ? overview
+          ? h / 2
+          : Math.min(12, h / 4)
+        : 0;
+}
+
+/** The arm along the bottom edge: left, top, width and height. */
+function armOf({ role, turn }: Mark, [l, r]: number[], place: Place) {
+  const { h, scale, overview } = place;
+  const edge = role === "drop" || role === "end";
+  const arm = whole(edge ? (overview ? 9 : 14) : overview ? 4 : 8, scale);
+  const thick = whole(edge && !overview ? 4 : 2, scale) / scale;
+  const x = turn === -1 ? l - arm : r;
+  return [x / scale, h - thick, arm / scale, thick] as const;
 }
 
 type Laid = Stack & {
@@ -165,24 +185,23 @@ type Laid = Stack & {
   outer: [number, number];
 };
 
-function paintLines(
-  ctx: Context,
-  { spans }: Laid,
-  { h, scale, overview }: Place,
-) {
-  for (const [{ role, ink, turn, faint }, [l, r]] of [...spans].toReversed()) {
-    const { shape } = roles[role];
-    const top = topOf(role, h);
+function paintLines(ctx: Context, { spans }: Laid, place: Place) {
+  const { h, scale } = place;
+  const dash = whole(3, scale) / scale;
+  for (const [mark, [l, r]] of [...spans].toReversed()) {
+    const { role, ink, faint } = mark;
+    const top = topOf(role, place);
+    const x = l / scale,
+      width = (r - l) / scale;
     ctx.fillStyle = ink ?? roles[role].ink;
     ctx.globalAlpha = faint ? 0.8 : 1;
-    ctx.fillRect(l / scale, top, (r - l) / scale, h - top);
-    if (shape === "bracket" && turn) {
-      const arm = whole(overview ? 6 : 9, scale) / scale;
-      const thick = whole(overview ? 2 : 3, scale) / scale;
-      const x = turn > 0 ? r / scale : l / scale - arm;
-      ctx.fillRect(x, 0, arm, thick);
-      ctx.fillRect(x, h - thick, arm, thick);
+    if (roles[role].shape !== "corner") {
+      ctx.fillRect(x, top, width, h - top);
+      continue;
     }
+    for (let y = h - dash; y >= top; y -= 2 * dash)
+      ctx.fillRect(x, y, width, dash);
+    ctx.fillRect(...armOf(mark, [l, r], place));
   }
   ctx.globalAlpha = 1;
 }
@@ -199,21 +218,28 @@ function triangle(ctx: Context, x: number, y: number, dx: number, dy: number) {
   ctx.fill();
 }
 
-function paintFlags(
+// A triangle is a memory cue and a square is a pad, like the tags beside
+// them. The start cue points up from the bottom edge.
+function paintHeads(
   ctx: Context,
   { marks, outer }: Laid,
   { h, scale, overview }: Place,
 ) {
-  const flagged = marks.filter((m) => roles[m.role].shape === "flags").length;
-  for (const { role, ink, flags } of marks) {
-    if (roles[role].shape !== "flags" || flags === "none") continue;
+  const size = overview ? 6 : 8;
+  const x = (outer[0] + outer[1]) / 2 / scale;
+  for (const { role, ink, head } of marks) {
+    const { shape } = roles[role];
     ctx.fillStyle = ink ?? roles[role].ink;
-    const x = (outer[0] + outer[1]) / 2 / scale,
-      size = overview ? 6 : 8;
-    // The start cue often shares its place. It then leaves the top flag.
-    if (flags !== "bottom" && (role !== "cue" || flagged < 2))
-      triangle(ctx, x, 0, 0, size);
-    if (flags !== "top") triangle(ctx, x, h, 0, -size);
+    if (shape === "tip") triangle(ctx, x, h, 0, -size);
+    else if (shape === "cap") {
+      ctx.strokeRect(x - 5, 0, 10, 3);
+      ctx.fillRect(x - 5, 0, 10, 3);
+    } else if (head === "memory") triangle(ctx, x, 0, 0, size);
+    else if (head === "pad") {
+      const left = outer[0] / scale;
+      ctx.strokeRect(left, 0, size + 1, size);
+      ctx.fillRect(left, 0, size + 1, size);
+    }
   }
 }
 
@@ -251,18 +277,23 @@ export function paintStacks(
   // Every dark edge lies under every line, so close neighbors stay whole.
   ctx.fillStyle = bed;
   for (const { spans, outer } of laid) {
-    const top = Math.min(...[...spans.keys()].map((m) => topOf(m.role, h)));
+    const top = Math.min(...[...spans.keys()].map((m) => topOf(m.role, place)));
     ctx.fillRect(
       outer[0] / scale - edge,
       top,
       (outer[1] - outer[0]) / scale + 2 * edge,
       h - top,
     );
+    for (const [mark, span] of spans) {
+      if (roles[mark.role].shape !== "corner") continue;
+      const [x, y, arm, thick] = armOf(mark, span, place);
+      ctx.fillRect(x - edge, y - edge, arm + 2 * edge, thick + edge);
+    }
   }
   for (const stack of laid) paintLines(ctx, stack, place);
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = dark;
-  for (const stack of laid) paintFlags(ctx, stack, place);
+  for (const stack of laid) paintHeads(ctx, stack, place);
 }
 
 /** Last of all, beside the line of the stop they point out. */

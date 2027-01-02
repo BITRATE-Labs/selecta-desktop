@@ -68,6 +68,8 @@ export async function testScrub(
     '[data-id="replay-needle"]',
   )!;
   const frame = () => new Promise<number>(requestAnimationFrame);
+  const needleAt = () =>
+    new DOMMatrix(getComputedStyle(needle).transform).e / needle.offsetWidth;
   const before = await read();
   notes.frames = saved.info.frames;
   bar.scrollIntoView({ block: "nearest" });
@@ -102,9 +104,8 @@ export async function testScrub(
       timer.hasAttribute("data-preview"),
     "Clock did not follow",
   );
-  const fraction = parseFloat(needle.style.transform.split("(")[1]);
   check(
-    Math.abs(fraction - (100 * target) / saved.info.frames) < 0.01,
+    Math.abs(needleAt() - target / saved.info.frames) < 0.0001,
     "Needle lagged",
   );
   await send("qa_phase", { phase: "drag", set: true });
@@ -215,7 +216,7 @@ export async function testScrub(
   await sleep(160);
   const paused = await read();
   const ticks: number[] = [];
-  const painted = new Set<string>();
+  const painted = new Set<number>();
   measurePaints(true);
   for (let i = 0; i < 50; i++) {
     for (let n = 0; n < 12; n++)
@@ -228,7 +229,7 @@ export async function testScrub(
         ),
       );
     ticks.push(await frame());
-    painted.add(needle.style.transform);
+    painted.add(needleAt());
   }
   const renders = measurePaints(false).length;
   const end = await read();

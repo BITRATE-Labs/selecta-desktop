@@ -5,9 +5,12 @@ import { openSettings, settingsSaved } from "../src/settings-store.ts";
 import { fakeSettings } from "./fake-settings.mjs";
 import { startChoice, chooseMode } from "../src/start-choice.ts";
 
-test("new profiles start one full phrase before the first drop by default", () => {
-  assert.deepEqual(startChoice(), { mode: "auto", start: "one" });
+test("new profiles load paused at the cue, with Live load one phrase early", () => {
+  assert.deepEqual(startChoice(), { mode: "classic", start: "cue" });
+  assert.equal(getChoices().firstAtZero, false);
   assert.equal(getChoices().leadIn, false);
+  chooseMode("auto");
+  assert.deepEqual(startChoice(), { mode: "auto", start: "one" });
 });
 
 test("Live load toggles preserve both the paused workflow and the start point", () => {

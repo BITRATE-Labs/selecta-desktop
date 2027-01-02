@@ -30,6 +30,8 @@ export function listSources(there: {
   beatport?: number;
   computers: { key: string; name: string; count: number; offline?: boolean }[];
   folders: boolean;
+  /** Friends with something to browse. */
+  friends?: number;
 }): Source[] {
   const [main, ...others] = there.links.map((link, i) => ({
     ...link,
@@ -44,6 +46,11 @@ export function listSources(there: {
       count: there.beatport,
     },
     ...others,
+    !!there.friends && {
+      key: "friends",
+      name: "Friends",
+      count: there.friends,
+    },
     ...there.computers,
     there.folders && folderSource,
   ];
