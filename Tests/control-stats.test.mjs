@@ -1,13 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  transportDefault,
-  transportValid,
-  nearMiss,
-} from "../src/control-stats.ts";
+import { transportValid, nearMiss } from "../src/control-stats.ts";
 
-test("Smart Snap starts above Play and saved transport styles remain valid", () => {
-  assert.equal(transportDefault(), "snap");
+test("saved transport styles remain valid", () => {
   for (const p of ["minimal", "traditional", "wide", "snap"])
     assert.ok(transportValid(p));
   assert.ok(!transportValid("toString"));

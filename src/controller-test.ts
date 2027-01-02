@@ -764,7 +764,6 @@ export async function controllerTest(
     "reset and lock",
     (s) => !track(s, 3).sync && track(s, 3).pitch === 0 && track(s, 3).lock,
   );
-  await press(0x93, 53);
   await wait(
     () => el("quant3")?.getAttribute("aria-pressed") === "true",
     "quantize visibility",

@@ -19,6 +19,10 @@ test("performed order uses allowed, intersecting master passages and preserves r
   ].map(([id, start, end]) => ({ id, start, end }));
   const result = performedOrder(passages, [6, 3, 2, 0, 5, 1], 12, 30);
   assert.deepEqual(result, [1, 0, 3]);
+  assert.deepEqual(
+    performedOrder(passages, [6, 3, 2, 0, 5, 1], 12, 30, (id) => id),
+    [1, 0],
+  );
 });
 
 test("draft keeps version credits and defaults unsafe or incomplete metadata to ID", () => {

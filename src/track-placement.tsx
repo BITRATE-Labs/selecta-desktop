@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { complain, letter, type Side, type Song } from "./api";
+import { downloadable } from "./beatport-data";
 import { TrackName } from "./track-name";
 import type { PaneView } from "./library-pane-model";
 import { clearBrowseFilters } from "./library-state";
@@ -187,7 +188,8 @@ const location = { deck: "", wave: " from waveform", channel: " from mixer" };
 
 function DeckDestination({ side, zone }: { side: Side; zone: Zone }) {
   const target = useContext(PlacementContext);
-  if (!target || target.song.unavailable) return null;
+  if (!target) return null;
+  if (target.song.unavailable && !downloadable(target.song)) return null;
   const number = letter(side);
   return (
     <button

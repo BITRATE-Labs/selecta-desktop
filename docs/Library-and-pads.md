@@ -44,7 +44,7 @@ The top row of Beat Jump page 1 jumps back or forward one beat and four beats. T
 
 The first press on an empty hot cue stores the current position. Pressing a saved pad plays from that position. Hold **Shift** to jump there and keep a paused deck paused. Use the cue list for named marks, imported loops, hidden marks and changes. The deck clock uses whole seconds for mixing. The review cursor and exports still show precise times.
 
-The stacked waves use blue for lows, orange for mids and white for highs. A small deck accent identifies the lane. Smart Snap sits above Play by default. Change it under Layout → Play and Cue. The meter beside each channel shows the signal after trim and EQ, before the fader and crossfader. You can check a quiet deck while lining up the mix. The master meter and recording timeline still follow the output. The main output and headphone cue stay visible. Choose musical key names in Layout to see **Dm** in place of **7A**.
+The stacked waves use blue for lows, orange for mids and white for highs. A small deck accent identifies the lane. Cue sits above Play in a new profile. Choose Smart Snap instead under Layout → Play and Cue. The meter beside each channel shows the signal after trim and EQ, before the fader and crossfader. You can check a quiet deck while lining up the mix. The master meter and recording timeline still follow the output. The main output and headphone cue stay visible. Choose musical key names in Layout to see **Dm** in place of **7A**.
 
 ## Cut a sample
 

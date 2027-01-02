@@ -7,7 +7,7 @@ use super::*;
 fn compressor_matches_the_decibel_curve_during_attack_and_release() {
     let mut board = Board {
         master: 1.,
-        output: MasterBus::performance(),
+        output: MasterBus::banded(),
         ..Board::default()
     };
     board.output.upward = false;
@@ -60,7 +60,7 @@ fn check_compressor(strip: &mut Block, sample: f32) {
 #[test]
 fn upward_matches_the_decibel_curve_across_the_threshold() {
     let mut board = Board {
-        output: MasterBus::performance(),
+        output: MasterBus::banded(),
         ..Board::default()
     };
     board.output.upward = true;
@@ -90,7 +90,7 @@ fn upward_matches_the_decibel_curve_across_the_threshold() {
 fn band_meters_capture_each_sample_and_keep_processor_history() {
     use sha2::{Digest, Sha256};
     let mut board = Board {
-        output: MasterBus::performance(),
+        output: MasterBus::banded(),
         ..Board::default()
     };
     let mut dsp = Processors::default();

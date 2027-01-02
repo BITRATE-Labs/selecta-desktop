@@ -40,7 +40,6 @@ function paused(s: Snapshot, i: Side) {
 export function mixerCommands(
   s: Snapshot | undefined,
   pair: [Side, Side],
-  q: (side: Side) => boolean,
   autoMix: ReturnType<typeof useAutoMix>,
   cancelStarts: (unload: boolean) => void,
 ) {
@@ -70,12 +69,11 @@ export function mixerCommands(
           return [side, d.id, d.rev];
         }),
         on: a.low >= b.low ? pair[1] : pair[0],
-        next_beat: mine.some(q),
       });
     } else if (mine.length === 1) {
       const i = mine[0];
       const d = s.view.board.decks[i];
-      act(i, d, "low", Number(d.low === 0), q(i));
+      act(i, d, "low", Number(d.low === 0));
     }
   }
 
