@@ -1,8 +1,13 @@
 import type { PadBank } from "./music.ts";
 
-export const padNames: Record<PadBank, string> = {
+/** The memory cues share the row, but they are not a mode of the pads. The
+ * controller and the desk never hear of this tab. */
+export type PadTab = PadBank | "memory";
+
+export const padNames: Record<PadTab, string> = {
   jump: "Beat jump",
   hot: "Hot cue",
+  memory: "Memory cue",
   loop: "Loop",
   fx: "Pad FX 1",
   fx2: "Pad FX 2",
@@ -11,9 +16,9 @@ export const padNames: Record<PadBank, string> = {
   sampler: "Sampler",
 };
 
-const modes = Object.keys(padNames) as PadBank[];
+const modes = Object.keys(padNames) as PadTab[];
 
-export function isPadTabs(value: unknown): value is PadBank[] {
+export function isPadTabs(value: unknown): value is PadTab[] {
   return (
     Array.isArray(value) &&
     value.length <= modes.length &&
@@ -22,28 +27,32 @@ export function isPadTabs(value: unknown): value is PadBank[] {
   );
 }
 
-export function moreBanks(tabs: readonly PadBank[]) {
+export function moreBanks(tabs: readonly PadTab[]) {
   return modes.filter((mode) => !tabs.includes(mode));
 }
 
 // A MIDI change and a menu selection use the same current bank. Neither
 // changes the user's saved tabs or the tabs of the other decks.
-export function visibleBanks(tabs: readonly PadBank[], active: PadBank) {
+export function visibleBanks(tabs: readonly PadTab[], active: PadTab) {
   return tabs.includes(active) ? tabs : [...tabs, active];
 }
 
 // The active mode already has a grid next to Play. Only pinned modes
 // with a shortcut action can fill the remaining space, in tab order.
-export function extraBanks(tabs: readonly PadBank[], active?: PadBank) {
+export function extraBanks(tabs: readonly PadTab[], active?: PadTab) {
   return tabs
     .filter(
       (bank) =>
-        bank === "jump" || bank === "hot" || bank === "loop" || bank === "key",
+        bank === "jump" ||
+        bank === "hot" ||
+        bank === "memory" ||
+        bank === "loop" ||
+        bank === "key",
     )
     .filter((bank) => bank !== active);
 }
 
-export function moveBank(tabs: readonly PadBank[], from: number, to: number) {
+export function moveBank(tabs: readonly PadTab[], from: number, to: number) {
   const next = [...tabs];
   if (from >= 0 && from < tabs.length && to >= 0 && to < tabs.length) {
     next.splice(to, 0, ...next.splice(from, 1));

@@ -401,7 +401,7 @@ export function slide(
     signal,
   );
 }
-export function act(i: Side, d: Deck, op: string, value = 0, nextBeat = false) {
+export function act(i: Side, d: Deck, op: string, value = 0) {
   // Eligibility belongs to the instant of the gesture. Never queue a request
   // made on an unprepared edit behind an earlier control.
   if (!d.length && ["play", "cue_on", "seek", "jump"].includes(op)) {
@@ -419,7 +419,6 @@ export function act(i: Side, d: Deck, op: string, value = 0, nextBeat = false) {
       value,
       id: d.id,
       rev: d.rev,
-      next_beat: nextBeat,
       ...(["claim", "offer", "release", "decline"].includes(op)
         ? { pass_id: d.pass_id }
         : {}),

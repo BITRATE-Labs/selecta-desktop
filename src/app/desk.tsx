@@ -6,6 +6,8 @@ import { RoomPrompts } from "../room-theme";
 import { PhysicalContext } from "../physical";
 import { seen } from "../settings-store";
 import { deskInvite } from "../room-link";
+import { useStartMarks } from "../startup-marks";
+import { useUpdateFlow } from "../updates";
 import { useAutoMix } from "../use-auto-mix";
 import { Assistant } from "../assistant/entry";
 import { orderedChannels } from "../room-decks";
@@ -25,6 +27,7 @@ import {
   useCallback,
   useLayoutEffect,
   type ComponentProps,
+  useMemo,
 } from "react";
 import {
   type Side,
@@ -43,6 +46,9 @@ import { type EntryPoint } from "../beatport";
 import { TextScale } from "../display";
 import { useExplorer } from "../explorer";
 import { recoveryDeck } from "../deck-drop";
+import { beatportFetcher } from "../beatport-load";
+import { settingKeys } from "../settings-values";
+import { setSettings as saveSettings } from "../settings-store";
 import { type Found } from "../settings";
 import { settings as settingRows } from "../settings-registry";
 import { readFolder } from "../source";
@@ -227,7 +233,7 @@ export function App({
     maximumZoom,
     textSize,
     stacked,
-  } = useDeskView(s, lib);
+  } = useDeskView(s, lib, meta);
   const { layout, patch, style, preset, expandLibrary } = deskView;
   const prefs = usePreferences();
   const profiles = useProfiles(s);
@@ -271,6 +277,13 @@ export function App({
   } = useLoadChoices(s, analyzed, autoMix);
   const { mixHistory, sessionPlays, played, setPlayed, playedRows } =
     useHistory(lib);
+  const { request, readingLibrary, audioSettled, settleAudio, reload } =
+    useLibraryRead(collection, latest);
+  const { newest } = collection;
+  const downloadTrack = useMemo(
+    () => beatportFetcher(newest, reload),
+    [newest, reload],
+  );
   const { put, replacement, navigateLoad, origins, cancelStarts } = useLoads(
     s,
     latest,
@@ -280,7 +293,7 @@ export function App({
     dropped,
     prepareLoad,
     autoMix,
-    { linkRecording, show, openBeatport },
+    { linkRecording, show, openBeatport, downloadTrack },
   );
   const dropFiles = useExplorer(latest, put, canRequestLoad);
   const close = useCallback(() => {
@@ -301,8 +314,6 @@ export function App({
   );
   const feed = useFeedState();
   const loadExample = useExample(latest, byId, lib, put);
-  const { request, readingLibrary, audioSettled, settleAudio, reload } =
-    useLibraryRead(collection, latest);
   useEffect(() => {
     const refresh = () => reload({ whole: true });
     window.addEventListener("vault-library", refresh);
@@ -330,6 +341,8 @@ export function App({
     show,
     { performance: recording.performance, settings, customize, menu },
   );
+  const openUpdate = useCallback(() => show("update-offer"), [show]);
+  useUpdateFlow(s, recording.performance, openUpdate);
   const { openingSources, sourceError, openNative, hasProfile } = useSources(
     lib,
     latest,
@@ -346,11 +359,12 @@ export function App({
     say,
     set,
   });
+  useStartMarks(!!s, !readingLibrary, !openingSources);
   usePaintedSnapshot(s);
   useTrial(s, lib, feed.launched);
   useEndedRoom(s, menuOpen, show);
 
-  const mixer = mixerCommands(s, pair, q, autoMix, cancelStarts);
+  const mixer = mixerCommands(s, pair, autoMix, cancelStarts);
   const { cue, bass, playAll, stopAll } = mixer;
   const keyState = useKeyState();
   function openPlaylist(source: string) {
@@ -404,7 +418,6 @@ export function App({
       show,
       cue,
       bass,
-      quantize: q,
       load: (i) => put(i, browser.current?.track()),
       search: searchActive,
     },
@@ -555,7 +568,7 @@ export function App({
     <>
       <Caption
         s={s}
-        openUpdate={() => show("update-offer")}
+        openUpdate={openUpdate}
         openNotes={() => show("whats-new")}
       >
         <MenuBar items={menuItems} />
@@ -821,7 +834,16 @@ export function App({
                 <ImportPanels
                   transport={{
                     style: layout.transport,
-                    change: (transport) => patch({ transport }),
+                    // Setup asks once, for every page.
+                    change: (transport) =>
+                      saveSettings(
+                        Object.fromEntries(
+                          settingKeys("view.transport").map((key) => [
+                            key,
+                            transport,
+                          ]),
+                        ),
+                      ),
                   }}
                   s={s}
                   lib={lib}

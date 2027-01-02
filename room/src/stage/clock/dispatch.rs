@@ -410,6 +410,9 @@ impl Clock {
                 ensure!(self.accept_ticket(who, ticket), "Expired approval");
                 let request = self.requested(who, requester, side, card.id)?;
                 let mut m = request.select(side, *marks);
+                // The request cannot say, so the deck keeps its switches.
+                let d = &self.board.decks[side];
+                (m.load.sync, m.load.lock) = (d.sync, d.lock);
                 m.has_grid = Some(has_grid);
                 m.no_tempo = no_tempo;
                 self.load_from(requester, who, m, *card, ticket)?;
@@ -549,7 +552,7 @@ impl Clock {
             );
         }
         let delay = self.board.press_delay(&m)?;
-        if delay > 0 {
+        if delay > 0 && !self.plays_already(who, m) {
             // Validate at the press and again on the beat. Keep the
             // original timing choice in the recording and export.
             self.trial(who, m)?;

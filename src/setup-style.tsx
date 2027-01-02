@@ -226,12 +226,9 @@ export function ExpressSetup({
         "load.practicePlay": on,
       });
       transport.change(on ? "snap" : "wide");
-      for (const setting of [...switches, "jog_breaks_sync", "sync"] as const) {
-        const enabled =
-          setting === "jog_breaks_sync" ? !on : setting === "sync" ? false : on;
-        if (settings[setting] !== enabled)
-          await send("deck_setting", { setting, on: enabled });
-      }
+      for (const setting of switches)
+        if (settings[setting] !== on)
+          await send("deck_setting", { setting, on });
       await settingsSaved();
       finish();
     } catch (e) {
@@ -248,25 +245,25 @@ export function ExpressSetup({
     >
       <button
         type="button"
+        data-id="setup-classic"
+        disabled={saving}
+        onClick={() => void choose(false)}
+      >
+        <span>
+          <strong>Rekordbox</strong>
+          <small>Loads stopped at the first memory cue</small>
+        </span>
+        <Icon name="arrow" />
+      </button>
+      <button
+        type="button"
         data-id="setup-selecta"
         disabled={saving}
         onClick={() => void choose(true)}
       >
         <span>
           <strong>Selecta</strong>
-          <small>Our preferred setup</small>
-        </span>
-        <Icon name="arrow" />
-      </button>
-      <button
-        type="button"
-        data-id="setup-classic"
-        disabled={saving}
-        onClick={() => void choose(false)}
-      >
-        <span>
-          <strong>Rekordbox-style</strong>
-          <small>As close to Rekordbox as we can get</small>
+          <small>Loads playing, in sync with the other deck</small>
         </span>
         <Icon name="arrow" />
       </button>

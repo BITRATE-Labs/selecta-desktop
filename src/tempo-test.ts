@@ -807,13 +807,15 @@ export async function tempoTest(
   await click("output-master");
   await click("bus-advanced");
   check(
-    byId("bus-compressor").getAttribute("aria-checked") === "true",
+    byId("bus-compressor").getAttribute("aria-checked") === "false",
     "fresh compressor",
   );
   await click("bus-compressor");
+  await until("enable", (s) => !!s.view.board.output?.compressor);
+  await click("bus-compressor");
   await until("bypass", (s) => !s.view.board.output?.compressor);
   await click("bus-compressor");
-  await until("enable", (s) => !!s.view.board.output?.compressor);
+  await until("enable again", (s) => !!s.view.board.output?.compressor);
   input(byId("master-mid"), "2");
   input(byId("bus-threshold"), "-34");
   await until(
