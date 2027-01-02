@@ -151,7 +151,7 @@ function TrimControls({
   meta,
   cursor,
   goto,
-  slider,
+  shownAt,
   trim,
   setTrim,
   applyTrim,
@@ -159,7 +159,7 @@ function TrimControls({
   meta: Review;
   cursor: number;
   goto: Seek;
-  slider: ReturnType<typeof useReplayScrub>["slider"];
+  shownAt: ReturnType<typeof useReplayScrub>["shownAt"];
 } & Pick<ReturnType<typeof useReviewTrim>, "trim" | "setTrim" | "applyTrim">) {
   if (!trim) return null;
   const total = meta.info.frames;
@@ -171,12 +171,7 @@ function TrimControls({
       </button>
       <button
         disabled={cursor >= trim.end}
-        onClick={() =>
-          setTrim({
-            ...trim,
-            start: slider.current?.valueAsNumber ?? cursor,
-          })
-        }
+        onClick={() => setTrim({ ...trim, start: shownAt.current })}
       >
         Set start here
       </button>
@@ -188,12 +183,7 @@ function TrimControls({
       </button>
       <button
         disabled={cursor <= trim.start}
-        onClick={() =>
-          setTrim({
-            ...trim,
-            end: slider.current?.valueAsNumber ?? cursor,
-          })
-        }
+        onClick={() => setTrim({ ...trim, end: shownAt.current })}
       >
         Set end here
       </button>
@@ -564,7 +554,7 @@ export function Timeline({
   const total = meta.info.frames;
   const fallback = masterFallback(meta);
   const scrub = useReplayScrub(r, total);
-  const { line, slider, chart } = scrub;
+  const { line, slider, chart, shownAt } = scrub;
   const recorded = useRecordedTracks(meta.notes);
   const name = useCallback(
     (id: string) =>
@@ -615,7 +605,7 @@ export function Timeline({
         meta={meta}
         cursor={r.cursor}
         goto={goto}
-        slider={slider}
+        shownAt={shownAt}
         trim={trim}
         setTrim={setTrim}
         applyTrim={applyTrim}

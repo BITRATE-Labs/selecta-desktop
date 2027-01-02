@@ -86,6 +86,41 @@ pub(super) struct Status {
     keep_interrupted: bool,
     #[serde(skip)]
     received: HashSet<String>,
+    /// Downloaded, not in the library yet.
+    unsaved: Vec<String>,
+    #[serde(skip)]
+    ready: Vec<(Entry, Option<String>)>,
+    /// A deck waits for these. They go first and are saved at once.
+    #[serde(skip)]
+    decks: HashSet<String>,
+}
+impl Status {
+    /// Let failed tracks try again.
+    fn for_deck(&mut self, ids: &[String]) {
+        for id in ids {
+            self.decks.insert(id.clone());
+            let failed = self.errors.len();
+            self.errors.retain(|e| e.id != *id);
+            if self.errors.len() < failed {
+                self.received.remove(id);
+                self.total -= 1;
+            }
+        }
+    }
+    /// The downloads to save now. The others share one library write.
+    fn due(&mut self) -> Vec<(Entry, Option<String>)> {
+        let wanted = |(_, id): &(Entry, Option<String>)| {
+            id.as_ref().is_some_and(|id| self.decks.contains(id))
+        };
+        if self.cancelling
+            || self.pending.is_empty()
+            || self.ready.len() >= 25
+            || self.ready.iter().any(wanted)
+        {
+            return std::mem::take(&mut self.ready);
+        }
+        vec![]
+    }
 }
 impl Desk {
     // Pausing preserves the queue in memory only. Closing would lose it.
@@ -382,6 +417,9 @@ impl Desk {
         if start {
             *t = Status::default();
         }
+        if v["deck"] == true {
+            t.for_deck(&ids);
+        }
         let before = t.total;
         let ticket = self.beatport.stop.load(Ordering::Relaxed);
         let mut seen = HashSet::new();
@@ -403,11 +441,41 @@ impl Desk {
             });
             t.total += 1;
         }
+        // Decks first, in the order they asked.
+        let Status { pending, decks, .. } = &mut *t;
+        pending
+            .make_contiguous()
+            .sort_by_key(|job| !decks.contains(&job.id));
         let count = t.total - before;
         if start {
             self.launch_bp(&mut t)?;
         }
-        Ok(json!({"added":count,"paused":!t.active}))
+        let paused = !t.active;
+        // The worker may still receive a long file.
+        let due = t.due();
+        drop(t);
+        self.save_bp(due);
+        Ok(json!({"added":count,"paused":paused}))
+    }
+    fn save_bp(&self, rows: Vec<(Entry, Option<String>)>) {
+        if rows.is_empty() {
+            return;
+        }
+        let keys: Vec<_> = rows.iter().filter_map(|(_, id)| id.clone()).collect();
+        let outcome = self.commit_copies(rows, None);
+        let mut t = self.beatport.task.lock();
+        t.unsaved.retain(|id| !keys.contains(id));
+        if let Err(e) = outcome {
+            for id in keys {
+                t.errors.push(Issue {
+                    id,
+                    message: e.to_string(),
+                    recording: None,
+                });
+            }
+        } else {
+            t.complete += keys.len();
+        }
     }
     fn existing_bp(&self, job: &Job, index: &mut LocalIndex) -> Result<bool> {
         use super::super::rekordbox::LocalCopy;
@@ -449,32 +517,15 @@ impl Desk {
         }
     }
     fn bp_worker(self: Arc<Self>) {
-        let mut ready = Vec::new();
         let mut index = LocalIndex::default();
         loop {
             let job = {
                 let mut t = self.beatport.task.lock();
-                if !ready.is_empty() && (t.cancelling || t.pending.is_empty() || ready.len() >= 25)
-                {
+                let due = t.due();
+                if !due.is_empty() {
                     t.checking = true;
                     drop(t);
-                    let keys: Vec<_> = ready
-                        .iter()
-                        .map(|(_, id): &(Entry, Option<String>)| id.clone().unwrap())
-                        .collect();
-                    let outcome = self.commit_copies(std::mem::take(&mut ready), None);
-                    let mut t = self.beatport.task.lock();
-                    if let Err(e) = outcome {
-                        for id in keys {
-                            t.errors.push(Issue {
-                                id,
-                                message: e.to_string(),
-                                recording: None,
-                            });
-                        }
-                    } else {
-                        t.complete += keys.len();
-                    }
+                    self.save_bp(due);
                     continue;
                 }
                 if t.cancelling || t.pending.is_empty() {
@@ -505,7 +556,11 @@ impl Desk {
                 }
             })();
             match result {
-                Ok(Some(row)) => ready.push((row, Some(job.id))),
+                Ok(Some(row)) => {
+                    let mut t = self.beatport.task.lock();
+                    t.unsaved.push(job.id.clone());
+                    t.ready.push((row, Some(job.id)));
+                }
                 Ok(None) => self.beatport.task.lock().skipped += 1,
                 Err(err) => {
                     let current = self.current_bp_job(&job);
@@ -532,5 +587,28 @@ impl Desk {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_deck_can_ask_again_for_a_track_that_failed_in_a_running_queue() {
+        let mut t = Status {
+            total: 2,
+            ..Default::default()
+        };
+        for id in ["7", "8"] {
+            t.received.insert(id.into());
+            t.errors.push(Issue {
+                id: id.into(),
+                message: String::new(),
+                recording: None,
+            });
+        }
+        t.for_deck(&["7".into()]);
+        assert!(!t.received.contains("7") && t.received.contains("8"));
+        assert_eq!((t.errors.len(), t.total), (1, 1));
     }
 }

@@ -115,6 +115,9 @@ export type EntryPoint = {
   track?: string;
   playlist?: string;
   item?: SourceTrack;
+  /** Why a load could not go on without the panel. */
+  problem?: string;
+  downloads?: boolean;
 };
 export function info(song: Song): SourceTrack {
   return {
@@ -128,6 +131,11 @@ export function info(song: Song): SourceTrack {
     seconds: Number(song.meta?.TotalTime) || 0,
   };
 }
+/** Not on this computer. Loading it downloads it first. */
+export const downloadable = (song: Song) =>
+  "__TAURI_INTERNALS__" in window &&
+  !!song.unavailable &&
+  song.beatport?.state === "missing";
 export const isReady = (s?: Song) => !!s && !s.unavailable;
 export const needsReview = (s?: Song) =>
   !!s?.unavailable &&

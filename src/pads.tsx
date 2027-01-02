@@ -358,7 +358,7 @@ export function PerformancePads({
               }}
             >
               {bank === "hot" && <small>{n + 1}</small>}
-              {art && <Icon name={art.icon} size={13} />}
+              {art && art.icon !== "mark" && <Icon name={art.icon} size={13} />}
               {short === "+" ? <Icon name="plus" /> : <span>{short}</span>}
             </button>
           );

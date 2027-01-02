@@ -1,6 +1,24 @@
 //! The fast display path is independent of React, collection scans, full desk
 //! snapshots and recording. No allocations, I/O or waiting under the mix lock.
 use super::*;
+use parking_lot::lock_api::{Mutex, MutexGuard, RawMutex};
+use std::time::{Duration, Instant};
+
+const PATIENCE: Duration = Duration::from_millis(2);
+/// The mixer holds its lock for a part of every block. An answer without a
+/// place costs the window a whole reading, so ask again for a moment. Never
+/// stand in line: the sound may want the lock next.
+fn soon<R: RawMutex, T>(lock: &Mutex<R, T>) -> Option<MutexGuard<'_, R, T>> {
+    let mut guard = lock.try_lock();
+    if guard.is_none() {
+        let until = Instant::now() + PATIENCE;
+        while guard.is_none() && Instant::now() < until {
+            std::thread::yield_now();
+            guard = lock.try_lock();
+        }
+    }
+    guard
+}
 #[derive(Serialize)]
 pub struct Motion {
     at: u64,
@@ -130,11 +148,11 @@ impl Core {
         query.measure(&clip)
     }
     pub fn motion(&self) -> Option<Motion> {
-        let mode = self.mode.try_lock()?;
+        let mode = soon(&self.mode)?;
         let mut stops = [None; DECKS];
         let (at, board, levels, review, seeks) = match &*mode {
             Mode::Active(session) => {
-                let live = session.live.try_lock()?;
+                let live = soon(&session.live)?;
                 let mix = &live.mix;
                 for e in mix.pending() {
                     for (stop, d) in stops.iter_mut().zip(&e.board.decks) {
@@ -147,7 +165,7 @@ impl Core {
             }
             Mode::Review(_, player) => {
                 let (history, cursor, playing, seeks) = {
-                    let p = player.try_lock()?;
+                    let p = soon(player)?;
                     (p.history.clone(), p.cursor, p.playing, p.seeks)
                 };
                 // The controls stay at their historical screen sample. Only the

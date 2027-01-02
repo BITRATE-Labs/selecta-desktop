@@ -147,6 +147,13 @@ test("only the editor pairs the imported pad with a memory cue on the same frame
   assert.equal(pins[0].hover, true);
   assert.equal(pins[0].note, "pad\nline");
   assert.equal(look(pins[0]), gold);
+  // A color that came with the memory cue stays off the pad.
+  const plain = look(onPad(song, 2));
+  delete song.mine.styles;
+  song.source.cues.find((c) => c.key === "memory").art = gold;
+  assert.deepEqual(look(markers(song)[0]), plain);
+  song.mine = structuredClone(before.mine);
+  song.source = structuredClone(before.source);
   assert.equal(label(pins[0]), "Pad 3");
   // The loop keeps its slot color when the memory cue is paired.
   assert.deepEqual(look(pins[2]), { ink: "gold", icon: "loop" });

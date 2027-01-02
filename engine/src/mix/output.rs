@@ -127,39 +127,50 @@ impl Default for MasterBus {
     }
 }
 impl MasterBus {
-    /// New practice profiles. Keep Default neutral for historical settings,
-    /// analytical renders and tests which explicitly request a bare mixer.
+    /// New profiles. Keep Default neutral for historical settings, analytical
+    /// renders and tests which explicitly request a bare mixer.
+    ///
+    /// A single track matched in loudness passes untouched: nothing here moves
+    /// the gain inside a beat until overlapping tracks reach the limiter. See
+    /// the master-lab example before changing any of these.
     pub fn performance() -> Self {
+        let mut bus = Self::banded();
+        for (op, value) in Self::RESET {
+            bus.set(op, value).expect("a known output setting");
+        }
+        bus
+    }
+    /// From the strip `Op::ResetOutput` leaves to `performance()`. Older
+    /// versions in a room and older recordings know the reset only as that
+    /// strip, so a reset sends these moves after it.
+    pub const RESET: [(Op, f64); 6] = [
+        (Op::Compressor, 0.),
+        (Op::Upward, 0.),
+        (Op::Multiband, 0.),
+        (Op::RiderMax, 0.),
+        (Op::RiderRecovery, 0.5),
+        // Long enough to hold the gain from one kick to the next.
+        (Op::Recovery, 200.),
+    ];
+    /// The defaults of 0.8.8 and 0.8.9. Never change these.
+    pub fn banded() -> Self {
         Self {
-            // One track matched in loudness stays under the compressor's 6 dB
-            // knee. Overlapping tracks reach into it before the limiter. See
-            // the master-lab example before changing any of these.
             compressor: true,
             threshold: -6.,
             ratio: 4.,
             attack_ms: 1.5,
-            headroom: 4.,
-            clip: true,
-            rider: true,
-            response: GainResponse::FAST,
-            ..Self::default()
-        }
-        .with_gentle_lift()
-    }
-    /// The upgrade and a fresh setup share just the routing and lift controls.
-    pub fn with_gentle_lift(self) -> Self {
-        Self {
             multiband: true,
             upward: true,
-            // The bands of a drop lie above this, those of a breakdown below.
-            rider_max: 2.,
             lift_threshold: -22.,
             lift_max: 2.,
             lift_ratio: 1.5,
             lift_attack_ms: 300.,
-            lift_release_ms: 4.,
-            lift_makeup: 0.,
-            ..self
+            headroom: 4.,
+            clip: true,
+            rider: true,
+            rider_max: 2.,
+            response: GainResponse::FAST,
+            ..Self::default()
         }
     }
     pub(super) fn legacy() -> Self {
@@ -205,7 +216,7 @@ impl MasterBus {
             Op::Clip => self.clip = v != 0.,
             Op::RiderMax => self.rider_max = v.clamp(0., RIDER_LIFT_DB),
             Op::Rider => self.rider = v != 0.,
-            Op::ResetOutput => *self = Self::performance(),
+            Op::ResetOutput => *self = Self::banded(),
             Op::RiderResponse | Op::RiderAttack | Op::RiderRecovery | Op::RiderHold => {
                 self.response.set(op, value)?
             }

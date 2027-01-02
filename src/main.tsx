@@ -20,7 +20,6 @@ import { browserMusic } from "./browser-music";
 import {
   presetNames,
   presets,
-  resetView,
   useLayout,
   type Pane,
   type View,
@@ -76,7 +75,15 @@ function fileMenu(show: ShowPanel, openSettings: Run): Items {
 
 function viewMenu(
   s: Snapshot,
-  { view: mode, layout, patch, preset, selectPreset, selectView }: ViewControl,
+  {
+    view: mode,
+    layout,
+    patch,
+    preset,
+    selectPreset,
+    selectView,
+    resetView,
+  }: ViewControl,
   show: ShowPanel,
   preferences: Preferences,
   cloudOpen: boolean,
@@ -123,10 +130,10 @@ function viewMenu(
       run: () => patch({ locked: !layout.locked }),
     },
     {
-      name: "Reset this view",
-      unavailable: layout.locked,
+      name: preset === "review" ? "Reset Review" : "Reset this view",
+      unavailable: layout.locked && preset !== "review",
       icon: "reset",
-      run: () => resetView(preset, mode),
+      run: resetView,
     },
     {
       name: "Visuals",

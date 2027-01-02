@@ -426,10 +426,13 @@ export function StartupRoom({
       show(startupProblem(room, created.current, publishing));
     } finally {
       if (attempt.current === id) attempt.current = 0;
+      // The decks from before a restart come back into the room.
+      void send("room", { decksBack: true }).catch(() => {});
     }
   }
   useEffect(() => {
-    if (unsafe && (notice || attempt.current)) cancel();
+    if (unsafe && ((notice && notice !== "previous") || attempt.current))
+      cancel();
     if (!ready || tried.current) return;
     tried.current = true;
     if (
@@ -443,7 +446,13 @@ export function StartupRoom({
       void start(true);
     else if (!lib.qa) {
       // Claim even a skipped launch so a webview reload cannot open a room.
-      void send("room", { startupCheck: true }).catch(() => {});
+      void send<string>("room", { startupCheck: true }).then(
+        (result) => {
+          if (result === "previous") show("previous");
+          void send("room", { decksBack: true }).catch(() => {});
+        },
+        () => {},
+      );
     }
   });
   useEffect(() => {
@@ -453,18 +462,21 @@ export function StartupRoom({
       cancel();
     };
   }, []);
-  if (!notice || unsafe) return null;
+  if (!notice || (unsafe && notice !== "previous")) return null;
   const solo = s.room?.role === "solo";
   return (
     <div className="startupNotice" role="status">
       {messages[notice]}
-      {((solo && (notice === "previous" || notice === "failed")) ||
-        notice === "private") && (
-        <button onClick={() => void start(false, notice === "private")}>
-          {notice === "previous" ? "Start another room" : "Retry"}
-        </button>
-      )}
-      <button onClick={cancel}>{solo ? "Stay solo" : "Dismiss"}</button>
+      {!unsafe &&
+        ((solo && (notice === "previous" || notice === "failed")) ||
+          notice === "private") && (
+          <button onClick={() => void start(false, notice === "private")}>
+            {notice === "previous" ? "Start another room" : "Retry"}
+          </button>
+        )}
+      <button onClick={cancel}>
+        {solo && !unsafe ? "Stay solo" : "Dismiss"}
+      </button>
     </div>
   );
 }

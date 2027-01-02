@@ -77,7 +77,7 @@ impl Board {
         Ok(())
     }
 
-    fn marker_seek(&self, m: &Change) -> bool {
+    pub(super) fn marker_seek(&self, m: &Change) -> bool {
         m.op == Op::Seek && !m.hot_cue && {
             let marks = self.decks[m.side].marks;
             (marks.cue - m.value).abs() < 0.5 || (marks.drop - m.value).abs() < 0.5
@@ -265,6 +265,7 @@ impl Board {
     }
 
     /// Check the same revision and route in the desk, solo engine and room clock.
+    /// The old track may reach its end before the press arrives.
     /// The caller separately checks who can control the deck.
     pub fn check_live_replacement(&self, m: &Change, before: u64) -> Result<()> {
         let d = self.decks.get(m.side).context("Invalid deck")?;
@@ -272,7 +273,6 @@ impl Board {
             m.op == Select
                 && before == d.rev
                 && d.ready()
-                && d.playing
                 && !d.holding
                 && !d.offered
                 && !d.jog.moving()

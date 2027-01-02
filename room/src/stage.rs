@@ -1,5 +1,6 @@
 //! Private rooms. Controls and clock fences share a reliable ordered lane.
 //! Seekable, verified audio pages travel on a different socket with credits.
+mod ahead;
 mod annotations;
 mod arriving;
 pub use annotations::{Annotation, ChatLine, DeckTarget, Pinged, RoomMessage};
