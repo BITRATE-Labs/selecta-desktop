@@ -30,6 +30,7 @@ export const libraryFirst = { height: 266, waveHeight: 84 };
 export function useDeskFit(
   saved: Layout,
   preset: Preset,
+  desk: Preset,
   view: View,
   scale: number,
   expanded = false,
@@ -41,7 +42,7 @@ export function useDeskFit(
   );
   return useMemo(() => {
     if (expanded) return { ...saved, ...libraryFirst };
-    if (!band || view === "browse" || preset === "review") return saved;
+    if (!band || view === "browse" || desk === "review") return saved;
     const [height, waveHeight, mixerWidth, lane] = sizes[band];
     // Each pair beyond four needs another row. Keep the library usable and
     // respect the same upper limit as the manual deck-height control.
@@ -52,7 +53,7 @@ export function useDeskFit(
         (rows === 1 ? 0.7 : Math.max(1, rows / 2)),
     );
     const fit = (key: "height" | "waveHeight" | "mixerWidth", value: number) =>
-      chosen(layoutKey(key, preset, view))
+      [preset, desk].some((p) => chosen(layoutKey(key, p, view)))
         ? saved[key]
         : Math.max(saved[key], value);
     return {
@@ -64,5 +65,5 @@ export function useDeskFit(
       ),
       mixerWidth: fit("mixerWidth", mixerWidth),
     };
-  }, [saved, band, preset, view, expanded]);
+  }, [saved, band, preset, desk, view, expanded]);
 }

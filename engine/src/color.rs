@@ -63,6 +63,7 @@ const DELAYS: [usize; 19] = [
     15031, 20341,
 ];
 
+#[derive(Clone)]
 struct Diffusion {
     lines: [Box<[f32]>; DELAYS.len()],
     heads: [usize; DELAYS.len()],
@@ -103,7 +104,7 @@ impl Diffusion {
         wet
     }
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Filter {
     band: Stereo,
     low: Stereo,
@@ -158,6 +159,7 @@ pub(crate) struct Readers {
     step: usize,
 }
 
+#[derive(Clone)]
 pub(crate) struct Strip {
     key: Option<(Id, u64, u32, ColorFx)>,
     knob: f32,

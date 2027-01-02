@@ -79,12 +79,14 @@ impl Release {
         current.network.negotiate(self.release.network).is_ok()
             && self.release.network.negotiate(current.network).is_ok()
     }
-    pub fn unpack(&self, file: &Path, to: &Path) -> Result<()> {
+    /// `installing` is told once the archive is known to be the signed one.
+    pub fn unpack(&self, file: &Path, to: &Path, installing: impl FnOnce()) -> Result<()> {
         ensure!(
             file.metadata()?.len() == self.bytes as u64,
             "The update was incomplete"
         );
         verify_file(file, &self.archive)?;
+        installing();
         let mut bundle = zip::ZipArchive::new(fs::File::open(file)?)?;
         ensure!((1..=256).contains(&bundle.len()), "Unexpected package size");
         let mut index = vec![];
@@ -126,18 +128,32 @@ impl Release {
         Ok(())
     }
     pub fn verify(&self, dir: &Path) -> Result<()> {
+        // The DJ waits for this at every start. Most of it is one large file.
+        std::thread::scope(|threads| {
+            self.complete(dir)?
+                .into_iter()
+                .map(|(file, digest)| threads.spawn(move || verify_file(&file, &digest)))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .try_for_each(|check| check.join().expect("release check"))
+        })
+    }
+    /// Every listed file is here and nothing else. Says nothing of its content.
+    pub fn complete(&self, dir: &Path) -> Result<Vec<(PathBuf, String)>> {
         regular_directory(dir)?;
         let index = read_small(&dir.join("SHA256SUMS.txt"), MAX_INDEX)?;
         let entries = self.entries(&index)?;
         let mut allowed = BTreeSet::from([dir.join("SHA256SUMS.txt")]);
         let mut folders = BTreeSet::from([dir.to_owned()]);
+        let mut files = vec![];
         for (name, digest) in entries {
             let file = dir.join(name);
             let parent = file.parent().context("Invalid package folder")?;
             regular_directory(parent)?;
             folders.insert(parent.to_owned());
-            verify_file(&file, &digest)?;
-            allowed.insert(file);
+            regular_file(&file)?;
+            allowed.insert(file.clone());
+            files.push((file, digest));
         }
         for folder in &folders {
             for entry in fs::read_dir(folder)? {
@@ -148,7 +164,7 @@ impl Release {
                 )
             }
         }
-        Ok(())
+        Ok(files)
     }
     fn entries(&self, index: &[u8]) -> Result<BTreeMap<String, String>> {
         ensure!(
@@ -282,18 +298,26 @@ pub(super) fn read_small(path: &Path, limit: usize) -> Result<Vec<u8>> {
     ensure!(data.len() <= limit, "Invalid local update size");
     Ok(data)
 }
-fn verify_file(path: &Path, want: &str) -> Result<()> {
+fn regular_file(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && !linked(&meta) && meta.len() <= MAX_BUNDLE as u64,
         "Invalid local release file"
     );
+    Ok(())
+}
+fn verify_file(path: &Path, want: &str) -> Result<()> {
+    regular_file(path)?;
     let mut hash = Sha256::new();
-    std::io::copy(&mut fs::File::open(path)?, &mut hash)?;
-    ensure!(
-        hex::encode(hash.finalize()) == want,
-        "Update integrity check failed"
-    );
+    let mut file = fs::File::open(path)?;
+    let mut block = vec![0; 1 << 20];
+    loop {
+        match file.read(&mut block)? {
+            0 => break,
+            n => hash.update(&block[..n]),
+        }
+    }
+    ensure!(hex::encode(hash.finalize()) == want, "A file is damaged");
     Ok(())
 }
 

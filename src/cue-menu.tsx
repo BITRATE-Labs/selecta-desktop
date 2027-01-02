@@ -15,6 +15,8 @@ export type CueHit = {
   y: number;
   cue?: number;
   hotKey?: string;
+  /** Ask at once to remove the memory cue with this key. */
+  remove?: string;
   section?: number;
   parent?: HTMLDialogElement | null;
 };
@@ -55,13 +57,28 @@ export function CueMenu({
   fixed: boolean;
   disabled: boolean;
 }) {
-  const [removal, ask] = useState<Removal>();
   const [types, listTypes] = useState(false);
   const all = markers(song).filter((m) => !m.off);
   const here = all.filter(
     (m) =>
       m.at === hit.cue && (hit.hotKey === undefined || m.key === hit.hotKey),
   );
+  function apply(change: Change, key?: string) {
+    close();
+    save(change, key);
+  }
+  const removalOf = (m: Marker) =>
+    cueRemoval(
+      song,
+      m,
+      hit.hotKey === undefined ? "row" : "pad",
+      memoryEdit(song, m),
+      (puts) => apply(puts, ""),
+    );
+  const [removal, ask] = useState<Removal | undefined>(() => {
+    const m = here.find((m) => [m.key, m.with].includes(hit.remove ?? ""));
+    return m && removalOf(m);
+  });
   const phrase = rows.find(
     (p) =>
       p.at === hit.section || (p.bass_at != null && p.bass_at === hit.section),
@@ -72,10 +89,6 @@ export function CueMenu({
     all.some((m) => m.memory && (m.at === cueTime || m.sourceAt === cueTime));
   const readOnly = "roomGrid" in song || !!song.remote;
   if (disabled || readOnly || (!here.length && !phrase)) return null;
-  function apply(change: Change, key?: string) {
-    close();
-    save(change, key);
-  }
   function open(item: CueFocus) {
     close();
     focus(item);
@@ -115,17 +128,7 @@ export function CueMenu({
           type="button"
           className="bare removeMarker"
           data-id="context-remove-cue"
-          onClick={() =>
-            ask(
-              cueRemoval(
-                song,
-                m,
-                hit.hotKey === undefined ? "row" : "pad",
-                memoryEdit(song, m),
-                (puts) => apply(puts, ""),
-              ),
-            )
-          }
+          onClick={() => ask(removalOf(m))}
         >
           <Icon name="trash" />{" "}
           {hit.hotKey !== undefined

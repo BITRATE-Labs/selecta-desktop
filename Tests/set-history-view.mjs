@@ -16,7 +16,7 @@ channels[0].playing=true;
 for(const channel of channels.slice(1))channel.playing=false;
 window.finishCalls=[];
 const take={name:fixtureName,folder:"Takes",favorite:null,info:{frames:48000*340,started:1770000000000,replay:false,wav:true,actor:"solo"},
-passages:[{side:0,id:id(0),start:0,end:48000*40,bars:23},{side:1,id:id(1),start:48000*37,end:48000*37.5,bars:0.3},{side:2,id:id(2),start:48000*40,end:48000*200,bars:110}]};
+passages:[{side:0,id:id(0),start:0,end:48000*40,bars:23},{side:1,id:id(1),start:48000*37,end:48000*37.5,bars:0.3},{side:2,id:id(2),start:48000*40,end:48000*200,bars:110},{side:0,id:id(0),start:48000*210,end:48000*300,bars:45}]};
 let saved=ask.has("saved");
 if(!saved){
 snap.recordings.active=fixtureName;snap.recordings.started=take.info.started;
@@ -79,6 +79,13 @@ try {
   );
   const count = () => e("document.querySelectorAll('.reviewTracks li').length");
   assert.equal(await count(), 2);
+  // The first track came back. It is listed once until repeats are wanted.
+  await shot("one-per-track");
+  await press("repeated-tracks");
+  await until("document.querySelectorAll('.reviewTracks li').length===3");
+  await shot("repeats");
+  await press("repeated-tracks");
+  await until("document.querySelectorAll('.reviewTracks li').length===2");
   await e("q('.reviewTracks .tracklistHeading button').click()");
   await until("document.querySelectorAll('.reviewTracks li').length===3");
   await e("q('.reviewTracks li:nth-child(2) input').click()");

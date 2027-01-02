@@ -15,11 +15,13 @@ pub fn nearest_memory_beat(d: &Deck) -> u64 {
 }
 
 pub fn select_point(i: usize, d: &Deck, point: &Cue) -> Result<Change> {
+    // The length is not known before the track is there.
     ensure!(
-        point.at < d.length as u64
-            && point
-                .end
-                .is_none_or(|f| f > point.at && f <= d.length as u64),
+        !d.ready()
+            || point.at < d.length as u64
+                && point
+                    .end
+                    .is_none_or(|f| f > point.at && f <= d.length as u64),
         "Cue is outside this exact edit"
     );
     let mut change = Change::new(
@@ -94,6 +96,7 @@ pub fn hot_pad(
         }));
     }
     ensure!(!shift, "No cue saved here");
+    ensure!(d.ready(), "Wait for the selected edit to be ready");
     ensure!(
         d.pos.round() < d.length as f64,
         "Choose a point inside the track"

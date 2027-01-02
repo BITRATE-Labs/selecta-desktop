@@ -175,6 +175,8 @@ test("library changes nobody asked for wait together while a deck plays", async 
       },
       (now += 1000),
     );
+  // The library was asked for before the first look at the desk.
+  assert.equal(see(1, 0), true);
   assert.equal(see(1, 0), false);
   assert.equal(see(2, 0), false);
   // A command's own change brings the waiting one along.

@@ -60,13 +60,13 @@ function toBatch(key: string, name: string): Batch | undefined {
 
 export function useBeatportBrowser(props: BeatportProps) {
   const { initial, lib, reload } = props;
-  const jobs = useBeatportActivity();
+  const jobs = useBeatportActivity(initial.problem);
   const { activity, busy, report, warn, update, work } = jobs;
   const generation = useRef(0);
   const [folders, showFolders] = useState(false);
   const purchaseStatus = usePurchases(activity?.purchases, reload, report);
   const [tab, navigate] = useState<Tab>(
-      initial.syncPlaylists ? "lists" : "local",
+      initial.syncPlaylists ? "lists" : initial.downloads ? "queue" : "local",
     ),
     [resumeTab, resume] = useState<Tab>("search"),
     [filter, limit] = useState<Filter>("All"),
