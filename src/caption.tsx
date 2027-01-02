@@ -84,13 +84,35 @@ const spare =
     " ",
   );
 // Renders nothing until a newer version is known. Never forces a restart.
-function UpdateButton({ open }: { open: () => void }) {
-  const { state, restarting } = useUpdates();
+function UpdateButton({
+  open,
+  notes,
+}: {
+  open: () => void;
+  /** Set after an update, until the notes have been open. */
+  notes?: () => void;
+}) {
+  const { state, flow, restarting } = useUpdates();
   const button = updateButton(state, restarting);
-  if (!button) return null;
-  const hint = button.label.includes(button.version)
-    ? button.label
-    : "Selecta " + button.version + " · " + button.label;
+  if (!button)
+    return notes ? (
+      <button
+        type="button"
+        className="updateButton bare"
+        data-id="title-updated"
+        aria-haspopup="dialog"
+        data-hint="What’s new"
+        onClick={notes}
+      >
+        <Icon name="check" size={15} />
+        Updated to {appVersion}
+      </button>
+    ) : null;
+  const hint =
+    flow?.hold ||
+    (button.label.includes(button.version)
+      ? button.label
+      : "Selecta " + button.version + " · " + button.label);
   return (
     <button
       type="button"
@@ -208,7 +230,7 @@ export function Caption({
       {children}
       <JoinRequests bar />
       <JoinAttention />
-      <UpdateButton open={openUpdate} />
+      <UpdateButton open={openUpdate} notes={unread ? openNotes : undefined} />
     </header>
   );
 }

@@ -613,6 +613,22 @@ fn the_display_hears_of_a_planned_stop_before_it_happens() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn the_display_outwaits_a_block_of_mixing_but_no_longer() {
+    let core = ready();
+    let mode = core.mode.lock();
+    let live = mode.session().unwrap().live.clone();
+    drop(mode);
+    let mixing = live.lock();
+    assert!(core.motion().is_none(), "Never waits for a stuck mixer");
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| (0..1000).any(|_| core.motion().is_some()));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        drop(mixing);
+        assert!(asked.join().unwrap());
+    });
+}
+
 /// Mouse, menu, keys and controllers all take the smooth way back.
 #[test]
 fn every_tempo_reset_glides_and_a_released_lock_does_not() -> Result<()> {
@@ -627,5 +643,32 @@ fn every_tempo_reset_glides_and_a_released_lock_does_not() -> Result<()> {
         core.control(&host, Change::new(0, op, value).on(&deck))?;
         assert_eq!(host.noted.borrow().last().unwrap().value, sent);
     }
+    Ok(())
+}
+
+#[test]
+fn a_loading_deck_takes_presses_and_ignores_a_hand() -> Result<()> {
+    let core = ready();
+    let host = Host::default();
+    let deck = core.prepared(0)?;
+    let live = core.mode.lock().session()?.live.clone();
+    live.lock().mix.board.decks[0].length = 0;
+    for (op, sent) in [
+        (Op::Play, true),
+        (Op::Lock, true),
+        (Op::Touch, false),
+        (Op::Wheel, false),
+    ] {
+        host.noted.borrow_mut().clear();
+        core.control(&host, Change::new(0, op, 1.).on(&deck))?;
+        assert_eq!(!host.noted.borrow().is_empty(), sent, "{op:?}");
+    }
+    // Not on the track before it.
+    let mut old = deck;
+    old.rev -= 1;
+    assert!(
+        core.control(&host, Change::new(0, Op::Play, 0.).on(&old))
+            .is_err()
+    );
     Ok(())
 }

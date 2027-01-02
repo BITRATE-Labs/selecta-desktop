@@ -15,6 +15,8 @@ type Press = {
 // A desk alone plans an accepted press at once. A room only says so when it
 // lands, up to a beat later.
 const answers = { alone: 100, room: 1500 };
+// A start waits this long for a track that is still loading.
+const loads = 2000;
 const presses = new Map<Side, Press>();
 const listeners = new Set<() => void>();
 const tell = () => listeners.forEach((listener) => listener());
@@ -61,8 +63,10 @@ export function answerPresses(s: Snapshot, now: number) {
 }
 
 const shared = (s: Snapshot) => !!s.room && s.room.role !== "solo";
-const deadline = (s: Snapshot) =>
-  performance.now() + (shared(s) ? answers.room : answers.alone);
+const deadline = (s: Snapshot, i: Side) =>
+  performance.now() +
+  (shared(s) ? answers.room : answers.alone) +
+  (s.view.board.decks[i].length ? 0 : loads);
 function begin(s: Snapshot, i: Side, playing: boolean, quantize: boolean) {
   const d = s.view.board.decks[i];
   const press: Press = {
@@ -84,8 +88,8 @@ function begin(s: Snapshot, i: Side, playing: boolean, quantize: boolean) {
 export type DeskPress = { sides: Side[]; playing: boolean; quantize: boolean };
 export function pressedOnDesk(s: Snapshot, press: DeskPress) {
   for (const i of press.sides)
-    if (s.view.board.decks[i].length)
-      begin(s, i, press.playing, press.quantize).until = deadline(s);
+    if (s.view.board.decks[i].id !== blank)
+      begin(s, i, press.playing, press.quantize).until = deadline(s, i);
 }
 
 /** Play or pause. A second press while a start still waits cancels it. */
@@ -104,13 +108,13 @@ export function pressPlay(s: Snapshot, i: Side, quantize: boolean) {
     d.playing || playing
       ? act(i, d, playing ? "play" : "pause", 0, quantize)
       : issue("stop_all", { decks: [[i, d.id, d.rev]], sampler: false });
-  if (!d.length || d.id === blank || s.review) return;
+  if (d.id === blank || s.review) return;
   follow(s, i, begin(s, i, playing, quantize), done);
 }
 function follow(s: Snapshot, i: Side, press: Press, done: Promise<unknown>) {
   void done.then((taken) => {
     if (presses.get(i) !== press) return;
-    if (taken) press.until = deadline(s);
+    if (taken) press.until = deadline(s, i);
     else {
       presses.delete(i);
       tell();

@@ -342,6 +342,14 @@ impl Clock {
             return Ok(());
         }
         let moves = press.changes(&self.board, who)?;
+        if matches!(press.action, Transport::Stop { .. }) {
+            for &(side, ..) in &press.decks {
+                self.early.stop(who, side);
+                if !self.board.decks[side].ready() {
+                    self.stop_waiting(who, side);
+                }
+            }
+        }
         if press.action.paired() {
             ensure!(
                 matches!(press.action, Transport::SwapBass { .. }),
@@ -539,6 +547,34 @@ impl Clock {
             return Ok(());
         }
         ensure!(m.side < DECKS, "Invalid deck");
+        // A chosen place is shown and fetched while the track loads.
+        if m.op == Op::Seek {
+            self.early.stop(who, m.side);
+        } else if self.early.keep(&self.board, who, m, self.now) {
+            if matches!(m.op, Op::Pause | Op::CueOff | Op::ReturnCue) {
+                self.stop_waiting(who, m.side);
+            }
+            return Ok(());
+        }
+        self.pressed(who, ticket, m, card)
+    }
+    fn stop_waiting(&mut self, who: Actor, side: usize) {
+        self.waits
+            .retain(|w| w.who != who || !w.on(side).is_some_and(|d| d.playing));
+        self.changed();
+    }
+    /// The track is ready: do what was pressed meanwhile.
+    pub(super) fn press_early(&mut self) {
+        for (who, m, until) in self.early.due(&self.board, self.now) {
+            if let Err(e) = self.pressed(who, 0, m, None) {
+                self.notice(who, e);
+            }
+            for w in self.waits.iter_mut().filter(|w| w.on(m.side).is_some()) {
+                w.until = w.until.min(until);
+            }
+        }
+    }
+    fn pressed(&mut self, who: Actor, ticket: u64, m: Change, card: Option<Card>) -> Result<()> {
         if m.next_beat {
             ensure!(
                 matches!(
@@ -549,7 +585,7 @@ impl Clock {
             );
         }
         let delay = self.board.press_delay(&m)?;
-        if delay > 0 {
+        if delay > 0 && !self.plays_already(who, m) {
             // Validate at the press and again on the beat. Keep the
             // original timing choice in the recording and export.
             self.trial(who, m)?;

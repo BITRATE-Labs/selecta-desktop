@@ -127,6 +127,7 @@ impl Spoken {
 }
 
 /// The room's voice at each frame of the mix.
+#[derive(Clone)]
 pub(super) struct RoomMic {
     /// Its level, fades and duck.
     pub strip: external::LiveMic,

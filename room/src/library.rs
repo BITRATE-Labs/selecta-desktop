@@ -1,4 +1,5 @@
 mod ahead;
+pub use ahead::MAX_AHEAD;
 mod borrowed;
 use crate::stage::{self, Card};
 use anyhow::{Context, Result, ensure};

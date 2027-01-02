@@ -21,7 +21,7 @@ mod visits;
 use health::{Flow, Health};
 use members::Membership;
 use transfer::Slot;
-use wait::{Wait, Waiting};
+use wait::{Early, Wait, Waiting};
 // A clock accepted from a peer runs in this process. Its lifetime is
 // independent of this DJ's deck session, including after Leave or removal.
 // The creator's original SelectaClock process does not need a desktop guard.
@@ -301,6 +301,7 @@ struct Clock {
     cache: BTreeMap<Key, Slot>,
     next_key: Key,
     waits: Vec<Wait>,
+    early: Early,
     hints: [predict::Hints; DECKS],
     hint_since: [[u64; 8]; DECKS],
     regions: [transfer::Regions; DECKS],
@@ -806,6 +807,9 @@ impl Bench {
     }
     pub fn input(&mut self, m: Input) {
         self.0.input(m);
+    }
+    pub fn depart(&mut self, who: Actor) {
+        self.0.depart(who);
     }
     pub fn step(&mut self, now: u64) -> Result<()> {
         self.0.tick(now)?;

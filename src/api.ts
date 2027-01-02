@@ -402,14 +402,9 @@ export function slide(
   );
 }
 export function act(i: Side, d: Deck, op: string, value = 0, nextBeat = false) {
-  // Eligibility belongs to the instant of the gesture. Never queue a request
-  // made on an unprepared edit behind an earlier control.
-  if (!d.length && ["play", "cue_on", "seek", "jump"].includes(op)) {
-    complain(
-      d.id === blank
-        ? "Load a track on " + letter(i) + " first"
-        : "Wait for Ready on " + letter(i) + ", then press again",
-    );
+  // The desk keeps a press on a track that is still loading.
+  if (d.id === blank && ["play", "cue_on", "seek", "jump"].includes(op)) {
+    complain("Load a track on " + letter(i) + " first");
     return Promise.resolve();
   }
   return issue("control", {

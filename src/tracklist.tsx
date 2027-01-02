@@ -7,6 +7,8 @@ import {
   performedOrder,
   publicCredit,
 } from "./tracklist-draft";
+import { trackKey } from "./set-entries";
+import { useSetting } from "./settings-store";
 import "./tracklist.css";
 
 type PublicTracklist = {
@@ -120,6 +122,7 @@ export const Tracklist = memo(function Tracklist({
   verified,
 }: Props) {
   const key = meta.name;
+  const repeats = useSetting("record.repeats");
   const [indices, allow] = useState<number[]>();
   const [labels, edit] = useState<Record<string, string>>({});
   const [excluded, exclude] = useState<Set<number>>(new Set());
@@ -157,6 +160,8 @@ export const Tracklist = memo(function Tracklist({
     start >= 0 &&
     start < end &&
     end <= frames;
+  const trackOf = (id: string) =>
+    songs.get(id) ?? meta.notes?.tracks.find((t) => t.id === id);
   const groups = new Map<string, number[]>();
   const choices: { index: number; label: string }[] = [];
   const confirmed = verified && new Set(verified);
@@ -167,12 +172,17 @@ export const Tracklist = memo(function Tracklist({
   });
   const rows =
     description && valid
-      ? performedOrder(meta.passages, allowed, start, end)
+      ? performedOrder(
+          meta.passages,
+          allowed,
+          start,
+          end,
+          repeats ? undefined : (id) => trackKey(id, trackOf(id)),
+        )
       : [];
   const draftRows = rows.map((index) => {
     const id = meta.passages[index].id;
-    const track = songs.get(id) ?? meta.notes?.tracks.find((t) => t.id === id);
-    const options = publicCredit(track);
+    const options = publicCredit(trackOf(id));
     return { index, label: credits[index] ?? options.initial, options };
   });
   for (const { index, label } of draftRows) {

@@ -55,6 +55,11 @@ try {
   await until("!!window.row?.(1) && !!el('background-work')");
   await e("row(1).click()");
   await until("reads.at(-1)?.keys.includes(row(1).dataset.track)");
+  // Other DJs in the room change nothing: the reads stay on this computer.
+  await navigate("library=120&empty&room");
+  await until("!!window.row?.(1) && !!el('background-work')");
+  await e("row(1).click()");
+  await until("reads.at(-1)?.keys.includes(row(1).dataset.track)");
   console.log(
     "Automatic local read-ahead, cancellation, fresh selection and session reset passed",
   );

@@ -129,6 +129,11 @@ impl Coordinator {
                     self.role == Actor::Solo,
                     "Only the room clock can move decks together"
                 );
+                if matches!(press.action, Transport::Stop { .. }) {
+                    for &(side, ..) in &press.decks {
+                        self.early.stop(Actor::Solo, side);
+                    }
+                }
                 let timed = matches!(
                     press.action,
                     Transport::SwapBass {
@@ -176,7 +181,16 @@ impl Coordinator {
             self.faults.scripted || target.is_none(),
             "Scheduling disabled"
         );
-        let m = m.resolve(&self.planned());
+        let board = self.planned();
+        let m = m.resolve(&board);
+        if who == Actor::Solo {
+            let now = self.live.lock().mix.frame;
+            if m.op == Op::Seek && self.coming(m.side).is_some() {
+                self.early.stop(who, m.side);
+            } else if self.early.keep(&board, who, m, now) {
+                return Ok(());
+            }
+        }
         ensure!(
             !m.next_beat
                 || target.is_none() && matches!(m.op, Op::Play | Op::Pause | Op::Fader | Op::Low),
@@ -388,6 +402,12 @@ impl Coordinator {
             ready.marks = d.first_grid(self.lib.first_grid(d.id));
             ready.match_gain = self.lib.match_gain(c);
             self.commit(Actor::System, ready, None)?;
+            let now = self.live.lock().mix.frame;
+            for (who, m, _) in self.early.due(&self.planned(), now) {
+                if let Err(e) = self.commit(who, m, None) {
+                    self.notice(e.to_string());
+                }
+            }
         }
         Ok(())
     }

@@ -17,7 +17,9 @@ impl Core {
         follow_channel(s, &mut m);
         check_access(host, s, &m, approval)?;
         self.link_layers(host, s, &mut m)?;
-        check_playback(host, s, &m)?;
+        if !check_playback(host, s, &m)? {
+            return Ok(());
+        }
         m.solo_fader = self.allow_fader_lift(host, s, &m);
         if self.keep_listener_press(s, m) {
             return Ok(());
@@ -240,7 +242,10 @@ impl Core {
         // Don't remember a stale press or a gesture on somebody else's deck.
         let mut planned = s.planned();
         let status = s.status.lock();
-        if status.shared_control() {
+        let d = &planned.decks[m.side];
+        if !d.ready() && d.id != Id::default() && (d.id, d.rev) == (m.id, m.rev) {
+            // It waits for the track.
+        } else if status.shared_control() {
             planned.apply_shared(status.role, m)?;
         } else {
             planned.apply(status.role, m)?;
@@ -318,7 +323,8 @@ fn check_access(
     Ok(())
 }
 
-fn check_playback(host: &dyn Platform, s: &Session, m: &Change) -> Result<()> {
+/// Whether there is anything to do.
+fn check_playback(host: &dyn Platform, s: &Session, m: &Change) -> Result<bool> {
     if !matches!(
         m.op,
         Op::Play
@@ -336,7 +342,7 @@ fn check_playback(host: &dyn Platform, s: &Session, m: &Change) -> Result<()> {
             | Op::ScrubTo
             | Op::Touch
     ) {
-        return Ok(());
+        return Ok(true);
     }
     ensure!(
         !host.checking(m.side) && (m.partner.is_none() || !host.checking(m.partner_side())),
@@ -345,15 +351,17 @@ fn check_playback(host: &dyn Platform, s: &Session, m: &Change) -> Result<()> {
     let sounding = s.live.lock().mix.board;
     let current = sounding.decks[m.side];
     check_partner(host, &sounding, m)?;
+    // No record to hold.
+    if !current.ready() && matches!(m.op, Op::Wheel | Op::Scrub | Op::ScrubTo | Op::Touch) {
+        return Ok(false);
+    }
+    // A loading deck keeps the press until its track is there.
     ensure!(
-        (current.ready()
-            || (m.op == Op::Seek && !current.playing && s.status.lock().group.is_some()))
-            && current.rev == m.rev
-            && current.id == m.id,
+        current.id != Id::default() && current.rev == m.rev && current.id == m.id,
         "Edit not ready. Press again once loaded"
     );
     ensure!(host.running(), "Open a working audio output first");
-    Ok(())
+    Ok(true)
 }
 
 fn check_partner(host: &dyn Platform, sounding: &Board, m: &Change) -> Result<()> {

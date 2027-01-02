@@ -3,6 +3,7 @@ import { complain, send, type Song } from "./api";
 import type { RoomCard } from "./desk-snapshot";
 import type { SessionTracks } from "./session-loads";
 import { sourceIndex, historyTracks } from "./playable-sources";
+import { getSetting } from "./settings-store";
 import { useHistoryOffers } from "./friend-client";
 import { useSharingRoom } from "./sharing";
 import { historyIndex, loadSession, useHistoryIndex } from "./history-store";
@@ -101,7 +102,8 @@ async function contents(key: string): Promise<Contents> {
     const set = saved.find(
       (s) => s.name === name && s.set === true && s.verified?.length,
     );
-    return { ids: set?.tracks ?? [] };
+    const ids = set?.tracks ?? [];
+    return { ids: getSetting("record.repeats") ? ids : [...new Set(ids)] };
   }
   const take = await send<{ loads?: string[]; credits?: RoomCard[] } | null>(
     "recordings",

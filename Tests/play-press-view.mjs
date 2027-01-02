@@ -107,6 +107,24 @@ try {
       await e("new Promise(done=>setTimeout(done,3300))");
       assert.equal(await e("look()"), "dark", "the start was taken back");
     }
+    // A press on a track that is still loading waits for it in the same way.
+    for (const taken of [false, true]) {
+      await rest();
+      await e(
+        "desk.decode=1900;desk.loaded.delete(songs[3].id);__TAURI_INTERNALS__.invoke('desk',{req:{cmd:'control',change:{op:'select',side:0,id:songs[3].id}}})",
+      );
+      await until(
+        "!first().length&&!!document.querySelector('[data-midi=\"a.sync\"]:disabled')&&!button().disabled",
+      );
+      await presses.mouse();
+      await until("look()==='lit waiting'");
+      if (!taken && !room) await shot("loading");
+      if (taken) await presses.mouse();
+      await until("first().length>0");
+      await until(`look()==='${taken ? "dark" : "lit sounds"}'`);
+      await e("new Promise(done=>setTimeout(done,400))");
+      assert.equal(await e("look()"), taken ? "dark" : "lit sounds");
+    }
     await rest();
     await e("desk.wait=2000");
     await presses.keyboard();

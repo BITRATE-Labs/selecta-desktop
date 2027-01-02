@@ -175,7 +175,7 @@ impl Waiting for Seat<'_> {
 }
 
 impl Coordinator {
-    fn coming(&self, side: usize) -> Option<&Arc<Clip>> {
+    pub(crate) fn coming(&self, side: usize) -> Option<&Arc<Clip>> {
         self.local[side].as_ref().filter(|c| c.arriving())
     }
     /// What the room's clock does for its decks, for tracks that arrive here.

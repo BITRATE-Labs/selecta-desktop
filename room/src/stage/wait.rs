@@ -19,6 +19,91 @@ fn limit_paused_drag(m: &mut Change, board: &Board) {
     }
 }
 
+/// A start that was asked for never happens later than this.
+const SOON: u64 = 2 * RATE as u64;
+
+/// Presses on decks whose track is still loading, in the order they came.
+#[derive(Default)]
+pub(crate) struct Early(Vec<(Actor, Change, u64)>);
+impl Early {
+    /// Whether the deck is loading and the press needs no other answer now.
+    pub fn keep(&mut self, board: &Board, who: Actor, m: Change, now: u64) -> bool {
+        let d = &board.decks[m.side];
+        if d.ready() || d.id == Id::default() || (m.id, m.rev) != (d.id, d.rev) {
+            return false;
+        }
+        // There is no record to hold yet.
+        if matches!(
+            m.op,
+            Op::Touch
+                | Op::LetGo
+                | Op::Wheel
+                | Op::Scrub
+                | Op::ScrubTo
+                | Op::EndScrub
+                | Op::Reverse
+        ) {
+            return true;
+        }
+        let starts = matches!(m.op, Op::Play | Op::CueOn) || m.hot_cue;
+        let stops = matches!(m.op, Op::Pause | Op::CueOff | Op::ReturnCue);
+        let places = matches!(
+            m.op,
+            Op::Seek | Op::CueLoop | Op::Loop | Op::Jump | Op::BeatJump
+        );
+        let setting = matches!(
+            m.op,
+            Op::Sync
+                | Op::TempoMaster
+                | Op::Lock
+                | Op::TempoLock
+                | Op::ResetPitch
+                | Op::Range
+                | Op::Pitch
+                | Op::Slip
+                | Op::Transpose
+                | Op::Parts
+        );
+        if !(starts || stops || places || setting) || m.partner.is_some() || self.0.len() >= 64 {
+            return false;
+        }
+        let mine = |(by, old, _): &(Actor, Change, u64)| *by == who && old.side == m.side;
+        // A second press on a button takes the first one back.
+        let again = matches!(m.op, Op::Play | Op::Sync | Op::TempoMaster | Op::Lock)
+            && self
+                .0
+                .iter()
+                .any(|e| mine(e) && e.1.op == m.op && e.1.value == m.value);
+        if setting {
+            self.0.retain(|e| !mine(e) || e.1.op != m.op);
+        } else {
+            self.stop(who, m.side);
+        }
+        if !stops && !again {
+            let until = if starts { now + SOON } else { u64::MAX };
+            self.0.push((who, m, until));
+        }
+        true
+    }
+    /// The DJ did something else with this deck: it no longer starts by itself.
+    pub fn stop(&mut self, who: Actor, side: usize) {
+        self.0
+            .retain(|(by, m, until)| *by != who || m.side != side || *until == u64::MAX);
+    }
+    /// What can happen now, and until when.
+    pub fn due(&mut self, board: &Board, now: u64) -> Vec<(Actor, Change, u64)> {
+        self.0.retain(|(_, m, until)| {
+            let d = &board.decks[m.side];
+            now < *until && (m.id, m.rev) == (d.id, d.rev)
+        });
+        let (due, rest) = std::mem::take(&mut self.0)
+            .into_iter()
+            .partition(|(_, m, _)| board.decks[m.side].ready());
+        self.0 = rest;
+        due
+    }
+}
+
 /// What plays goes on until the move happens.
 #[derive(Clone)]
 pub(crate) struct Wait {
@@ -65,7 +150,9 @@ impl Wait {
     fn chain(&self, side: usize, deck: &mut Deck, m: &Change, now: u64) -> bool {
         let jumps = matches!(m.op, Op::Jump | Op::BeatJump);
         let stays = matches!(m.op, Op::Play | Op::Loop) || m.replaces_partner();
-        if (jumps && (!deck.playing || now < self.until) || stays && !deck.playing)
+        // The rest of a turn that reached the end of the audio here.
+        let turns = m.op == Op::Wheel && !m.rim_only;
+        if (jumps && (!deck.playing || now < self.until) || (stays || turns) && !deck.playing)
             && let Some(to) = self.on(side)
         {
             (deck.pos, deck.loop_in, deck.loop_out) = (to.pos, to.loop_in, to.loop_out);
@@ -153,8 +240,23 @@ pub(crate) trait Waiting {
         }
         late
     }
+    /// The button still showed a stopped deck. Who may pause it may ask.
+    fn plays_already(&self, who: Actor, m: Change) -> bool {
+        let board = *self.board();
+        let d = &board.decks[m.side];
+        m.op == Op::Play
+            && m.partner.is_none()
+            && d.playing
+            && !d.holding
+            && self
+                .try_on(board, who, Change { op: Op::Pause, ..m })
+                .is_ok()
+    }
     /// A press happens now if its audio is here, else as soon as it comes.
     fn press(&mut self, who: Actor, mut m: Change) -> Result<()> {
+        if self.plays_already(who, m) {
+            return Ok(());
+        }
         let i = m.side;
         m.place = None;
         // A preview let go while it waited stays silent, at its cue.
@@ -179,8 +281,19 @@ pub(crate) trait Waiting {
             from.decks[i].length = frames;
         }
         limit_paused_drag(&mut m, &from);
-        let b = self.try_on(from, who, m)?;
-        let ready = !self.lacks(&b, m)? && coming.is_none();
+        let mut b = self.try_on(from, who, m)?;
+        let mut ready = !self.lacks(&b, m)? && coming.is_none();
+        if m.op == Op::Wheel && !from.decks[i].playing && (chained || !ready) {
+            // A turn on a stopped deck is a move to a place. It adds up.
+            let d = &from.decks[i];
+            let at = (d.pos + m.value).clamp(0., d.length as f64 - 1.);
+            m = Change {
+                input: m.input,
+                ..Change::new(i, Op::Seek, at).on(d)
+            };
+            b = self.try_on(from, who, m)?;
+            ready = !self.lacks(&b, m)?;
+        }
         if ready && !chained {
             return self.happen(who, m);
         }
@@ -201,7 +314,13 @@ pub(crate) trait Waiting {
         let m = w.m;
         if matches!(m.op, Op::Scrub | Op::ScrubTo | Op::Wheel) {
             self.refused(m.side, b.decks[m.side].pos as usize);
-            bail!("Preparing audio. Press again when ready")
+            // A hand asks again at once as long as it moves, and letting go
+            // brings the last place.
+            ensure!(
+                m.pointer_move.is_some() || m.op == Op::Wheel,
+                "Preparing audio. Press again when ready"
+            );
+            return Ok(());
         }
         let plays = |board: &Board, k: usize| board.decks[k].playing;
         if w.sides().any(|k| plays(self.board(), k) && !plays(b, k)) {
@@ -212,7 +331,7 @@ pub(crate) trait Waiting {
         let released = matches!(m.op, Op::Touch | Op::LetGo | Op::EndScrub | Op::Reverse)
             || m.op == Op::Loop && m.value <= 0.;
         if !released && w.sides().any(|k| plays(b, k)) {
-            w.until = w.from + 2 * u64::from(RATE);
+            w.until = w.from + SOON;
         }
         for k in w.sides() {
             self.waits_mut().retain(|w| w.on(k).is_none());
@@ -256,7 +375,7 @@ pub(crate) trait Waiting {
                 let length = self.coming(*k);
                 length.is_some_and(|length| d.pos >= length as f64)
             };
-            let m = w.landing();
+            let m = w.landing().resolve(self.board());
             let done = if w.to.iter().any(outside) {
                 Err(anyhow!("Position outside the track"))
             } else if now < w.from || now >= w.until || !self.board().decks[i].ready() {
@@ -280,6 +399,10 @@ pub(crate) trait Waiting {
     }
     /// End the waits of every deck that does something else on board `b`.
     fn replace(&mut self, m: Change, b: &Board) {
+        // What was asked for with a hand on the record outlives the hand.
+        if m.op == Op::Touch && m.value == 0. {
+            return;
+        }
         // These end a wait even if they change nothing.
         let replaces = matches!(
             m.op,

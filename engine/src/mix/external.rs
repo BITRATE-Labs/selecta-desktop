@@ -62,7 +62,7 @@ impl LineFeed<'_> {
 pub(super) fn clean(s: Stereo) -> Stereo {
     s.map(|x| if x.is_finite() { x.clamp(-1., 1.) } else { 0. })
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct LiveMic {
     low: Stereo,
     delay: beat_fx::Delay,
