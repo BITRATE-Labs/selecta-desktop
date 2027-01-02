@@ -86,6 +86,28 @@ pub(super) struct Status {
     keep_interrupted: bool,
     #[serde(skip)]
     received: HashSet<String>,
+    /// A deck waits for these. They go first and are saved at once.
+    #[serde(skip)]
+    decks: HashSet<String>,
+}
+impl Status {
+    /// Move waiting tracks to the front and let failed ones try again.
+    fn for_deck(&mut self, ids: &[String]) {
+        for id in ids {
+            self.decks.insert(id.clone());
+            if let Some(at) = self.pending.iter().position(|job| job.id == *id)
+                && let Some(job) = self.pending.remove(at)
+            {
+                self.pending.push_front(job);
+            }
+            let failed = self.errors.len();
+            self.errors.retain(|e| e.id != *id);
+            if self.errors.len() < failed {
+                self.received.remove(id);
+                self.total -= 1;
+            }
+        }
+    }
 }
 impl Desk {
     // Pausing preserves the queue in memory only. Closing would lose it.
@@ -382,6 +404,9 @@ impl Desk {
         if start {
             *t = Status::default();
         }
+        if v["deck"] == true {
+            t.for_deck(&ids);
+        }
         let before = t.total;
         let ticket = self.beatport.stop.load(Ordering::Relaxed);
         let mut seen = HashSet::new();
@@ -395,12 +420,18 @@ impl Desk {
         );
         for id in accepted {
             t.received.insert(id.clone());
-            t.pending.push_back(Job {
+            let first = t.decks.contains(&id);
+            let job = Job {
                 id,
                 quality: quality.to_string(),
                 epoch,
                 ticket,
-            });
+            };
+            if first {
+                t.pending.push_front(job);
+            } else {
+                t.pending.push_back(job);
+            }
             t.total += 1;
         }
         let count = t.total - before;
@@ -454,14 +485,15 @@ impl Desk {
         loop {
             let job = {
                 let mut t = self.beatport.task.lock();
-                if !ready.is_empty() && (t.cancelling || t.pending.is_empty() || ready.len() >= 25)
+                let wanted = ready.iter().any(|(_, id): &(Entry, Option<String>)| {
+                    id.as_ref().is_some_and(|id| t.decks.contains(id))
+                });
+                if !ready.is_empty()
+                    && (t.cancelling || t.pending.is_empty() || wanted || ready.len() >= 25)
                 {
                     t.checking = true;
                     drop(t);
-                    let keys: Vec<_> = ready
-                        .iter()
-                        .map(|(_, id): &(Entry, Option<String>)| id.clone().unwrap())
-                        .collect();
+                    let keys: Vec<_> = ready.iter().map(|(_, id)| id.clone().unwrap()).collect();
                     let outcome = self.commit_copies(std::mem::take(&mut ready), None);
                     let mut t = self.beatport.task.lock();
                     if let Err(e) = outcome {
@@ -532,5 +564,28 @@ impl Desk {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_deck_can_ask_again_for_a_track_that_failed_in_a_running_queue() {
+        let mut t = Status {
+            total: 2,
+            ..Default::default()
+        };
+        for id in ["7", "8"] {
+            t.received.insert(id.into());
+            t.errors.push(Issue {
+                id: id.into(),
+                message: String::new(),
+                recording: None,
+            });
+        }
+        t.for_deck(&["7".into()]);
+        assert!(!t.received.contains("7") && t.received.contains("8"));
+        assert_eq!((t.errors.len(), t.total), (1, 1));
     }
 }

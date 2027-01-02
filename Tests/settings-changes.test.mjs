@@ -47,7 +47,8 @@ function checkTransition(r, row) {
   if (r.tell) assert.ok(Object.hasOwn(r, "was"), r.id);
   if (r.after === "chosen") assert.ok(Object.hasOwn(r, "value"), r.id);
   if (Object.hasOwn(r, "value")) {
-    if (row.per) assert.ok(r.key.includes("@"), r.id);
+    // The desk writes a value without a page to every page.
+    if (row.per && row.per !== "page") assert.ok(r.key.includes("@"), r.id);
     if (row.native) assert.equal(typeof r.value, typeof r.was, r.id);
     else assert.ok(accepts(r.key, r.value), r.id);
   }

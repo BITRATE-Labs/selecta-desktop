@@ -1,5 +1,6 @@
 import { Empty } from "./empty";
 import { usePlacement } from "./track-placement";
+import { downloadable } from "./beatport-data";
 import {
   useEffect,
   useLayoutEffect,
@@ -160,7 +161,8 @@ function useQuickResults(
 function actionLabel(current: Hit | undefined, filter: Filter, song?: Song) {
   if (current ? !song : filter !== "all" && filter !== "tracks") return "Open";
   if (song?.unavailable && providerReference(song.id)) return "Link audio";
-  if (song?.unavailable && song.beatport) return "Find on Beatport";
+  if (song?.unavailable && song.beatport && !downloadable(song))
+    return "Find on Beatport";
   return "Load";
 }
 

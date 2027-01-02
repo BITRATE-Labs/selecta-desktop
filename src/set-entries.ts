@@ -62,6 +62,38 @@ export function selectedEntries(
   return entries.filter((row) => row.bars + 1e-8 >= minimum);
 }
 
+type Credit = { title?: string; artist?: string; masked?: boolean };
+
+/** What a list calls a track. Two copies with one credit read as one track. */
+export function trackKey(id: string, track?: Credit) {
+  const title = track?.title?.trim();
+  const artist = track?.artist?.trim();
+  return title && artist && !track?.masked
+    ? JSON.stringify([artist.toLowerCase(), title.toLowerCase()])
+    : id;
+}
+
+/**
+ * One row for each track, where it was first played. A short tease before
+ * that, which `counts` leaves out, doesn't decide the track's place.
+ */
+export function onePerTrack<T extends { id: string; start: number }>(
+  entries: T[],
+  key: (id: string) => string,
+  counts: (entry: T) => boolean,
+) {
+  const rows = new Map<string, T[]>();
+  for (const entry of entries) {
+    const name = key(entry.id);
+    const row = rows.get(name);
+    if (row) row.push(entry);
+    else rows.set(name, [entry]);
+  }
+  return [...rows.values()]
+    .map((plays) => ({ first: plays.find(counts) ?? plays[0], plays }))
+    .sort((a, b) => a.first.start - b.first.start);
+}
+
 // Ignore setup and teardown. A suggestion can surface a practice recording
 // but cannot mark it as a set or confirm its tracklist.
 export function sustainedMix(entries: Entry[]) {

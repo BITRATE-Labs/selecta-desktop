@@ -962,7 +962,7 @@ fn a_private_playlist_that_cannot_be_read_still_hides_its_tracks() -> Result<()>
             stamp: "partly".into(),
             references: Default::default(),
             missing: 0,
-            buffer: Default::default(),
+            packed: Default::default(),
             known: Default::default(),
             dropped: Default::default(),
         });

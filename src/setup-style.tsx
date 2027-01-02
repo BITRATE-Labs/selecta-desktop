@@ -248,25 +248,25 @@ export function ExpressSetup({
     >
       <button
         type="button"
+        data-id="setup-classic"
+        disabled={saving}
+        onClick={() => void choose(false)}
+      >
+        <span>
+          <strong>Rekordbox</strong>
+          <small>Loads stopped at the first memory cue</small>
+        </span>
+        <Icon name="arrow" />
+      </button>
+      <button
+        type="button"
         data-id="setup-selecta"
         disabled={saving}
         onClick={() => void choose(true)}
       >
         <span>
           <strong>Selecta</strong>
-          <small>Our preferred setup</small>
-        </span>
-        <Icon name="arrow" />
-      </button>
-      <button
-        type="button"
-        data-id="setup-classic"
-        disabled={saving}
-        onClick={() => void choose(false)}
-      >
-        <span>
-          <strong>Rekordbox-style</strong>
-          <small>As close to Rekordbox as we can get</small>
+          <small>Loads playing, in sync with the other deck</small>
         </span>
         <Icon name="arrow" />
       </button>

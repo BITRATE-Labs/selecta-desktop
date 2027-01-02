@@ -11,6 +11,8 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub(super) const FILE: &str = "decks.json";
+
 struct File {
     latest: Arc<Mutex<Saved>>,
     pending: Sender<Option<Sender<()>>>,
@@ -65,7 +67,7 @@ fn save(path: &Path, value: &Saved) -> Result<()> {
 }
 
 pub(crate) fn open(root: &Path) -> Result<Profile> {
-    let path = root.join("decks.json");
+    let path = root.join(FILE);
     let fault = Arc::new(Mutex::new(None));
     let mut value = read(&path, &mut fault.lock())?;
     Midi::import_preferences(root, &mut value);
@@ -174,7 +176,10 @@ mod tests {
         let p = open(root)?;
         let midi = Midi::using(root.join("midi.json"), p.clone());
         let current = p.request(&json!({"first":{},"from":"0.8.0"}))?;
-        assert_eq!(current["values"].as_object().unwrap().len(), 4);
+        // Those of the old files. The change list adds its own.
+        let moved = |k: &&String| k.starts_with("midi.") || k.starts_with("pickup.");
+        let values = current["values"].as_object().unwrap();
+        assert_eq!(values.keys().filter(moved).count(), 3);
         let output = json!(p.get().output);
         assert_eq!(current["values"]["output"], output);
         assert_eq!(current["values"]["midi.feedback"], false);
@@ -196,10 +201,10 @@ mod tests {
         assert_eq!(fs::read(root.join("controller.json"))?, controller);
         assert_eq!(fs::read(root.join("midi-pickup.json"))?, pickup);
         let after = open(root)?.request(&json!({}))?;
-        assert_eq!(
-            after["values"],
-            json!({"midi.feedback":false,"output":output})
-        );
+        let values = after["values"].as_object().unwrap();
+        assert_eq!(values.keys().filter(moved).count(), 1);
+        assert_eq!(after["values"]["midi.feedback"], false);
+        assert_eq!(after["values"]["output"], output);
         Ok(())
     }
 
@@ -417,15 +422,16 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
         let p = open(root.path()).unwrap();
+        p.request(&json!({"first":{},"from":null})).unwrap();
         assert!(p.get().confirm_close);
         assert!(!p.get().keep_in_tray && p.get().tray_ask);
         p.change(Choice::KeepInTray, true);
         p.change(Choice::ConfirmClose, false);
         p.change(Choice::TrayAsk, false);
-        assert!(p.get().smart_load);
-        p.change(Choice::SmartLoad, false);
-        assert!(!p.get().jog_breaks_sync);
-        p.change(Choice::JogBreaksSync, true);
+        assert!(!p.get().smart_load);
+        p.change(Choice::SmartLoad, true);
+        assert!(p.get().jog_breaks_sync);
+        p.change(Choice::JogBreaksSync, false);
         assert!(!p.get().live_eject);
         p.change(Choice::LiveEject, true);
         p.change(Choice::Sync, true);
@@ -441,8 +447,8 @@ mod tests {
         let p = open(root.path()).unwrap();
         let x = p.get();
         assert!(x.live_eject);
-        assert!(!x.smart_load);
-        assert!(x.jog_breaks_sync);
+        assert!(x.smart_load);
+        assert!(!x.jog_breaks_sync);
         assert!(!x.confirm_close);
         assert!(x.keep_in_tray && !x.tray_ask);
         assert!(x.load(2).lock && x.load(2).sync);

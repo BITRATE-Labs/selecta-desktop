@@ -5,11 +5,11 @@ import type { Work } from "./beatport-account";
 export function quality(): Quality {
   return getSetting("beatport.quality") as Quality;
 }
-export function useBeatportActivity() {
+export function useBeatportActivity(problem = "") {
   const [activity, status] = useState<Activity>(),
     [busy, working] = useState(false),
     [message, report] = useState(""),
-    [error, warn] = useState("");
+    [error, warn] = useState(problem);
   const serial = useRef(0),
     pending = useRef(false);
   const update = useCallback(async () => {
