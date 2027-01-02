@@ -391,6 +391,75 @@ fn download_reads_the_current_index_even_if_the_window_still_shows_missing() -> 
     Ok(())
 }
 #[test]
+fn a_track_for_a_deck_passes_the_queue_and_is_saved_before_the_rest() -> Result<()> {
+    let (_dir, desk) = fresh()?;
+    desk.beatport_request(&json!({"op":"signin"}))?;
+    let status = || desk.beatport_request(&json!({"op":"status"}));
+    // The slow file holds the queue while the others wait.
+    desk.beatport_request(&json!({"op":"download","tracks":["100002","100003","100001"]}))?;
+    desk.beatport_request(&json!({"op":"download","tracks":["100001"],"deck":true}))?;
+    let since = Instant::now();
+    loop {
+        let now = status()?;
+        let waiting = now["waiting"].as_array().unwrap();
+        if now["task"]["current"] != "100001" && !waiting.contains(&json!("100001")) {
+            break;
+        }
+        assert!(
+            now["task"]["errors"].as_array().unwrap().is_empty(),
+            "{now}"
+        );
+        ensure!(since.elapsed() < Duration::from_secs(20), "Timed out");
+        thread::sleep(Duration::from_millis(2));
+    }
+    // Saved when its turn ends, not with the rest of the queue.
+    let files = &desk.data.lock().catalog.beatport.files;
+    assert!(files.values().any(|id| id == "100001"));
+    Ok(())
+}
+#[test]
+fn a_deck_gets_an_arrived_track_while_the_next_one_downloads() -> Result<()> {
+    let (_dir, desk) = fresh()?;
+    desk.beatport_request(&json!({"op":"signin"}))?;
+    let status = || desk.beatport_request(&json!({"op":"status"}));
+    desk.beatport_request(&json!({"op":"download","tracks":["100001","100002"]}))?;
+    let since = Instant::now();
+    while status()?["task"]["current"] != "100002" {
+        ensure!(since.elapsed() < Duration::from_secs(20), "Timed out");
+        thread::sleep(Duration::from_millis(2));
+    }
+    // It has its file, but the library waits for the whole queue.
+    let saved = || {
+        let files = &desk.data.lock().catalog.beatport.files;
+        files.values().any(|id| id == "100001")
+    };
+    assert!(!saved());
+    assert_eq!(status()?["task"]["unsaved"], json!(["100001"]));
+    desk.beatport_request(&json!({"op":"download","tracks":["100001"],"deck":true}))?;
+    assert!(saved());
+    assert_eq!(status()?["task"]["unsaved"], json!([]));
+    let done = wait(&desk)?;
+    assert_eq!((&done["complete"], &done["total"]), (&json!(2), &json!(2)));
+    Ok(())
+}
+#[test]
+fn decks_get_their_tracks_in_the_order_they_asked() -> Result<()> {
+    let (_dir, desk) = fresh()?;
+    desk.beatport_request(&json!({"op":"signin"}))?;
+    // The refused first track pauses the queue, so its order can be read.
+    desk.beatport_request(&json!({"op":"download","tracks":["100007","100001","100002"]}))?;
+    wait(&desk)?;
+    for id in ["100002", "100003", "100001", "100002"] {
+        desk.beatport_request(&json!({"op":"download","tracks":[id],"deck":true}))?;
+    }
+    desk.beatport_request(&json!({"op":"download","tracks":["100008"]}))?;
+    assert_eq!(
+        desk.beatport_request(&json!({"op":"status"}))?["waiting"],
+        json!(["100002", "100003", "100001", "100008"])
+    );
+    Ok(())
+}
+#[test]
 fn manual_unlink_wins_over_a_queued_download_until_rematched() -> Result<()> {
     let (_dir, desk) = fresh()?;
     desk.beatport_request(&json!({"op":"signin"}))?;

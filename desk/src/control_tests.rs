@@ -151,6 +151,11 @@ fn a_practice_start_cannot_survive_a_mode_or_preference_change() -> Result<()> {
     let host = Host::default();
     let mut play = Change::new(0, Op::Play, 0.).on(&core.prepared(0)?);
     play.play_if_idle = true;
+    assert!(!core.preferences.practice_start(), "off until chosen");
+    core.preferences
+        .change(preferences::Choice::SmartLoad, true);
+    core.preferences
+        .request(&json!({"set":{"load.practicePlay":true}}))?;
     assert!(core.preferences.practice_start());
     core.preferences
         .request(&json!({"set":{"record.performance":true}}))?;
@@ -611,6 +616,22 @@ fn the_display_hears_of_a_planned_stop_before_it_happens() -> Result<()> {
     render(50);
     assert_eq!(stops(), (false, None));
     Ok(())
+}
+
+#[test]
+fn the_display_outwaits_a_block_of_mixing_but_no_longer() {
+    let core = ready();
+    let mode = core.mode.lock();
+    let live = mode.session().unwrap().live.clone();
+    drop(mode);
+    let mixing = live.lock();
+    assert!(core.motion().is_none(), "Never waits for a stuck mixer");
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| (0..1000).any(|_| core.motion().is_some()));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        drop(mixing);
+        assert!(asked.join().unwrap());
+    });
 }
 
 /// Mouse, menu, keys and controllers all take the smooth way back.

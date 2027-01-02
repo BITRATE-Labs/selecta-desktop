@@ -80,8 +80,8 @@ impl Default for Settings {
             lock: false,
             remember: true,
             live_eject: false,
-            smart_load: true,
-            jog_breaks_sync: false,
+            smart_load: false,
+            jog_breaks_sync: true,
             solo_fader: false,
             match_loudness: true,
             snap_cue: false,
@@ -291,6 +291,10 @@ impl Profile {
             self.store.changed(&state.saved);
         }
     }
+    /// A saved choice of the window.
+    pub fn value(&self, key: &str) -> Value {
+        self.current.lock().saved.value(key)
+    }
     pub fn deck_setting(&self, v: &Value) -> Result<()> {
         if v["setting"] == "analysis_bpm" {
             let range = field(v, "value")?;
@@ -451,10 +455,8 @@ mod tests {
             )?)?;
             let profile = Profile::new(saved, Box::new(Memory));
             let snapshot = profile.request(&json!({"first":{}, "from":"0.8.0"}))?;
-            assert_eq!(
-                snapshot["values"],
-                json!({"sync":true,"output":profile.get().output})
-            );
+            assert_eq!(snapshot["values"]["sync"], true);
+            assert!(snapshot["values"].get("seek_timeout_ms").is_none());
             assert!(snapshot["defaults"].get("seek_timeout_ms").is_none());
             assert!(
                 profile

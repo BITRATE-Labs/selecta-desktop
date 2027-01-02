@@ -271,12 +271,12 @@ try {
   await shot("welcome-manual");
   await click("[data-id=setup-classic]");
   await until("!" + has("dialog[open]"));
-  await done("", false);
+  await done("", "default");
   assert.deepEqual(
     await e(
-      '[snap.deck_settings.smart_load,snap.deck_settings.jog_breaks_sync,snap.deck_settings.sync,JSON.parse(localStorage["test.settings"]).values["load.firstAtZero"]]',
+      "[snap.deck_settings.smart_load,snap.deck_settings.jog_breaks_sync,snap.deck_settings.sync]",
     ),
-    [false, true, false, false],
+    [false, true, false],
   );
 
   // A saved name is filled in, and clearing it is allowed.
@@ -316,7 +316,7 @@ try {
   assert.deepEqual(
     await e(`(()=>{const first=document.querySelector("dialog[open] .setupLiveLoad button");
       return [first.getAttribute("aria-label"),first.getAttribute("aria-pressed"),!!document.querySelector("dialog[open] input:not([type=checkbox])")]})()`),
-    ["Live load", "true", false],
+    ["Live load", "false", false],
   );
   await button("Skip setup");
   await done("DJ Honey", before);
@@ -403,9 +403,8 @@ try {
   );
   assert.match(
     tray,
-    /Closing the window will stop audio, recording and output to OBS\./,
+    /Closing the window will stop audio, recording and output to OBS, and leave any room you’re in\./,
   );
-  assert.match(tray, /clear the decks and leave any room you’re in\./);
   await click("[data-id=tray-cancel]");
   await until("!" + has("[data-id=tray-prompt]"));
 
@@ -424,11 +423,12 @@ try {
   assert.equal(await e("calls.includes('library')"), false);
   await e("finishLibrary()");
   await shot("update-offer");
+  // The rest of the way to the new version: update-flow-view.mjs.
   await click("[data-id=update-now]");
-  await until(has("dialog[open] progress"));
-  await shot("update-progress");
+  await until(has("dialog[open] [data-id=update-steps]"));
   assert.equal(await e("!!window.restarted"), false);
   await e("finish()");
+  await delay(3000);
   await until("window.restarted");
   assert.equal(
     await e(count("prepare")),
@@ -448,27 +448,6 @@ try {
   await click("[data-id=title-update]");
   await until(has(offer));
   assert.equal(await e("!!window.restarted"), false);
-  await button("Restart");
-  await until("window.restarted");
-
-  // A set starting after Update revokes the requested restart. The transfer
-  // can resume when idle, without forcing the DJ to relaunch.
-  await open("?update=15");
-  await until(has(offer) + "&&up.busy");
-  await click("[data-id=update-now]");
-  await e("snap.view.board.decks[0].playing=true;snap.token++");
-  await until(
-    'document.querySelector("[data-id=update-offer]").innerText.includes("Selecta will ask before restarting.")',
-  );
-  await e("pauseUpdate()");
-  await until(`${pill}==="Update 0.8.1"`);
-  await e("snap.view.board.decks[0].playing=false;snap.token++");
-  await until(`${count("download")}===2&&up.busy`);
-  await e("finish()");
-  await until(`${pill}?.startsWith("Update ready")`);
-  assert.equal(await e("!!window.restarted"), false);
-  assert.equal(await e(count("prepare")), 0);
-
   // Downloading an incompatible room protocol does not select it.
   await open("?update=12&different");
   await until(has(offer));
@@ -476,31 +455,8 @@ try {
   await until(`${pill}?.startsWith("Update ready")`);
   assert.equal(await e("up.pending || !!window.restarted"), false);
   await click("[data-id=update-now]");
-  await until("window.restarted");
-  assert.equal(await e(count("prepare")), 1);
+  await until(`${count("prepare")}===1`);
   assert.equal(await e(count("download")), 1);
-
-  // Dismissing the offer while waiting withdraws the request to restart.
-  await open("?update=20&different");
-  await until(has(offer));
-  await click("[data-id=update-now]");
-  await button("Not now");
-  await e("finish()");
-  await until(`${pill}?.startsWith("Update ready")`);
-  assert.equal(await e("up.pending || !!window.restarted"), false);
-
-  // A failure stays in the popup and in the title bar, and can be tried again.
-  await open("?update=43");
-  await until(has(offer));
-  await click("[data-id=update-now]");
-  await e("fail()");
-  await until(has("dialog[open] [role=alert]"));
-  assert.equal(await e(pill), "Update 0.8.1");
-  await shot("update-failed");
-  await click("[data-id=update-now]");
-  await until("up.busy");
-  await e("finish()");
-  await until("window.restarted");
 
   // No overlap, no popup at the next check. Test staying in the foreground
   // and returning after sleep, including a failed launch lookup.
@@ -555,61 +511,14 @@ try {
   await e("advance()");
   assert.equal(await e(`!!${pill} || up.busy || ${has(offer)}`), false);
 
-  // During a set, the first click stages the download. Only confirmation
-  // after it finishes may close the desk and save that recording.
-  for (const automatic of [true, false]) {
-    await open("?update=22&recording" + (automatic ? "&automatic" : ""));
-    await until(`${pill}==="Update 0.8.1"`);
-    await click("[data-id=title-update]");
-    await until(has(offer));
-    await click("[data-id=update-now]");
-    await until("up.busy");
-    assert.equal(await e(count("prepare")), 1);
-    assert.equal(await e("!!window.restarted"), false);
-    await e("finish()");
-    await until(
-      'document.querySelector("[data-id=update-offer]").innerText.includes("On next launch")',
-    );
-    assert.equal(
-      await e("document.activeElement?.textContent"),
-      "On next launch",
-    );
-    assert.equal(await e(has("[data-id=update-dont-ask]")), false);
-    assert.match(
-      await e(`document.querySelector("${offer}").innerText`),
-      automatic ? /save your background recording/ : /save your recording/,
-    );
-    assert.equal(await e("!!window.restarted"), false);
-    await button("On next launch");
-    assert.equal(await e("!!snap.record && !window.restarted"), true);
-    await click("[data-id=title-update]");
-    await until(has(offer));
-    await click("[data-id=update-now]");
-    await until("window.restarted");
-    assert.deepEqual(await e("approvedSession.recording"), [
-      "take-1",
-      automatic,
-    ]);
-  }
-
   // A quiet desk can resume the transfer but must not open a late dialog.
-  for (const [mode, step] of [
-    ["playing", "Selecta will ask before restarting."],
-    ["recording", "Selecta will ask before restarting."],
-    ["inroom", "Leave the room before updating."],
-  ]) {
+  for (const mode of ["playing", "recording", "inroom"]) {
     await open("?update=22&" + mode);
     await until(`${pill}==="Update 0.8.1"`);
     assert.equal(await e(has(offer)), false);
     assert.equal(await e(count("download")), 0);
     await click("[data-id=title-update]");
     await until(has(offer));
-    assert.ok(
-      await e(
-        `document.querySelector("${offer}").innerText.includes("${step}")`,
-      ),
-      mode,
-    );
     await button("Not now");
     await e(
       'snap.view.board.decks.forEach(d=>d.playing=false);snap.record=null;snap.room={...snap.room,role:"solo",group:undefined,online:false};snap.token++',

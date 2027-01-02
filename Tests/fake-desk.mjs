@@ -56,6 +56,7 @@ checking:n8(()=>false),importing:{active:false},samples:[],
 view:{at:0,sampled:0,board:{decks:n8(deck),cross:1,master:.8,fx:"filter",output:undefined},phones:{cue:n8(()=>false),master:false,blend:0,level:.7},levels:{a:0,b:0,c:0,d:0,e:0,f:0,g:0,h:0,master:0,phones:0,pre_fader:n8(()=>0),pre_rms:n8(()=>0)}},
 audio:{detail:"",running:true,error:"",separate:true,choice:{main:"",phones:"",pair:0},local:{mic:0,mic_low:1,mic_high:1,mic_level:1,booth:1,speakers:1,input:n8(()=>0),line:n8(()=>false)},overloads:0,devices:[]},
 room:{role:"solo",online:false,invite:"",notice:0,message:"",reconnects:0,blocked:0,rtt_ms:0,control_scheduled:true,socket_scheduled:true,lead_ms:0,stale:0,missed:0,loading_error:n8(()=>null)},warning:"",learning:null,midi_targets:ask.has("locked")?["mix.cross"]:[]};
+if(ask.has("fresh"))Object.assign(snap.deck_settings,{smart_load:false,jog_breaks_sync:true});
 window.sent=[];window.calls=[];
 snap.recordings={automatic:true,active:null,folder:"C:/Sets",custom:false,free:2**38,active_free:2**38,stopped:null};
 if(ask.has("flx")){snap.controller="FLX10";snap.room.online=true;snap.audio.choice.main="Speakers (Realtek(R) Audio)";}
@@ -166,7 +167,7 @@ const reply=(req)=>{
    const events=pages>0?lent.splice(0,1):[];pages-=events.length;
    return {room:1,people:ask.has("people")?crew.map(({role,name})=>({role,name})):[{role:"host",name:"Alex"},{role:"dj-2",name:"Friend"}],events,active:!!events.length,roomShare:false};}
   case "log": return req.action==="crashed"&&ask.has("crash");
-  case "room": return "previous";
+  case "room": return ask.has("startroom")?"previous":"skip";
   case "agent": return {level:"off"};
   case "agent_bridge": if(req.claim)return window.agentAsks; window.agentSays=req; return null;
   case "stage": if(ask.has("visuals"))return {enabled:true,url:location.origin+"/",clients:1};
