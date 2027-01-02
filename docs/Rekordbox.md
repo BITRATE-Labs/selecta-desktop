@@ -37,13 +37,13 @@ The app reads a temporary copy of the database and saves a local index of names,
 
 **Check for changes** looks for saved database changes on startup and about once a minute while the window is visible and the decks, recorder and review are idle. Turn it off to stay on your last snapshot. Use **Refresh** to read changes now, including after reconnecting a music drive. For XML, export again to the same file. **Check for changes** looks at that file on startup.
 
-Your changes stay in this app. If both libraries set the same pad, your cue wins here. Use the flag on the deck to see, hide or restore an imported mark. Removing your local pad reveals the source cue unless you hid it. See [how cues and plays combine](Library-and-pads.md#how-does-a-library-refresh-work).
+Your changes stay in this app. If both libraries set the same pad, your cue wins here. Cues and loops keep their Rekordbox color until you choose one here. An XML export writes the same green on a green cue and on one without a color, so both keep Selecta’s colors. Use the flag on the deck to see, hide or restore an imported mark. Removing your local pad reveals the source cue unless you hid it. See [how cues and plays combine](Library-and-pads.md#how-does-a-library-refresh-work).
 
 ## What might be missing?
 
 A Beatport entry can use a local recording. The app checks track details, compares plausible copies and prefers the best matching file by default. [Music folders](Connections.md#find-music-on-this-computer) explains when it asks you to choose. The playlist keeps its order and repeated entries. Compatible cues from a service row stay available alongside those on the local edit.
 
-Double-click a missing Beatport row or use [Library → Beatport](Connections.md#use-a-beatport-track) to choose the recording. If two edits could match, the app waits for your choice. Other unavailable service entries stay visible. A recording still needs its exact original audio for replay.
+Load a missing Beatport row like any other track. If Selecta can’t download it, [Library → Beatport](Connections.md#use-a-beatport-track) opens at that track with the reason. If two edits could match, the app waits for your choice. Other unavailable service entries stay visible. A recording still needs its exact original audio for replay.
 
 Smart playlists show saved entries only. A readable analysis file supplies the beat positions. Selecta playback uses a straight 4/4 grid. Check changing tempos in **Edit track → Grid**. If a source is busy, wait until it finishes saving and choose **Refresh**. You can also choose a collection XML or use local folders.
 

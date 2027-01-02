@@ -72,13 +72,22 @@ try {
   assert.equal(await e(`all('${sessions}').length`), 1);
   await e(`q('${sessions}').click()`);
   await until(`all('${tracks}').length===6`);
-  assert.equal(
-    await e(
-      `all('${tracks}').some(row=>row.innerText.includes(firstTitle)&&row.innerText.includes("Friend"))`,
-    ),
-    true,
+  // The rows come first, then the names from the library and the room.
+  await until(
+    `all('${tracks}').some(row=>row.innerText.includes(firstTitle)&&row.innerText.includes("Friend"))`,
   );
   await shot("after-leaving");
+  // Leaving while the database still opens drops the session, and the page
+  // kept for Back can then hold the database closed to the next one.
+  await until(`new Promise((done,fail)=>{
+    const open=indexedDB.open("selecta-session-history");
+    open.onerror=()=>fail(open.error);
+    open.onsuccess=()=>{
+      const saved=open.result.transaction("tracks").objectStore("tracks").get('${first}');
+      saved.onsuccess=()=>{open.result.close();done(saved.result?.length===6);};
+      saved.onerror=()=>fail(saved.error);
+    };
+  })`);
   await navigate("library=28&historyCase=reopen");
   await until("window.histCase==='reopen'");
   await open();
@@ -95,11 +104,8 @@ try {
     `all('${sessions}').find(row=>row.dataset.source==='${first}').click()`,
   );
   await until(`all('${tracks}').length===6`);
-  assert.equal(
-    await e(
-      `all('${tracks}').some(row=>row.innerText.includes("Guest example")&&row.innerText.includes("Friend"))`,
-    ),
-    true,
+  await until(
+    `all('${tracks}').some(row=>row.innerText.includes("Guest example")&&row.innerText.includes("Friend"))`,
   );
   await shot("history-reopened");
   console.log(

@@ -32,7 +32,7 @@ window.metrics=()=>[...document.querySelectorAll(".deckColumn .deck")].map(deck=
   const pause=box(".pauseHint");
   return {
     left, width:body.w, height:body.h,
-    gaps:[near(play,keys),near(keys,master),near(play,tabs)].map(r),
+    gaps:[near(play,keys),near(keys,box(".masterRow")),near(play,tabs)].map(r),
     tops:groups.map(g=>r(g.y-top)),
     pad:limits(pad).map(r),tab:limits(box(".bankTab")).map(r),master:limits(master).map(r),
     fader:r(rail.h), faderTop:r(rail.y-body.y),

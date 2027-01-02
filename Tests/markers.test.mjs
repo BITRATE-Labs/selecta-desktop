@@ -13,6 +13,7 @@ import {
   ownFirst,
   label,
   look,
+  memoryCues,
   stopNames,
 } from "../src/markers.ts";
 
@@ -33,6 +34,26 @@ test("loading prefers a memory cue on a pad to a later unassigned cue", () => {
   assert.equal(start([first, both, last]), 20);
   assert.equal(start([first, { ...both, kind: "loop", end: 24 }, last]), 30);
   assert.equal(start([first]), 10);
+});
+
+test("the Memory tab lists what a deck can call as a memory, in time order", () => {
+  const cue = (key, at, more) => ({ key, at, slot: null, name: "", ...more });
+  const song = track({
+    mine: {
+      hidden: ["hidden"],
+      cues: [cue("own", 30), cue("both", 10, { slot: 2, memory: true })],
+    },
+    imported: [
+      cue("late", 50),
+      cue("loop", 20, { end: 24, kind: "loop" }),
+      cue("hidden", 25),
+      cue("pad", 15, { slot: 1 }),
+      cue("outside", 1000),
+    ],
+  });
+  const keys = memoryCues(song, 1000).map((c) => c.key);
+  assert.deepEqual(keys, ["both", "loop", "own", "late"]);
+  assert.deepEqual(memoryCues(undefined, 1000), []);
 });
 
 test("a local key wins even if the import had a different pad", () => {
@@ -147,6 +168,13 @@ test("only the editor pairs the imported pad with a memory cue on the same frame
   assert.equal(pins[0].hover, true);
   assert.equal(pins[0].note, "pad\nline");
   assert.equal(look(pins[0]), gold);
+  // A color that came with the memory cue stays off the pad.
+  const plain = look(onPad(song, 2));
+  delete song.mine.styles;
+  song.source.cues.find((c) => c.key === "memory").art = gold;
+  assert.deepEqual(look(markers(song)[0]), plain);
+  song.mine = structuredClone(before.mine);
+  song.source = structuredClone(before.source);
   assert.equal(label(pins[0]), "Pad 3");
   // The loop keeps its slot color when the memory cue is paired.
   assert.deepEqual(look(pins[2]), { ink: "gold", icon: "loop" });

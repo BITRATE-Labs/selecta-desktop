@@ -91,10 +91,7 @@ function loadRefusal(
   smart: boolean,
   replace?: LoadReplacement,
 ) {
-  if (
-    replace &&
-    (!d.playing || d.rev !== replace.before || !canRequestLoad(d, s))
-  )
+  if (replace && (d.rev !== replace.before || !canRequestLoad(d, s)))
     return "Deck changed. Choose the track again.";
   if (
     !replace &&

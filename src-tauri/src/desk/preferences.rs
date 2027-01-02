@@ -11,6 +11,8 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub(super) const FILE: &str = "decks.json";
+
 struct File {
     latest: Arc<Mutex<Saved>>,
     pending: Sender<Option<Sender<()>>>,
@@ -60,12 +62,21 @@ fn save(path: &Path, value: &Saved) -> Result<()> {
     let mut temp = NamedTempFile::new_in(path.parent().unwrap())?;
     serde_json::to_writer_pretty(&mut temp, value)?;
     temp.as_file().sync_all()?;
-    temp.persist(path).map_err(|e| e.error)?;
+    // A virus scanner or search index may hold the old file for a moment.
+    let mut tries = 20;
+    while let Err(e) = temp.persist(path) {
+        tries -= 1;
+        if tries == 0 || e.error.kind() != std::io::ErrorKind::PermissionDenied {
+            return Err(e.error.into());
+        }
+        temp = e.file;
+        thread::sleep(Duration::from_millis(50));
+    }
     Ok(())
 }
 
 pub(crate) fn open(root: &Path) -> Result<Profile> {
-    let path = root.join("decks.json");
+    let path = root.join(FILE);
     let fault = Arc::new(Mutex::new(None));
     let mut value = read(&path, &mut fault.lock())?;
     Midi::import_preferences(root, &mut value);
@@ -118,6 +129,26 @@ pub(crate) fn open(root: &Path) -> Result<Profile> {
 mod tests {
     use super::*;
     use selecta_desk::preferences::{Choice, Settings};
+    use std::os::windows::fs::OpenOptionsExt;
+    #[test]
+    fn a_file_held_for_a_moment_is_still_saved() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(FILE);
+        save(&path, &Saved::default())?;
+        // An open file that nobody may replace, as a virus scanner keeps it.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)?;
+        assert!(NamedTempFile::new_in(dir.path())?.persist(&path).is_err());
+        let free = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        let result = save(&path, &Saved::default());
+        free.join().unwrap();
+        result
+    }
     #[test]
     fn only_successful_outside_edits_leave_names_without_values() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -174,7 +205,10 @@ mod tests {
         let p = open(root)?;
         let midi = Midi::using(root.join("midi.json"), p.clone());
         let current = p.request(&json!({"first":{},"from":"0.8.0"}))?;
-        assert_eq!(current["values"].as_object().unwrap().len(), 4);
+        // Those of the old files. The change list adds its own.
+        let moved = |k: &&String| k.starts_with("midi.") || k.starts_with("pickup.");
+        let values = current["values"].as_object().unwrap();
+        assert_eq!(values.keys().filter(moved).count(), 3);
         let output = json!(p.get().output);
         assert_eq!(current["values"]["output"], output);
         assert_eq!(current["values"]["midi.feedback"], false);
@@ -196,35 +230,56 @@ mod tests {
         assert_eq!(fs::read(root.join("controller.json"))?, controller);
         assert_eq!(fs::read(root.join("midi-pickup.json"))?, pickup);
         let after = open(root)?.request(&json!({}))?;
-        assert_eq!(
-            after["values"],
-            json!({"midi.feedback":false,"output":output})
-        );
+        let values = after["values"].as_object().unwrap();
+        assert_eq!(values.keys().filter(moved).count(), 1);
+        assert_eq!(after["values"]["midi.feedback"], false);
+        assert_eq!(after["values"]["output"], output);
         Ok(())
     }
 
     #[test]
-    fn new_profiles_start_compressed_and_keep_an_explicit_opt_out() {
+    fn new_profiles_start_uncompressed_and_keep_an_explicit_choice() {
         let root = tempfile::tempdir().unwrap();
         let p = open(root.path()).unwrap();
         let out = p.get().offline().mix.board.output;
-        assert!(out.compressor && out.ceiling <= -1.);
+        assert!(out.limiter && out.ceiling <= -1.);
         assert_eq!((out.headroom, out.makeup, out.threshold), (4., 0., -6.));
-        assert!(out.upward && out.multiband && out.rider);
-        assert_eq!((out.rider_max, out.lift_max), (2., 2.));
+        assert!(!out.compressor && !out.upward && !out.multiband && out.rider);
+        assert_eq!((out.rider_max, out.lift_max), (0., 2.));
         p.output(MasterBus {
-            compressor: false,
-            upward: false,
-            multiband: false,
-            rider_max: 0.,
+            compressor: true,
+            upward: true,
+            multiband: true,
+            rider_max: 2.,
             ..out
         });
         p.flush();
         drop(p);
         let p = open(root.path()).unwrap();
-        let opted_out = p.get().offline().mix.board.output;
-        assert!(!opted_out.compressor && !opted_out.upward && !opted_out.multiband);
-        assert_eq!(opted_out.rider_max, 0.);
+        let chosen = p.get().offline().mix.board.output;
+        assert!(chosen.compressor && chosen.upward && chosen.multiband);
+        assert_eq!(chosen.rider_max, 2.);
+    }
+
+    #[test]
+    fn reset_master_reaches_the_defaults_in_the_mix_and_in_the_profile() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("Data");
+        fs::create_dir(&root)?;
+        let desk = Desk::open(root, dir.path().into(), "reset".into(), true)?;
+        for (op, value) in [("compressor", 1.), ("ceiling", -3.), ("reset_output", 0.)] {
+            let change = json!({"op":op,"side":0,"value":value});
+            desk.dispatch(json!({"cmd":"control","change":change}))?;
+        }
+        // The moves of a reset reach the mixer one after the other.
+        let planned = || -> Result<MasterBus> { Ok(desk.mode.lock().session()?.planned().output) };
+        let end = Instant::now() + Duration::from_secs(5);
+        while planned()? != MasterBus::performance() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(planned()?, MasterBus::performance());
+        assert_eq!(desk.preferences.get().output, MasterBus::performance());
+        Ok(())
     }
 
     #[test]
@@ -266,13 +321,6 @@ mod tests {
             } else {
                 MasterBus {
                     eq: old.eq,
-                    response: old.response,
-                    threshold: old.threshold,
-                    headroom: old.headroom,
-                    ceiling: old.ceiling,
-                    compressor: false,
-                    limiter: false,
-                    rider: false,
                     ..MasterBus::performance()
                 }
             };
@@ -417,13 +465,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
         let p = open(root.path()).unwrap();
+        p.request(&json!({"first":{},"from":null})).unwrap();
         assert!(p.get().confirm_close);
         assert!(!p.get().keep_in_tray && p.get().tray_ask);
         p.change(Choice::KeepInTray, true);
         p.change(Choice::ConfirmClose, false);
         p.change(Choice::TrayAsk, false);
-        assert!(p.get().smart_load);
-        p.change(Choice::SmartLoad, false);
+        assert!(!p.get().smart_load);
+        p.change(Choice::SmartLoad, true);
         assert!(!p.get().jog_breaks_sync);
         p.change(Choice::JogBreaksSync, true);
         assert!(!p.get().live_eject);
@@ -441,7 +490,7 @@ mod tests {
         let p = open(root.path()).unwrap();
         let x = p.get();
         assert!(x.live_eject);
-        assert!(!x.smart_load);
+        assert!(x.smart_load);
         assert!(x.jog_breaks_sync);
         assert!(!x.confirm_close);
         assert!(x.keep_in_tray && !x.tray_ask);

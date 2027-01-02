@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
 import type { Snapshot } from "./api";
-import { withDjs } from "./room-control";
 
 // This is a hold for this session. All panes share one native read-ahead queue.
 let paused = false;
@@ -34,9 +33,7 @@ export function usePreloadWork(s: Snapshot) {
         : "Preparing nearby tracks"
       : held
         ? "Paused"
-        : withDjs(s.room)
-          ? "Available in solo play"
-          : "Idle",
+        : "Idle",
     problem: "",
     canPause: "__TAURI_INTERNALS__" in window,
     setPaused,

@@ -70,6 +70,7 @@
   margin-right: 0.38em;
 }
 .streamNotice {
+  margin-top: var(--record-room, 0);
   padding: 12px 16px;
   font-size: 1.1rem;
 }
@@ -80,8 +81,8 @@
   background: #2b2414;
   border-color: var(--amber);
 }
-body:has([data-id="record-stopped"]) .streamNotice {
-  margin-top: 4em;
+body:has([data-id="record-stopped"]) {
+  --record-room: 4em;
 }
 dialog:has(.castPanel) {
   width: min(43rem, 95vw);
@@ -90,9 +91,6 @@ dialog:has(.castPanel) {
 dialog[open]:has(.castStop) {
   display: flex;
   flex-direction: column;
-}
-.castPanel:has(.castStop) > * {
-  flex-shrink: 0;
 }
 .castPanel .castStop {
   position: sticky;
@@ -139,7 +137,7 @@ dialog[open]:has(.castPreview) {
   flex-direction: column;
   width: min(48rem, 95vw);
 }
-.castPanel:has(.castPreview) > * {
+.castPanel > * {
   flex-shrink: 0;
 }
 .castPreview {

@@ -169,7 +169,7 @@ export const Browser = memo(function Browser({
   }, []);
   const [hover, point] = useState("");
   const preloadPaused = usePreloadPaused();
-  const local = !shared && !preloadPaused && "__TAURI_INTERNALS__" in window;
+  const local = !preloadPaused && "__TAURI_INTERNALS__" in window;
   const [held, hoverLocal] = useState("");
   useEffect(() => {
     if (!local) {
