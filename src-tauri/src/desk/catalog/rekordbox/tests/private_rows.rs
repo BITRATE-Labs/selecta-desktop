@@ -1,6 +1,7 @@
 //! What a private row of a linked library says about its file.
 use super::*;
 use crate::desk::computers;
+use std::slice::from_ref;
 
 fn read(desk: &Desk) {
     let mut rows = PrivateRows::default();
@@ -261,10 +262,10 @@ fn a_loaded_serato_track_is_known_while_its_file_is_missing() -> Result<()> {
     // Edited while it was back, and gone before anything read it again.
     fs::write(&song, [&wav[..], b"LIST\x04\0\0\0INFO"].concat())?;
     library("refresh")?;
-    assert_eq!(unread(desk), [alpha.key.clone()]);
+    assert_eq!(unread(desk), from_ref(&alpha.key));
     fs::remove_file(&song)?;
     library("refresh")?;
-    assert_eq!(unread(desk), [alpha.key.clone()]);
+    assert_eq!(unread(desk), from_ref(&alpha.key));
     lock(desk, &alpha.key, false)?;
     // One that was never there.
     let deep = list("深い").key;
