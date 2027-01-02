@@ -50,7 +50,10 @@ try {
   await press("open-take-1770700000000-beef");
   await until('!!q(".reviewTracks li")');
   const count = 'document.querySelectorAll(".reviewTracks li").length';
-  assert.equal(await e(count), 185);
+  // Each track once, with its repeats one press away.
+  assert.equal(await e(count), 30);
+  await press("repeated-tracks");
+  await until(count + "===185");
   assert.equal(
     await e('document.querySelectorAll(".audit details[open]").length'),
     0,

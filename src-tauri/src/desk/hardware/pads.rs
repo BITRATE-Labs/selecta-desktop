@@ -20,16 +20,18 @@ impl Desk {
     }
 
     fn pad_bank(&self, i: usize, g: &Gesture) -> Result<(Bank, u8)> {
-        Ok(if let Some((mode, page)) = g.bank {
-            let bank = Bank::from_mode(mode)?;
-            if g.down {
-                self.bank(i, bank, page)?
-            }
-            (bank, page)
-        } else {
+        let now = {
             let p = self.pads.lock();
             (p.banks[i], p.pages[i])
-        })
+        };
+        let Some((mode, page)) = g.bank else {
+            return Ok(now);
+        };
+        let pad = (Bank::from_mode(mode)?, page);
+        if g.down && pad != now {
+            self.bank(i, pad.0, page)?
+        }
+        Ok(pad)
     }
 
     pub(super) fn midi_pad(

@@ -12,8 +12,8 @@ pub enum Action {
     Minimize,
     Toggle,
     Drag,
-    Menu,
-    ContextMenu,
+    Move,
+    Size,
     Close,
     /// Flash the taskbar button until the window comes to the front. Silent.
     Attention,
@@ -51,8 +51,10 @@ fn toggle(window: &WebviewWindow) -> tauri::Result<()> {
     result
 }
 
+// Async, like every command: a synchronous one runs inside a WebView2 event on
+// the window's thread, and no reply or picture arrives until it returns.
 #[tauri::command]
-pub fn caption(window: WebviewWindow, action: Action) -> Result<bool, String> {
+pub async fn caption(window: WebviewWindow, action: Action) -> Result<bool, String> {
     use Action::*;
     let result = match action {
         // The lab locates only its own windows by PID and rehearsal title.
@@ -76,70 +78,76 @@ pub fn caption(window: WebviewWindow, action: Action) -> Result<bool, String> {
             });
             window.close()
         }
-        Menu | ContextMenu => {
-            #[cfg(windows)]
-            system_menu(&window, matches!(action, ContextMenu))?;
-            return Ok(false);
-        }
+        #[cfg(windows)]
+        Move => system_command(
+            &window,
+            windows_sys::Win32::UI::WindowsAndMessaging::SC_MOVE,
+        ),
+        #[cfg(windows)]
+        Size => system_command(
+            &window,
+            windows_sys::Win32::UI::WindowsAndMessaging::SC_SIZE,
+        ),
+        #[cfg(not(windows))]
+        Move | Size => Ok(()),
     };
     result.map(|_| false).map_err(|e| e.to_string())
 }
 
+/// Move and Size from the window menu. Posted, so Windows runs its loop from the
+/// window's own messages, where replies go on.
 #[cfg(windows)]
-fn system_menu(window: &WebviewWindow, at_pointer: bool) -> Result<(), String> {
-    use windows_sys::Win32::{
-        Foundation::POINT,
-        UI::WindowsAndMessaging::{
-            EnableMenuItem, GetCursorPos, GetSystemMenu, IsZoomed, MF_BYCOMMAND, MF_ENABLED,
-            MF_GRAYED, PostMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE,
-            SetMenuDefaultItem, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_SYSCOMMAND,
-        },
+fn system_command(window: &WebviewWindow, command: u32) -> tauri::Result<()> {
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::SetFocus,
+        Shell::SetWindowSubclass,
+        WindowsAndMessaging::{PostMessageW, WM_SYSCOMMAND},
     };
-    let origin = window.inner_position().map_err(|e| e.to_string())?;
-    let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    let mut point = POINT {
-        x: origin.x,
-        y: origin.y + (32. * scale).round() as i32,
-    };
-    let handle = window.hwnd().map_err(|e| e.to_string())?.0;
-    // Synchronous Tauri commands run on the window thread. The OS owns the
-    // window's menu. Only dispatch the item Windows actually returned.
-    unsafe {
-        let menu = GetSystemMenu(handle, 0);
-        if menu.is_null() {
-            return Err("Windows could not open the window menu.".into());
-        }
-        if at_pointer {
-            GetCursorPos(&mut point);
-        }
-        let zoomed = IsZoomed(handle) != 0;
-        for (id, enabled) in [
-            (SC_RESTORE, zoomed),
-            (SC_SIZE, !zoomed),
-            (SC_MOVE, !zoomed),
-            (SC_MAXIMIZE, !zoomed),
-        ] {
-            EnableMenuItem(
-                menu,
-                id,
-                MF_BYCOMMAND | if enabled { MF_ENABLED } else { MF_GRAYED },
-            );
-        }
-        SetMenuDefaultItem(menu, SC_CLOSE, 0);
-        let command = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            0,
-            handle,
-            std::ptr::null(),
-        );
-        if command > 0 {
+    let handle = window.hwnd()?.0 as isize;
+    window.run_on_main_thread(move || {
+        let handle = handle as _;
+        // SAFETY: on the window's own thread. All of it fails harmlessly for a
+        // window that has since closed.
+        unsafe {
+            SetWindowSubclass(handle, Some(keys_for_loop), 1, 0);
+            SetFocus(handle);
             PostMessageW(handle, WM_SYSCOMMAND, command as usize, 0);
         }
+    })
+}
+
+/// The loop reads arrow keys, Enter and Escape from this window, so it has the
+/// focus until the loop ends and not the page.
+#[cfg(windows)]
+unsafe extern "system" fn keys_for_loop(
+    window: windows_sys::Win32::Foundation::HWND,
+    message: u32,
+    w: usize,
+    l: isize,
+    id: usize,
+    _: usize,
+) -> isize {
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::GetFocus,
+        Shell::{DefSubclassProc, RemoveWindowSubclass},
+        WindowsAndMessaging::{SendMessageW, WM_SETFOCUS, WM_SYSCOMMAND},
+    };
+    // The WebView's own handler would give the focus straight back to the page.
+    if message == WM_SETFOCUS {
+        return 0;
     }
-    Ok(())
+    // SAFETY: Windows calls this on the window's thread with its own arguments.
+    unsafe {
+        let result = DefSubclassProc(window, message, w, l);
+        if message == WM_SYSCOMMAND {
+            // The loop is over. Now that handler may have it.
+            RemoveWindowSubclass(window, Some(keys_for_loop), id);
+            if GetFocus() == window {
+                SendMessageW(window, WM_SETFOCUS, 0, 0);
+            }
+        }
+        result
+    }
 }
 
 #[cfg(windows)]
@@ -176,6 +184,11 @@ pub fn refuse_focus() {
             return 1;
         }
         unsafe { CallNextHookEx(std::ptr::null_mut(), code, w, l) }
+    }
+    // Nobody else's focus is there, and a move or a size needs it.
+    #[cfg(test)]
+    if crate::window_thread::hidden() {
+        return;
     }
     // Lives as long as the rehearsal's window thread.
     unsafe {

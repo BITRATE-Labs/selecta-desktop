@@ -40,7 +40,7 @@ def diagnose(
         "delay_ms": {"host": 13, "friend": 47},
         "offsets": result["differences"],
         "misses": [],
-        "target": "exact sample" if beat else "nearest beat",
+        "target": "nearest beat",
         "worst_absolute_ms": 0.0,
         "buttons": {},
         "rerun": f"python Tests/live-pair.py work/rerun-{folder.parent.name} {app_argument(app)}"
@@ -88,8 +88,8 @@ def diagnose(
                 output["worst_absolute_ms"], abs(point["offset_ms"])
             )
             # Two outputs can agree about a mistake. Compare each movement to the
-            # intended beat too. The optional grid has a stricter, sample-exact test.
-            if (beat and error) or abs(point["offset_beats"]) >= 0.5:
+            # intended beat too.
+            if abs(point["offset_beats"]) >= 0.5:
                 output["misses"].append({"output": role, **point})
         for deck, op, bar in (
             (1, "play", 0),

@@ -18,15 +18,16 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 use url::Url;
 
 fn endpoint(url: &str, key: &str) -> Option<(Url, [u8; 32])> {
     let parsed = Url::parse(url).ok()?;
-    if parsed.scheme() != "https"
+    let online = parsed.scheme() == "https" && parsed.port_or_known_default() == Some(443);
+    if !(online || crate::https::stand_in(&parsed))
         || !parsed.username().is_empty()
         || parsed.password().is_some()
-        || parsed.port_or_known_default() != Some(443)
         || parsed.host_str().is_none()
         || !parsed.path().ends_with("/channel.json")
         || parsed.fragment().is_some()
@@ -139,7 +140,7 @@ pub(crate) fn verify_online(full: bool) -> Result<Value> {
         let mut dest = fs::File::create_new(&archive)?;
         feed.download(&release, &mut dest)?;
         drop(dest);
-        release.unpack(&archive, &scratch.path().join("app"))?;
+        release.unpack(&archive, &scratch.path().join("app"), || {})?;
     }
     Ok(json!({
         "current":updates.current, "release":release.release,
@@ -156,6 +157,30 @@ enum Policy {
     Notify,
     Off,
 }
+/// What an update is doing now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Step {
+    Download,
+    Check,
+    Install,
+}
+impl Step {
+    fn line(self) -> &'static str {
+        match self {
+            Self::Download => "downloading",
+            Self::Check => "checking",
+            Self::Install => "installing",
+        }
+    }
+    fn failed(self) -> &'static str {
+        match self {
+            Self::Download => "Download failed",
+            Self::Check => "Check failed",
+            Self::Install => "Install failed",
+        }
+    }
+}
 struct Local {
     mode: Policy,
     available: Option<Release>,
@@ -167,21 +192,12 @@ struct Local {
     checked: bool,
     /// Per cent, while an update downloads.
     progress: Option<u8>,
+    step: Option<Step>,
     generation: u64,
-    restart: Option<Restart>,
+    /// Never persisted, and only asked of a desk at rest.
+    restart: bool,
 }
 
-/// A restart is never persisted. An ordinary Update only applies to an idle
-/// desk. The DJ can also approve ending the exact local session on screen.
-#[derive(Clone, Deserialize)]
-#[serde(untagged)]
-pub(crate) enum Restart {
-    Idle,
-    EndSession {
-        decks: Box<[(selecta_engine::Id, u64, u32, bool); selecta_engine::DECKS]>,
-        recording: Option<(String, bool)>,
-    },
-}
 /// The release, signed notice and cancellation generation stay together from
 /// discovery to selection. Only a deferred transfer stores the notice for later.
 struct Notice {
@@ -286,8 +302,9 @@ impl Updates {
                 available,
                 checked: false,
                 progress: None,
+                step: None,
                 generation: 0,
-                restart: None,
+                restart: false,
             }),
             job: Mutex::new(()),
         }
@@ -299,7 +316,7 @@ impl Updates {
             "build":r.release,"bytes":r.bytes,"notes":r.notes,"digest":r.selection(),"compatible":r.compatible(&self.current)
         }));
         json!({"current":self.current,"configured":self.origin.is_some(),"isolated":self.isolated,
-            "policy":state.mode,"update":update,"pending":state.pending,"checked":state.checked,"busy":busy,"progress":state.progress,
+            "policy":state.mode,"update":update,"pending":state.pending,"checked":state.checked,"busy":busy,"progress":state.progress,"step":state.step,
             "deferred":state.deferred.is_some(),"downloaded":state.downloaded})
     }
     pub fn handle(&self, v: &Value, idle: impl Fn() -> bool) -> Result<Value> {
@@ -323,7 +340,7 @@ impl Updates {
                         .is_some_and(|r| v["digest"] == r.selection()),
                     "The release changed. Review the new version first."
                 );
-                state.restart = Some(serde_json::from_value(v["endSession"].clone())?);
+                state.restart = true;
             }
             "check" | "prepare" | "startup" | "download" => {
                 let _guard = self
@@ -356,28 +373,25 @@ impl Updates {
             state.mode = mode;
         }
         if !state.pending {
-            state.restart = None;
+            state.restart = false;
         }
         state.deferred = None;
         state.generation += 1;
         Ok(())
     }
     pub fn restarting(&self) -> bool {
-        self.state.lock().restart.is_some()
-    }
-    pub(crate) fn restart_request(&self) -> Option<Restart> {
-        self.state.lock().restart.clone()
+        self.state.lock().restart
     }
     /// The window stayed open after a restart request, so finish normally.
     pub fn keep_running(&self) {
-        self.state.lock().restart = None;
+        self.state.lock().restart = false;
     }
     /// On exit after a restart request, the original launcher boots the
     /// pending version with the usual one-attempt rollback.
     /// Returns whether the launcher was started.
     pub fn relaunch(&self) -> Result<bool> {
         let state = self.state.lock();
-        if !(state.restart.is_some() && state.pending) {
+        if !(state.restart && state.pending) {
             return Ok(false);
         }
         let (_, store) = self.origin.as_ref().context("No update channel")?;
@@ -407,7 +421,11 @@ impl Updates {
             };
             receipt
         } else {
-            feed.notice()?
+            feed.notice().context(if op == "prepare" {
+                Step::Download.failed()
+            } else {
+                "Update check failed"
+            })?
         };
         let release = Release::read(&store.key, &receipt)?;
         let newer = release.version() > Version::parse(&self.current.app)?;
@@ -448,10 +466,17 @@ impl Updates {
             }
             true
         };
+        let app = &release.release.app;
+        let step = |step: Step| {
+            crate::logs::line(&format!("updates: {app} {}", step.line()));
+            self.state.lock().step = Some(step);
+        };
         let checked = if permitted() {
-            store.stage(&receipt, &self.current, |out| {
+            store.stage(&receipt, &self.current, &step, |out| {
                 self.state.lock().progress = Some(0);
                 let mut done = 0;
+                let begun = Instant::now();
+                let mut told = begun;
                 feed.download(
                     &release,
                     &mut Download {
@@ -461,9 +486,21 @@ impl Updates {
                             done += bytes;
                             let share = (done * 100 / release.bytes).min(100) as u8;
                             self.state.lock().progress = Some(share);
+                            if told.elapsed() >= Duration::from_secs(10) || done == release.bytes {
+                                told = Instant::now();
+                                crate::logs::line(&format!(
+                                    "updates: {app} {} of {} MB after {} s",
+                                    done / 1_000_000,
+                                    release.bytes / 1_000_000,
+                                    begun.elapsed().as_secs()
+                                ));
+                            }
                         },
                     },
-                )
+                )?;
+                // Windows can report a broken connection as the end of the file.
+                ensure!(done == release.bytes, "The connection broke off");
+                Ok(())
             })
         } else {
             Err(anyhow::anyhow!("Update canceled"))
@@ -473,7 +510,16 @@ impl Updates {
         let busy = paused.get() || !idle();
         let mut state = self.state.lock();
         state.progress = None;
-        ensure!(state.generation == generation, "Update canceled");
+        let step = state.step.take();
+        if state.generation != generation {
+            // What is here stays here for the next time.
+            state.downloaded |= checked.is_ok()
+                && state
+                    .available
+                    .as_ref()
+                    .is_some_and(|r| r.selection() == release.selection());
+            bail!("Update canceled");
+        }
         if busy {
             if automatic {
                 state.deferred = Some(receipt);
@@ -481,7 +527,7 @@ impl Updates {
             }
             bail!("The session changed. Open the update from the title bar and try again.");
         }
-        let ready = checked?;
+        let ready = checked.context(step.unwrap_or(Step::Download).failed())?;
         state.downloaded = true;
         if !automatic || ready.compatible(&self.current) {
             store.schedule(&receipt)?;

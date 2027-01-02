@@ -92,7 +92,7 @@ fn play_at_the_file_start_never_wraps_past_the_first_attack() {
 #[test]
 fn the_clock_starts_sample_zero_in_phase_with_or_without_quantize() {
     for quantize in [false, true] {
-        for early in [0., 0.25, 1., 1.01, 4., 211., 2901., 15000.] {
+        for early in [0., 0.25, 1., 1.01, 4., 211., 2901., 12000.] {
             let mut b = parked(true);
             act(&mut b, 1, Op::Seek, 0.);
             b.decks[1].marks.grid = 0.;
@@ -119,6 +119,15 @@ fn the_clock_starts_sample_zero_in_phase_with_or_without_quantize() {
             assert!(drift <= 1.001, "{early}: drifted {drift}");
         }
     }
+    // A press up to a quarter of a beat late skips that much instead.
+    let mut b = parked(true);
+    act(&mut b, 1, Op::Seek, 0.);
+    b.decks[1].marks.grid = 0.;
+    b.decks[2].pos = b.decks[2].marks.grid + step(&b, 2) * 8. + 1500.;
+    let play = Change::new(1, Op::Play, 1.).on(&b.decks[1]);
+    assert_eq!(b.press_delay(&play).unwrap(), 0);
+    b.apply(Actor::Solo, play).unwrap();
+    assert!(in_phase(&b, 1.) && b.decks[1].pos < 1700.);
     let mut independent = parked(false);
     act(&mut independent, 1, Op::Seek, 0.);
     let play = Change::new(1, Op::Play, 1.).on(&independent.decks[1]);
@@ -289,6 +298,7 @@ fn planet_dust_without_a_grid_never_borrows_the_master_tempo() {
     checked_load(&mut b, 0, 174., true, false, false);
     checked_load(&mut b, 1, 109., false, true, false);
     assert!(!b.decks[1].sync);
+    assert_eq!(b.decks[1].leader, 1, "how the desk knows Sync was wanted");
     assert_eq!(b.bpm(1), 109.);
     assert_eq!(b.speed(1), 1.);
     act(&mut b, 1, Op::Range, 100.);

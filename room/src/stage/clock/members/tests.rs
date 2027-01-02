@@ -999,7 +999,10 @@ fn an_accepted_handoff_keeps_listeners_until_earlier_audio_arrives() -> Result<(
         let mut c = setup(2);
         c.turn.timing.leader = Some(OWNER);
         listen(&mut c, 9, "Listener");
-        c.participants.get_mut(&DJ).unwrap().backfill = vec![(1, vec![[0, 2]])];
+        // The listener's own earlier audio holds nothing up.
+        for who in [DJ, LISTENER] {
+            c.participants.get_mut(&who).unwrap().backfill = vec![(1, vec![[0, 2]])];
+        }
         c.lead(OWNER, Lead::Offer { target: DJ })?;
         let id = c.turn.timing.proposal.context("offered")?.id;
         c.lead(DJ, Lead::Accept { id })?;
