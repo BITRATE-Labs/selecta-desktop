@@ -50,9 +50,10 @@ impl Clock {
         }
     }
     fn backfilling(&self) -> bool {
+        // Listeners don't come along.
         self.participants
             .values()
-            .any(|p| p.active() && !p.backfill.is_empty())
+            .any(|p| p.active() && p.person.access != Access::Listener && !p.backfill.is_empty())
     }
     pub(super) fn interrupt(&mut self, note: &str) {
         if let Some(proposal) = self.turn.timing.proposal.take() {

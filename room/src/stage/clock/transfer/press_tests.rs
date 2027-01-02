@@ -1,0 +1,329 @@
+//! Presses the clock can't answer at once: it answers as soon as it can.
+use super::*;
+use selecta_engine::mix::{Alignment, InputSource, OverviewSnap, PointerMove};
+
+const AT: f64 = 1.9 * PAGE as f64;
+
+fn send(c: &mut Clock, m: Change) -> Result<()> {
+    let ticket = c.participants[&OWNER].ticket + 1;
+    let m = Box::new(m);
+    let card = None;
+    c.command(OWNER, Msg::Action { ticket, m, card })
+}
+fn on(c: &Clock, side: usize, op: Op, x: f64) -> Change {
+    let m = Change::new(side, op, x);
+    Change {
+        input: InputSource::Mouse,
+        ..m.on(&c.board.decks[side])
+    }
+}
+/// A stopped deck whose other DJ has the audio up to page 6.
+fn stopped() -> Result<(Clock, Key)> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 71)?;
+    publish(&mut c, key, 0..48)?;
+    has(&mut c, key, false);
+    act(&mut c, OWNER, 0, Op::Seek, AT)?;
+    assert_eq!(c.board.decks[0].pos, AT);
+    Ok((c, key))
+}
+fn has(c: &mut Clock, key: Key, yes: bool) {
+    let pages = c.participants.get_mut(&FRIEND).unwrap().has.get_mut(&key);
+    pages.unwrap()[6..].fill(yes);
+    c.apply_ready();
+}
+
+#[test]
+fn a_drag_past_the_audio_lands_where_it_was_let_go() -> Result<()> {
+    let (mut c, key) = stopped()?;
+    let drag = PointerMove {
+        frames: 960,
+        level: 20,
+        overview: false,
+    };
+    for _ in 0..3 {
+        let mut m = on(&c, 0, Op::ScrubTo, 20. * PAGE as f64);
+        m.pointer_move = Some(drag);
+        send(&mut c, m)?;
+        c.advance(c.now + 960)?;
+    }
+    // One step brought it to the end of what is here.
+    assert_eq!(c.board.decks[0].pos, AT + 2400.);
+    let mut end = on(&c, 0, Op::EndScrub, 0.);
+    end.scrub_end = Some(20 * PAGE as u64);
+    send(&mut c, end)?;
+    c.advance(c.now + 5 * u64::from(RATE))?;
+    assert_eq!(c.board.decks[0].pos, AT + 2400.);
+    has(&mut c, key, true);
+    assert_eq!(c.board.decks[0].pos, 20. * PAGE as f64);
+    assert!(!c.board.decks[0].sounding());
+    Ok(())
+}
+
+#[test]
+fn a_wheel_turned_past_the_audio_keeps_every_turn() -> Result<()> {
+    let (mut c, key) = stopped()?;
+    act(&mut c, OWNER, 0, Op::Touch, 1.)?;
+    // The first turn reaches the end of what is here.
+    act(&mut c, OWNER, 0, Op::Wheel, 2400.)?;
+    c.advance(c.now + 4800)?;
+    let from = c.board.decks[0].pos;
+    assert!((from - AT - 2400.).abs() < 1.);
+    for _ in 0..3 {
+        act(&mut c, OWNER, 0, Op::Wheel, 4000.)?;
+    }
+    assert_eq!(
+        c.loading(0).unwrap().pending_seek.unwrap().at,
+        from + 12000.
+    );
+    act(&mut c, OWNER, 0, Op::Touch, 0.)?;
+    assert_eq!(c.board.decks[0].pos, from);
+    // A long way takes more than one grip.
+    act(&mut c, OWNER, 0, Op::Touch, 1.)?;
+    act(&mut c, OWNER, 0, Op::Wheel, 12000.)?;
+    act(&mut c, OWNER, 0, Op::Touch, 0.)?;
+    has(&mut c, key, true);
+    let d = c.board.decks[0];
+    assert_eq!(d.pos, from + 24000.);
+    assert!(!d.sounding());
+    Ok(())
+}
+
+/// The track of deck 1 is still on its way.
+fn loading() -> Result<(Clock, Key)> {
+    let mut c = room();
+    let live = select(&mut c, OWNER, 0, 90)?;
+    publish(&mut c, live, 0..48)?;
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    let key = select(&mut c, OWNER, 1, 91)?;
+    Ok((c, key))
+}
+fn soon(c: &mut Clock, key: Key) -> Result<Deck> {
+    c.advance(c.now + 4800)?;
+    publish(c, key, 0..48)?;
+    Ok(c.board.decks[1])
+}
+
+#[test]
+fn presses_on_a_loading_deck_happen_when_it_is_ready() -> Result<()> {
+    let (mut c, key) = loading()?;
+    for op in [Op::Lock, Op::Play] {
+        act(&mut c, OWNER, 1, op, 1.)?;
+    }
+    // Hands on a record that is not there.
+    act(&mut c, OWNER, 1, Op::Touch, 1.)?;
+    act(&mut c, OWNER, 1, Op::Wheel, 100.)?;
+    assert!(!c.board.decks[1].playing);
+    let d = soon(&mut c, key)?;
+    assert!(d.ready() && d.playing && d.lock && !d.jog.touch);
+    Ok(())
+}
+
+#[test]
+fn a_waiting_start_can_be_taken_back() -> Result<()> {
+    for (op, x) in [(Op::Pause, 0.), (Op::Seek, PAGE as f64)] {
+        let (mut c, key) = loading()?;
+        act(&mut c, OWNER, 1, Op::Play, 0.)?;
+        act(&mut c, OWNER, 1, op, x)?;
+        let d = soon(&mut c, key)?;
+        assert!(d.ready() && !d.playing, "{op:?}");
+    }
+    // Cue plays only while it is held. Stop all stops this too.
+    let (mut c, key) = loading()?;
+    act(&mut c, OWNER, 1, Op::CueOn, 0.)?;
+    act(&mut c, OWNER, 1, Op::CueOff, 0.)?;
+    act(&mut c, OWNER, 1, Op::Play, 0.)?;
+    let d = c.board.decks[1];
+    let press = DeckPress {
+        action: Transport::Stop { sampler: false },
+        decks: vec![(1, d.id, d.rev)],
+        input: InputSource::Mouse,
+    };
+    let ticket = c.participants[&OWNER].ticket + 1;
+    c.command(OWNER, Msg::Transport { ticket, press })?;
+    assert!(!soon(&mut c, key)?.playing);
+    Ok(())
+}
+
+#[test]
+fn a_waiting_start_never_comes_late_or_on_another_track() -> Result<()> {
+    let (mut c, key) = loading()?;
+    act(&mut c, OWNER, 1, Op::Play, 0.)?;
+    c.advance(c.now + 2 * u64::from(RATE))?;
+    assert!(!soon(&mut c, key)?.playing);
+
+    // Nor on the beat after that.
+    let (mut c, key) = loading()?;
+    let mut m = on(&c, 1, Op::Play, 0.);
+    m.next_beat = true;
+    send(&mut c, m)?;
+    c.advance(c.now + 2 * u64::from(RATE) - 4801)?;
+    assert!(soon(&mut c, key)?.ready() && c.future.is_empty());
+
+    let (mut c, _) = loading()?;
+    act(&mut c, OWNER, 1, Op::Play, 0.)?;
+    let next = select(&mut c, OWNER, 1, 92)?;
+    let d = soon(&mut c, next)?;
+    assert!(d.ready() && !d.playing);
+    Ok(())
+}
+
+fn align(c: &Clock, value: usize, at: usize) -> Change {
+    let lead = c.board.decks[0];
+    let mut m = on(c, 1, Op::AlignPoint, value as f64);
+    m.align = Some(Alignment {
+        leader: 0,
+        id: lead.id,
+        rev: lead.rev,
+        at: at as f64,
+    });
+    m
+}
+
+#[test]
+fn a_click_on_a_deck_that_just_stopped_moves_it_there() -> Result<()> {
+    for lead in [false, true] {
+        let (mut c, key) = loading()?;
+        soon(&mut c, key)?;
+        act(&mut c, OWNER, 1, Op::Play, 0.)?;
+        let mut m = align(&c, 20 * PAGE, 10 * PAGE);
+        m.overview_snap = Some(OverviewSnap::Playing);
+        // The deck stops, or the one it was lined up with.
+        act(&mut c, OWNER, usize::from(!lead), Op::Pause, 0.)?;
+        let to = 10. * PAGE as f64 + c.board.decks[0].pos;
+        let mut unknown = m;
+        unknown.input = InputSource::Unknown;
+        assert!(send(&mut c, unknown).is_err());
+        send(&mut c, m)?;
+        let d = c.board.decks[1];
+        assert_eq!((d.pos, d.playing), (to, lead));
+        // An older version in the room repeats it.
+        assert_eq!(c.journal.back().unwrap().event.change.op, Op::Seek);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_start_that_waited_past_its_beat_comes_in_on_the_same_beat() -> Result<()> {
+    let (mut c, key) = loading()?;
+    soon(&mut c, key)?;
+    let peer = c.participants.get_mut(&FRIEND).unwrap();
+    peer.has.get_mut(&key).unwrap()[18..].fill(false);
+    let at = c.board.decks[0].pos as usize + 480;
+    let m = align(&c, 20 * PAGE, at);
+    send(&mut c, m)?;
+    c.advance(c.now + 24_000)?;
+    assert!(!c.board.decks[1].playing);
+    let peer = c.participants.get_mut(&FRIEND).unwrap();
+    peer.has.get_mut(&key).unwrap().fill(true);
+    let before = c.board;
+    c.apply_ready();
+    let [lead, d, ..] = c.board.decks;
+    assert!(d.playing);
+    assert_eq!(d.pos, 20. * PAGE as f64 + lead.pos - at as f64);
+    // Its moment is never in the past, which 0.8.9 would refuse.
+    let event = &c.journal.back().unwrap().event;
+    assert_eq!(event.change.align.unwrap().at, before.decks[0].pos);
+
+    // Seconds later it is not the start they asked for.
+    act(&mut c, OWNER, 1, Op::Pause, 0.)?;
+    c.advance(c.now + 97_000)?;
+    let m = align(&c, 20 * PAGE, at);
+    assert!(send(&mut c, m).is_err());
+    Ok(())
+}
+
+/// Play is pressed on deck 2 and waits for the friend's audio, or its beat.
+fn waiting_start(beat: bool) -> Result<(Clock, Key)> {
+    let (mut c, key) = loading()?;
+    if beat {
+        soon(&mut c, key)?;
+        // Too late for the last one.
+        c.advance(c.now + 4800)?;
+        let mut m = on(&c, 1, Op::Play, 0.);
+        m.next_beat = true;
+        send(&mut c, m)?;
+        assert_eq!(c.future.len(), 1);
+    } else {
+        act(&mut c, OWNER, 1, Op::Play, 0.)?;
+    }
+    Ok((c, key))
+}
+fn never_starts(mut c: Clock, key: Key, how: &str) -> Result<()> {
+    if !c.board.decks[1].ready() {
+        soon(&mut c, key)?;
+    }
+    c.advance(c.now + 2 * u64::from(RATE))?;
+    c.apply_ready();
+    let d = c.board.decks[1];
+    assert!(d.ready() && !d.playing && d.starts == 0, "{how}");
+    Ok(())
+}
+
+#[test]
+fn nobody_starts_a_deck_after_its_start_was_taken_back() -> Result<()> {
+    for beat in [false, true] {
+        let (c, _) = waiting_start(beat)?;
+        assert!(!c.board.decks[1].playing);
+        for (who, op) in [
+            (OWNER, Op::Pause),
+            (OWNER, Op::ReturnCue),
+            (FRIEND, Op::Pause),
+        ] {
+            let (mut c, key) = waiting_start(beat)?;
+            act(&mut c, who, 1, op, 0.)?;
+            never_starts(c, key, &format!("{beat} {who:?} {op:?}"))?;
+        }
+        // Without the right to this deck it is not theirs to stop.
+        let (mut c, key) = waiting_start(beat)?;
+        c.settings.open_control = false;
+        assert!(act(&mut c, FRIEND, 1, Op::Pause, 0.).is_err());
+        if !beat {
+            soon(&mut c, key)?;
+        }
+        c.advance(c.now + u64::from(RATE))?;
+        assert!(c.board.decks[1].playing);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_dj_who_drops_out_or_passes_the_deck_leaves_no_start_behind() -> Result<()> {
+    for leave in [false, true] {
+        // The track is here, and only the friend still waits for it.
+        let (mut c, key) = loading()?;
+        publish(&mut c, key, 0..48)?;
+        c.participants.get_mut(&FRIEND).unwrap().has.clear();
+        let key = select(&mut c, OWNER, 2, 91)?;
+        act(&mut c, OWNER, 2, Op::Play, 0.)?;
+        assert!(!c.board.decks[2].ready());
+        if leave {
+            act(&mut c, OWNER, 2, Op::Release, 0.)?;
+        } else {
+            c.links.insert(7, OWNER);
+            c.disconnect(7, false);
+            assert!(!c.participants[&OWNER].person.connected);
+        }
+        let friend = c.participants.get_mut(&FRIEND).unwrap();
+        friend.has.insert(key, vec![true; 48]);
+        c.apply_ready();
+        let d = c.board.decks[2];
+        assert!(d.ready() && !d.playing && d.starts == 0, "{leave}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_hot_cue_that_waits_for_its_beat_ends_with_a_pause() -> Result<()> {
+    let (mut c, key) = loading()?;
+    soon(&mut c, key)?;
+    act(&mut c, OWNER, 1, Op::Play, 0.)?;
+    let mut m = on(&c, 1, Op::Seek, 0.);
+    m.hot_cue = true;
+    c.order += 1;
+    c.future.insert((c.now + 4800, c.order), (OWNER, m));
+    act(&mut c, OWNER, 1, Op::Pause, 0.)?;
+    c.advance(c.now + 9600)?;
+    assert!(!c.board.decks[1].playing);
+    Ok(())
+}

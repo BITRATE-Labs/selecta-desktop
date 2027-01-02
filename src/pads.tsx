@@ -15,6 +15,7 @@ import {
   type Library,
   issue,
   send,
+  blank,
   letter,
   mayAsk,
   mayUse,
@@ -25,6 +26,7 @@ import {
   alternateJumps,
   type PadBank,
 } from "./music";
+import { deckLoad } from "./deck-state";
 import { Icon } from "./icons";
 import { OpenSampler } from "./sample-editor";
 import { Pop } from "./widgets";
@@ -208,7 +210,10 @@ export function PerformancePads({
         ? () => open(page * 8)
         : cues;
   const momentary = bank === "fx" || bank === "fx2" || bank === "keyboard";
-  const canPress = () => (sampler || !!d.length) && !noPads && !s.review;
+  // A hot cue waits for its track, as Play does.
+  const waits = bank === "hot" && d.id !== blank && !deckLoad(s, i).error;
+  const canPress = (hot?: unknown) =>
+    (sampler || !!d.length || (waits && !!hot)) && !noPads && !s.review;
   const releases = useRef(new Map<number, () => void>());
   function release(index: number) {
     releases.current.get(index)?.();
@@ -261,7 +266,7 @@ export function PerformancePads({
           const art = hot?.look;
           const pad = padProps(hot);
           const press = (shift = false) => {
-            if (canPress() && !releases.current.has(index)) {
+            if (canPress(hot) && !releases.current.has(index)) {
               if (sampler && !assigned) {
                 if (!shift && !shifted && !locked) open(n);
                 return;
@@ -280,7 +285,7 @@ export function PerformancePads({
               type="button"
               data-midi={"abcdefgh"[i] + ".padhold" + (index + 1)}
               data-id={"pad-" + i + "-" + index}
-              disabled={!canPress()}
+              disabled={!canPress(hot)}
               onContextMenu={
                 sampler && !locked
                   ? (e) => {
@@ -358,7 +363,7 @@ export function PerformancePads({
               }}
             >
               {bank === "hot" && <small>{n + 1}</small>}
-              {art && <Icon name={art.icon} size={13} />}
+              {art && art.icon !== "mark" && <Icon name={art.icon} size={13} />}
               {short === "+" ? <Icon name="plus" /> : <span>{short}</span>}
             </button>
           );

@@ -714,28 +714,18 @@ export class Painter {
       }
       ctx.fillStyle = ink;
       // Full-height lines, faint for beats and stronger for bars, each
-      // capped at both edges by a flat-tipped wedge.
+      // brighter at both edges. Triangles are for cues.
       ctx.globalAlpha = bar ? (contrast ? 1 : 0.72) : 0.34;
       ctx.fillRect(x - back, 0, line, h);
-      const cap = bar ? 4 : 2,
-        depth = bar ? 6 : 3;
+      const tip = bar ? 6 : 3;
       ctx.globalAlpha = bar ? 1 : 0.85;
-      for (const [edge, dir] of [
-        [0, 1],
-        [h, -1],
-      ]) {
-        ctx.beginPath();
-        ctx.moveTo(x - cap, edge);
-        ctx.lineTo(x + cap, edge);
-        ctx.lineTo(x + 0.5, edge + dir * depth);
-        ctx.lineTo(x - 0.5, edge + dir * depth);
-        ctx.fill();
-      }
+      ctx.fillRect(x - back, 0, line, tip);
+      ctx.fillRect(x - back, h - tip, line, tip);
       if (bar && b >= 0 && beatWidth * 4 > 100 && h >= 40) {
         const size = Math.min(10 * text, h * 0.2);
         ctx.font = "600 " + size + "px Segoe UI";
         const label = String(1 + b / 4);
-        const left = x + cap + 2;
+        const left = x + 6;
         // Tags fill the first 18 pixels. A number below them is never cut.
         const top = margin(lane) ? 8 : 2;
         ctx.globalAlpha = contrast ? 1 : 0.8;

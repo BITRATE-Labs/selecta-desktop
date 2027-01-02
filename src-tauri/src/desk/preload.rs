@@ -1,4 +1,4 @@
-//! Read-ahead for the active library pane in solo mode. Identifiers only,
+//! Read-ahead for the active library pane. Identifiers only,
 //! never paths from the WebView. Separate from publishing room previews.
 use super::*;
 use std::{
@@ -150,10 +150,7 @@ impl Desk {
         ensure!(epochs.len() == keys.len(), "Incomplete library preview");
         let session = {
             let mode = self.mode.lock();
-            mode.session()
-                .ok()
-                .filter(|s| !s.status.lock().with_djs())
-                .map(|s| Arc::downgrade(&s.live))
+            mode.session().ok().map(|s| Arc::downgrade(&s.live))
         };
         let mut state = self.preload.state.lock();
         if serial <= self.preload.serial.load(Ordering::Acquire) {
@@ -185,9 +182,8 @@ impl Desk {
     fn read_plan(&self, plan: Plan) {
         let check = || {
             let mode = self.mode.lock();
-            mode.session().is_ok_and(|s| {
-                plan.session.ptr_eq(&Arc::downgrade(&s.live)) && !s.status.lock().with_djs()
-            })
+            mode.session()
+                .is_ok_and(|s| plan.session.ptr_eq(&Arc::downgrade(&s.live)))
         };
         let last = Cell::new(Instant::now());
         let stopped = Cell::new(false);
@@ -202,7 +198,16 @@ impl Desk {
             !stopped.get()
         };
         let mut earlier = Vec::with_capacity(3);
-        for (key, epoch) in plan.keys.iter().zip(&plan.epochs) {
+        // What is known of the whole plan keeps what it reads later.
+        let rows = plan.keys.iter().zip(&plan.epochs);
+        let mut ids: Vec<Option<Id>> = rows
+            .clone()
+            .map(|(key, epoch)| match epoch {
+                0 => Id::try_from(key.clone()).ok(),
+                _ => self.native.known(*epoch, key),
+            })
+            .collect();
+        for (n, (key, epoch)) in rows.enumerate() {
             if !current() || !check() || !headroom(1200) {
                 break;
             }
@@ -214,9 +219,20 @@ impl Desk {
                     .and_then(|id| self.lib.lookup(id))
             };
             let Ok(row) = row else { continue };
+            ids[n] = Some(row.id);
+            let wanted: Vec<Id> = ids.iter().flatten().copied().collect();
+            // Ten minutes, or for the first track what fits in a quarter of
+            // the free memory: a long mix takes seconds to decode.
+            let longest = free_memory()
+                .filter(|_| earlier.is_empty())
+                .map_or(0, |free| (free / 32) as usize)
+                .clamp(MAX_AHEAD, MAX_FRAMES);
             if !earlier.contains(&row.id)
                 && local_file(&row.path)
-                && self.lib.preload_while(&row, &earlier, &current).is_ok()
+                && self
+                    .lib
+                    .preload_while(&row, longest, &wanted, &current)
+                    .is_ok()
             {
                 earlier.push(row.id);
             }

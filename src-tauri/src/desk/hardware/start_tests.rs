@@ -1,0 +1,479 @@
+//! A start that waits for its track, pressed and taken back with what the
+//! page and the controllers really send, alone and in a room.
+use super::*;
+use selecta_desk::{catalog::Cue, preferences::Choice};
+use selecta_room::stage::{Arriving, Playout, Relay, page};
+use std::{
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+    thread,
+};
+
+const FRAMES: usize = 400 * PAGE;
+/// To the room's clock, and back.
+const TRIP: Duration = Duration::from_millis(45);
+
+fn slow_lane(mut from: TcpStream, mut to: TcpStream) {
+    let (tx, rx) = mpsc::channel::<(Instant, Vec<u8>)>();
+    thread::spawn(move || {
+        for (due, bytes) in rx {
+            thread::sleep(due.saturating_duration_since(Instant::now()));
+            if to.write_all(&bytes).is_err() {
+                break;
+            }
+        }
+        let _ = to.shutdown(std::net::Shutdown::Both);
+    });
+    thread::spawn(move || {
+        let mut part = vec![0; 1 << 16];
+        while let Ok(n @ 1..) = from.read(&mut part) {
+            if tx
+                .send((Instant::now() + TRIP, part[..n].to_vec()))
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+}
+/// The same room, as far away as another city.
+fn far(invite: &str) -> String {
+    let addr = invite.split('/').nth(1).unwrap().to_owned();
+    let door = TcpListener::bind("127.0.0.1:0").unwrap();
+    let far = invite.replace(&addr, &door.local_addr().unwrap().to_string());
+    thread::spawn(move || {
+        for guest in door.incoming() {
+            let (guest, room) = (guest.unwrap(), TcpStream::connect(&addr).unwrap());
+            for s in [&guest, &room] {
+                s.set_nodelay(true).unwrap();
+            }
+            slow_lane(guest.try_clone().unwrap(), room.try_clone().unwrap());
+            slow_lane(room, guest);
+        }
+    });
+    far
+}
+
+struct Lab {
+    desk: Arc<Desk>,
+    _root: tempfile::TempDir,
+}
+impl Lab {
+    fn new(room: bool) -> Self {
+        let (_root, desk) = crate::desk::agent::tests::desk("starts");
+        desk.midi.test_ports();
+        let lab = Self { desk, _root };
+        if room {
+            let relay = Relay::bind(std::net::Ipv4Addr::LOCALHOST, 0)
+                .unwrap()
+                .with_playout(Playout::Internet);
+            let invite = far(&relay.invite());
+            thread::spawn(move || relay.run(Duration::from_secs(1)));
+            lab.send(json!({"cmd":"join","invite":invite,"name":"Starts","replaceDecks":null}));
+            lab.until("the room", |l| {
+                l.desk.snapshot(false)["room"]["online"] == true
+            });
+        }
+        lab
+    }
+    fn send(&self, v: Value) {
+        self.desk.dispatch(v).unwrap();
+    }
+    fn until(&self, what: &str, ok: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !ok(self) {
+            assert!(Instant::now() < end, "waiting for {what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fn board(&self) -> Board {
+        self.desk.mode.lock().session().unwrap().planned()
+    }
+    fn deck(&self) -> Deck {
+        self.board().decks[0]
+    }
+    /// Choose a track whose audio is still on its way to this computer.
+    fn choose(&self, n: u8) -> (Arc<Arriving>, Clip) {
+        self.choose_on(0, n, None)
+    }
+    /// With a grid and a cue, or without.
+    fn choose_on(&self, side: usize, n: u8, marks: Option<Marks>) -> (Arc<Arriving>, Clip) {
+        let id = Id([n; 32]);
+        let entry = Entry {
+            id,
+            path: format!("{n}.wav").into(),
+            title: format!("Track {n}"),
+            artist: String::new(),
+            key: String::new(),
+            marks: marks.unwrap_or_default(),
+            tagged: true,
+            has_grid: marks.is_some(),
+            meta: Default::default(),
+        };
+        self.desk.lib.entries.write().insert(id, entry);
+        let whole = Clip::new(id, vec![[0.1; 2]; FRAMES]);
+        let clip = Clip::paged(id, FRAMES, whole.peaks.clone()).unwrap();
+        let cue = marks.map_or(0., |m| m.cue) as usize;
+        let track = self.desk.lib.expect(Arriving::new(clip, cue)).unwrap();
+        track.coming.store(true, Ordering::Relaxed);
+        self.send(
+            json!({"cmd":"control","via":"mouse","change":{"op":"select","side":side,"id":id}}),
+        );
+        self.until("the choice", |l| l.board().decks[side].id == id);
+        assert!(!self.board().decks[side].ready());
+        (track, whole)
+    }
+    fn arrive(&self, (track, whole): &(Arc<Arriving>, Clip)) {
+        for i in 0..FRAMES.div_ceil(PAGE) {
+            track.receive_page(i, &page(whole, i).unwrap()).unwrap();
+        }
+    }
+    fn midi(&self, name: &str, down: bool) {
+        let g = Gesture {
+            other: None,
+            target: format!("a.{name}"),
+            value: f64::from(u8::from(down)),
+            down,
+            bank: None,
+            fine: false,
+        };
+        self.desk.midi_gesture("lab-flx", g).unwrap();
+    }
+    fn page(&self, op: &str) {
+        let d = self.deck();
+        self.send(json!({"cmd":"control","via":"mouse","change":
+            {"op":op,"side":0,"value":0,"id":d.id,"rev":d.rev}}));
+    }
+    /// The first pad in hot cue mode, on the page.
+    fn pad(&self) {
+        let d = self.deck();
+        self.send(
+            json!({"cmd":"pad","via":"mouse","side":0,"id":d.id,"rev":d.rev,
+            "bank":"hot","slot":0,"shift":false}),
+        );
+    }
+    fn stop_all(&self) {
+        let d = self.deck();
+        self.send(
+            json!({"cmd":"stop_all","via":"mouse","decks":[[0,d.id,d.rev]],
+            "sampler":false,"unload":false}),
+        );
+    }
+}
+
+fn no_start_survives(room: bool) {
+    let lab = Lab::new(room);
+    let told = Arc::new(Mutex::new(vec![]));
+    let log = told.clone();
+    let _ = lab.desk.on_transport.set(Box::new(move |v: Value| {
+        log.lock().push(v["playing"].clone())
+    }));
+    let mut n = 10;
+    // First that a press is kept at all. The start must come within 2 s.
+    let kept = (0..5).any(|_| {
+        n += 1;
+        let track = lab.choose(n);
+        lab.midi("play", true);
+        lab.arrive(&track);
+        lab.until("the track", |l| l.deck().ready());
+        thread::sleep(Duration::from_millis(500));
+        let started = lab.deck().playing;
+        lab.stop_all();
+        lab.until("the stop", |l| !l.deck().playing);
+        started
+    });
+    assert!(kept, "a press on a loading deck was lost");
+    told.lock().clear();
+    let other = std::cell::Cell::new(100);
+    type Way<'a> = &'a dyn Fn(&Lab);
+    let ways: [(&str, Way); 8] = [
+        ("controller twice", &|l| l.midi("play", true)),
+        ("controller, Quantize off", &|l| {
+            l.midi("quantize", true);
+            l.midi("play", true);
+            l.midi("quantize", true);
+        }),
+        ("the page after the controller", &|l| l.page("pause")),
+        ("stop all", &|l| l.stop_all()),
+        ("fader down", &|l| l.page("return_cue")),
+        ("a place", &|l| l.page("seek")),
+        ("another track", &|l| {
+            other.set(other.get() + 1);
+            let track = l.choose(other.get());
+            l.arrive(&track);
+        }),
+        ("the connection", &|l| {
+            l.desk.mode.lock().session().unwrap().interrupt();
+            l.until("offline", |l| {
+                !room || l.desk.snapshot(false)["room"]["online"] == false
+            });
+        }),
+    ];
+    for (name, way) in ways {
+        if name == "the connection" && !room {
+            continue;
+        }
+        n += 1;
+        let track = lab.choose(n);
+        lab.midi("play", true);
+        thread::sleep(Duration::from_millis(60));
+        way(&lab);
+        // The waiting symbol ends with the start.
+        if name.starts_with("controller") || ["a place", "fader down"].contains(&name) {
+            assert_eq!(*told.lock(), [true, false], "{name}: what the page hears");
+        }
+        told.lock().clear();
+        thread::sleep(Duration::from_millis(60));
+        lab.arrive(&track);
+        lab.until("the track", |l| {
+            l.deck().ready() && (!room || l.desk.snapshot(false)["room"]["online"] == true)
+        });
+        let end = Instant::now() + Duration::from_millis(600);
+        while Instant::now() < end {
+            let d = lab.deck();
+            assert!(!d.playing && d.starts == 0, "{name}, in a room: {room}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+#[test]
+fn no_start_survives_its_end_alone() {
+    no_start_survives(false);
+}
+
+#[test]
+fn no_start_survives_its_end_in_a_room() {
+    no_start_survives(true);
+}
+
+/// Deck 2 plays at 128 BPM and can be heard.
+fn beside(lab: &Lab) {
+    let marks = Marks {
+        bpm: 128.,
+        grid: 311.,
+        ..Default::default()
+    };
+    let track = lab.choose_on(1, 9, Some(marks));
+    lab.arrive(&track);
+    lab.until("the other track", |l| l.board().decks[1].ready());
+    let d = lab.board().decks[1];
+    for op in ["fader", "play"] {
+        lab.send(json!({"cmd":"control","via":"mouse","change":
+            {"op":op,"side":1,"value":1,"id":d.id,"rev":d.rev}}));
+    }
+    lab.until("the other deck", |l| l.board().decks[1].playing);
+}
+/// How far the first beat of deck 1 was from one of deck 2, in ms. The tempos
+/// may differ, and it starts up to a beat from `from`.
+fn apart(b: &Board, from: f64) -> f64 {
+    let [d, lead] = [b.decks[0], b.decks[1]];
+    let own = (from - d.marks.grid) / beat(d.marks.bpm);
+    assert!((own - own.round()).abs() < 1e-3, "{own}");
+    let at = |n: i32| {
+        let since = (d.pos - from) / beat(d.marks.bpm) - f64::from(n);
+        let heard = lead.pos - since * beat(d.marks.bpm) / b.base_speed(0) * b.base_speed(1);
+        let beats = (heard - lead.marks.grid) / beat(lead.marks.bpm);
+        (beats - beats.round()).abs() * beat(128.) / 48.
+    };
+    at(-1).min(at(0)).min(at(1))
+}
+
+fn starts_meet_the_beat(room: bool) {
+    let lab = Lab::new(room);
+    let told = Arc::new(Mutex::new(vec![]));
+    let log = told.clone();
+    let _ = lab.desk.on_transport.set(Box::new(move |v: Value| {
+        log.lock().push(v["playing"].clone())
+    }));
+    beside(&lab);
+    lab.midi("bankhot", true);
+    const HOT: f64 = 60. * 48_000.;
+    let marks = Marks {
+        bpm: 125.,
+        // On the cue and on the hot cue.
+        grid: 2. * 48_000.,
+        cue: 2. * 48_000. + 16. * 48_000. * 60. / 125.,
+        ..Default::default()
+    };
+    // 58 s after the grid starts are 120.83 beats: take the nearest beat.
+    let hot = marks.snap(HOT).round();
+    type Press<'a> = &'a dyn Fn(&Lab);
+    let presses: [(&str, Press, bool); 4] = [
+        ("Play on the page", &|l| l.page("play"), false),
+        ("Play on the controller", &|l| l.midi("play", true), false),
+        ("pad on the page", &|l| l.pad(), true),
+        ("pad on the controller", &|l| l.midi("pad1", true), true),
+    ];
+    let mut n = 20;
+    for (sync, quantize) in [(false, true), (true, true), (true, false), (false, false)] {
+        lab.desk.preferences.change(Choice::Sync, sync);
+        lab.desk.quantize(0, quantize);
+        let mut off: f64 = 0.;
+        for (name, press, pad) in presses {
+            let case = format!("{name}, Sync {sync}, Quantize {quantize}, in a room: {room}");
+            n += 1;
+            let cue = Cue {
+                key: "hot".into(),
+                at: hot as u64,
+                slot: Some(0),
+                kind: "cue".into(),
+                ..Default::default()
+            };
+            let mut data = lab.desk.data.lock();
+            let notes = data.catalog.local.entry(Id([n; 32])).or_default();
+            notes.cues.push(cue);
+            drop(data);
+            let track = lab.choose_on(0, n, Some(marks));
+            told.lock().clear();
+            press(&lab);
+            // Any moment of the beat.
+            thread::sleep(Duration::from_millis(40 + 53 * u64::from(n % 7)));
+            let d = lab.deck();
+            assert!(!d.ready() && !d.playing && d.starts == 0, "{case}");
+            assert!(lab.desk.starting(0, &d), "{case}");
+            // The page knows its own Play. It hears of everything else.
+            let heard = name != "Play on the page";
+            assert_eq!(*told.lock(), vec![json!(true); heard.into()], "{case}");
+            lab.arrive(&track);
+            lab.until(&case, |l| l.deck().playing);
+            let b = lab.board();
+            let from = if pad { hot } else { marks.cue };
+            let d = b.decks[0];
+            assert!(d.pos > from - 24_000., "{case}: {}", d.pos - from);
+            assert!(d.starts == 1 && d.sync == sync, "{case}");
+            let ms = apart(&b, from);
+            if sync || quantize {
+                assert!(ms.abs() < 0.1, "{case}: {ms} ms off");
+            }
+            off = off.max(ms.abs());
+            lab.page("pause");
+            lab.until("the stop", |l| !l.deck().playing);
+        }
+        assert!(sync || quantize || off > 5., "left where it was pressed");
+    }
+    // A deck with nothing on it has nothing to wait for.
+    let d = lab.board().decks[2];
+    let press = json!({"cmd":"control","via":"mouse","change":
+        {"op":"play","side":2,"value":0,"id":d.id,"rev":d.rev}});
+    let refused = lab.desk.dispatch(press).unwrap_err().to_string();
+    assert_eq!(refused, "Edit not ready. Press again once loaded");
+
+    // The start a load makes by itself, late for its moment.
+    lab.desk.preferences.change(Choice::Sync, true);
+    lab.desk.quantize(0, true);
+    for late in [30., 400., 1_800.] {
+        n += 1;
+        let track = lab.choose_on(0, n, Some(marks));
+        lab.arrive(&track);
+        lab.until("the track", |l| l.deck().ready() && l.deck().follows(0));
+        let b = lab.board();
+        let (d, lead) = (b.decks[0], b.decks[1]);
+        let at = lead.pos - late * 48. * b.base_speed(1);
+        let to = marks.cue + 48_000.;
+        lab.send(
+            json!({"cmd":"control","via":"mouse","change":{"op":"align_point","side":0,
+            "id":d.id,"rev":d.rev,"value":to,"mute_on_load":true,
+            "align":{"leader":1,"id":lead.id,"rev":lead.rev,"at":at}}}),
+        );
+        lab.until("the automatic start", |l| l.deck().playing);
+        let b = lab.board();
+        let own = (b.decks[0].pos - to) / b.base_speed(0);
+        let their = (b.decks[1].pos - at) / b.base_speed(1);
+        // Sync moves it to the nearest beat of its leader.
+        let step = beat(128.);
+        assert!((own - their).abs() < 0.51 * step, "{late}: {}", own - their);
+        assert!(apart(&b, marks.cue).abs() < 0.1, "{late}");
+        lab.page("pause");
+        lab.until("the stop", |l| !l.deck().playing);
+    }
+}
+
+#[test]
+fn a_start_during_a_load_meets_the_beat_alone() {
+    starts_meet_the_beat(false);
+}
+
+#[test]
+fn a_start_during_a_load_meets_the_beat_in_a_room() {
+    starts_meet_the_beat(true);
+}
+
+/// At the start of a file there is no room to lead in, so the deck waits for
+/// the beat. What ends a start ends this one too.
+fn no_start_survives_its_end_before_the_beat(room: bool) {
+    let lab = Lab::new(room);
+    beside(&lab);
+    lab.midi("bankhot", true);
+    let marks = Marks {
+        bpm: 128.,
+        ..Default::default()
+    };
+    type Way<'a> = &'a dyn Fn(&Lab);
+    let other = std::cell::Cell::new(100);
+    let ways: [(&str, Way); 7] = [
+        ("nothing", &|_| ()),
+        ("the page", &|l| l.page("pause")),
+        ("controller twice", &|l| l.midi("play", true)),
+        ("stop all", &|l| l.stop_all()),
+        ("fader down", &|l| l.page("return_cue")),
+        ("a place", &|l| l.page("seek")),
+        ("another track", &|l| {
+            other.set(other.get() + 1);
+            let track = l.choose_on(0, other.get(), Some(marks));
+            l.arrive(&track);
+        }),
+    ];
+    let mut n = 20;
+    for (name, way) in ways {
+        // Not every press can be caught between the track and its beat.
+        let caught = (0..8).any(|_| {
+            n += 1;
+            let track = lab.choose_on(0, n, Some(marks));
+            lab.arrive(&track);
+            lab.until("the track", |l| l.deck().ready());
+            let step = beat(128.);
+            // The room's clock is ahead of what this computer plays.
+            lab.until("just after the beat", |l| {
+                let lead = l.desk.snapshot(false)["room"]["lead_ms"].as_f64();
+                let now = l.board().decks[1].pos + lead.unwrap_or(0.) * 48.;
+                (0.27..0.33).contains(&((now - 311.).rem_euclid(step) / step))
+            });
+            lab.midi("play", true);
+            thread::sleep(Duration::from_millis(20));
+            let sounding = |l: &Lab| {
+                let mode = l.desk.mode.lock();
+                mode.session().unwrap().live.lock().mix.board.decks[0].playing
+            };
+            let before = sounding(&lab);
+            way(&lab);
+            let at = Instant::now();
+            let mut started = before;
+            while at.elapsed() < Duration::from_millis(900) {
+                started |= sounding(&lab);
+                thread::sleep(Duration::from_millis(3));
+            }
+            if name == "nothing" {
+                assert!(started);
+                assert!(apart(&lab.board(), 0.).abs() < 0.1);
+            } else if !before {
+                assert!(!started, "{name}, in a room: {room}");
+            }
+            lab.stop_all();
+            lab.until("the stop", |l| !l.deck().playing);
+            !before
+        });
+        assert!(caught, "{name} never came in time");
+    }
+}
+
+#[test]
+fn no_start_survives_its_end_before_the_beat_alone() {
+    no_start_survives_its_end_before_the_beat(false);
+}
+
+#[test]
+fn no_start_survives_its_end_before_the_beat_in_a_room() {
+    no_start_survives_its_end_before_the_beat(true);
+}
