@@ -17,7 +17,6 @@ type Commands = {
   show: ShowPanel;
   cue: (side: Side) => void;
   bass: () => void;
-  quantize: (side: Side) => boolean;
   load: (side: Side) => void;
   search: () => void;
 };
@@ -77,17 +76,10 @@ function deskKey(
     if (!deckKey && !libraryKey(id, shown, browser, commands)) return;
   } else if (action.op === "control") {
     const { change, value } = action;
-    if (change === "play" || change === "pause")
-      pressPlay(s, i, commands.quantize(i));
+    if (change === "play" || change === "pause") pressPlay(s, i);
     else {
       if (change === "cue_on") held.set(e.code || baseCode(e), i);
-      act(
-        i,
-        d,
-        change,
-        value,
-        commands.quantize(i) && change === "toggle_fader",
-      );
+      act(i, d, change, value);
     }
   } else if (action.op === "phones") commands.cue(i);
   else commands.bass();

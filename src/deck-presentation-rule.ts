@@ -15,6 +15,15 @@ export function readPresentation(saved: string | null): Preference[] {
   });
 }
 
+/** Auto keeps the layout's tempo fader, and adds one to a deck in full. */
+export const showsTempo = (
+  preference: Preference,
+  presentation: Presentation | undefined,
+  layout: boolean,
+) =>
+  presentation === "full" ||
+  (layout && (!presentation || preference === "auto"));
+
 export function deckPresentation(
   i: number,
   preference: Preference,

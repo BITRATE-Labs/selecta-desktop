@@ -41,8 +41,9 @@ impl Transport {
     fn ready(self, d: &Deck, who: Actor) -> bool {
         match self {
             Self::Play => d.ready() && !d.offered && !d.playing && !d.holding && !d.jog.moving(),
-            Self::Stop { .. } | Self::SwapBass { .. } => d.ready(),
-            Self::Unload => true,
+            Self::SwapBass { .. } => d.ready(),
+            // A deck that still loads can have a start to take back.
+            Self::Stop { .. } | Self::Unload => true,
             Self::Fade { .. } => who == Actor::Solo && d.ready() && !d.holding && !d.jog.moving(),
         }
     }
@@ -163,88 +164,51 @@ impl DeckPress {
     }
 }
 
-fn after_stop(board: &Board, previous: u64, e: &Event, stopped: &[bool; DECKS]) -> Option<Board> {
-    let m = e.change;
-    if m.op == Op::Play && (stopped[m.side] || m.partner.is_some() && stopped[m.partner_side()]) {
-        return None;
+/// Put back what waited for its beat, after `board` at the sample `at`. It has
+/// been submitted before, so there is no other load or notice. Returns the
+/// last sample and its board.
+pub(super) fn requeue(
+    mix: &mut Mixer,
+    later: impl IntoIterator<Item = Prepared>,
+    mut at: u64,
+    mut board: Board,
+) -> Result<(u64, Board)> {
+    let mut failure = None;
+    for mut p in later {
+        let e = &mut p.event;
+        let mut next = board;
+        next.advance(e.at - at);
+        // A new track or an eject ends what was pressed on the old one.
+        if next.apply(e.who, e.change).is_err() {
+            continue;
+        }
+        let (_, seq, _, clips) = mix.forecast();
+        for ((clip, newer), d) in p.clips.iter_mut().zip(clips).zip(&next.decks) {
+            if !d.ready() {
+                *clip = None;
+            } else if clip.as_ref().is_none_or(|c| c.id != d.id) {
+                *clip = newer;
+            }
+        }
+        e.seq = seq + 1;
+        e.board = next;
+        let here = e.at;
+        if let Err(e) = mix.queue(p) {
+            failure.get_or_insert(e);
+            continue;
+        }
+        (at, board) = (here, next);
     }
-    let mut next = *board;
-    next.advance(e.at - previous);
-    // Eject can invalidate a pending control on that edit.
-    next.apply(e.who, m).ok()?;
-    if next
-        .decks
-        .iter()
-        .zip(stopped)
-        .any(|(d, &stop)| stop && (d.playing || d.jog.moving()))
-    {
-        return None;
-    }
-    Some(next)
+    failure.map_or(Ok((at, board)), Err)
 }
 
 impl Seat<'_> {
-    pub(super) fn transport(&mut self, press: &DeckPress) -> Result<()> {
-        if !matches!(press.action, Transport::Stop { .. } | Transport::Unload)
-            || self.desk.faults.scripted
-            || self.at <= self.mix.frame
-        {
-            return self.move_decks(press);
-        }
-
-        // A quantized move may already be in the solo render queue. Make
-        // room for Stop at this sample without changing the EQ's beat.
-        let later = self.mix.take_future();
-        self.at = self.mix.frame;
-        self.board = self.mix.forecast().2;
-        let result = self.move_decks(press);
-        let mut stopped = [false; DECKS];
-        for (e, _) in &self.done {
-            if matches!(e.change.op, Op::Pause | Op::Unload) {
-                stopped[e.change.side] = true;
-            }
-        }
-
-        let restored = self.restore_after_stop(later, &stopped);
-        result.and(restored)
+    pub(super) fn requeue(&mut self, later: impl IntoIterator<Item = Prepared>) -> Result<()> {
+        (self.at, self.board) = requeue(self.mix, later, self.at, self.board)?;
+        Ok(())
     }
 
-    fn restore_after_stop(
-        &mut self,
-        later: impl IntoIterator<Item = Prepared>,
-        stopped: &[bool; DECKS],
-    ) -> Result<()> {
-        // These moves have already been submitted. Only rebuild their
-        // forecasts and clip sets, without sending another load or notice.
-        let mut previous = self.at;
-        let mut board = self.board;
-        let mut failure = None;
-        let mut seq = self.mix.accepted_sequence();
-        for mut p in later {
-            let e = &mut p.event;
-            let Some(next) = after_stop(&board, previous, e, stopped) else {
-                continue;
-            };
-            for (clip, d) in p.clips.iter_mut().zip(&next.decks) {
-                if !d.ready() {
-                    *clip = None;
-                }
-            }
-            e.seq = seq + 1;
-            e.board = next;
-            let at = e.at;
-            if let Err(err) = self.mix.queue(p) {
-                failure.get_or_insert(err);
-                continue;
-            }
-            seq += 1;
-            board = next;
-            previous = at;
-        }
-        failure.map_or(Ok(()), Err)
-    }
-
-    fn move_decks(&mut self, press: &DeckPress) -> Result<()> {
+    pub(super) fn move_decks(&mut self, press: &DeckPress) -> Result<()> {
         let moves = press.changes(&self.board, Actor::Solo)?;
         self.mix.check_queue_capacity(moves.len())?;
         if press.action.paired() {

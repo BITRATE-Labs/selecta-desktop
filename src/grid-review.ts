@@ -192,7 +192,8 @@ function inUse(d: Deck) {
 
 function matchesOriginal(file: Song, d: Deck) {
   if (!d.has_grid && !file.onGrid && !file.tagged) return false;
-  return (["bpm", "grid", "cue", "drop"] as const).every(
+  // The deck's Cue can be a called memory cue.
+  return (["bpm", "grid", "drop"] as const).every(
     (k) => file.marks[k] === d.marks[k],
   );
 }
@@ -207,7 +208,7 @@ export function automaticGrid(
   store = reviews,
 ) {
   const draft = file.analysis;
-  const m = d.marks;
+  const m = { ...d.marks, cue: file.marks.cue };
   if (
     !draft?.recommended ||
     file.id !== d.id ||

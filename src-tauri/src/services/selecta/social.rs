@@ -41,60 +41,13 @@ fn friend_code(input: &str) -> Result<&str> {
 }
 
 impl Session {
-    pub(in crate::services) fn friend_audio(&self, target: &Value) -> Result<(String, Vec<u8>)> {
-        let (connection, rev) = self.connected()?;
-        let Connection::Member(client) = connection.as_ref() else {
-            bail!("Test profiles stay offline")
-        };
-        let mut body = target.clone();
-        ensure!(body.is_object(), "Choose a friend’s track");
-        body["index"] = json!(0);
-        let info = self.call(
-            client,
-            rev,
-            &self.site.api.join("api/friends/vault/info")?,
-            Some(&body),
-        )?;
-        let ext = text(&info, "ext")?;
-        ensure!(
-            matches!(ext, "wav" | "flac" | "mp3"),
-            "Friend playback supports WAV, FLAC and MP3"
-        );
-        let size = info["sizeBytes"]
-            .as_u64()
-            .filter(|n| (1..=192 * 1024 * 1024).contains(n))
-            .context("This track is too large for friend playback")? as usize;
-        let chunk = info["chunkSizeBytes"]
-            .as_u64()
-            .filter(|n| (1..=1024 * 1024).contains(n))
-            .context("Invalid audio format")? as usize;
-        let url = self.site.api.join("api/friends/vault/play")?;
-        let mut audio = Vec::with_capacity(size);
-        while audio.len() < size {
-            body["index"] = json!(audio.len() / chunk);
-            let (status, bytes) =
-                self.site
-                    .send(&url, Some(&body), Some(&client.key), 4 * 1024 * 1024)?;
-            ensure!(self.state.lock().rev == rev, "The Selecta account changed.");
-            if status != 200 {
-                return Err(Refusal::read(status, &bytes).into());
-            }
-            ensure!(
-                !bytes.is_empty()
-                    && bytes.len() <= size - audio.len()
-                    && (bytes.len().is_multiple_of(chunk) || bytes.len() == size - audio.len()),
-                "Friend playback was interrupted."
-            );
-            audio.extend_from_slice(&bytes);
-        }
-        Ok((ext.into(), audio))
-    }
     pub(super) fn social(&self, op: &str, v: &Value) -> Result<Value> {
         match op {
             "friend_room_update" => self.post("api/friends/rooms/update", &v["args"]),
             "friend_room_list" => self.post("api/friends/rooms/list", &json!({})),
             "friend_room_identify" => self.post("api/friends/rooms/identify", &v["args"]),
             "friend_room_request" => self.post("api/friends/rooms/request", &v["args"]),
+            "friend_room_played" => self.post("api/friends/rooms/played", &v["args"]),
             "friend_grant" => self.change_viewer(v),
             "friend_playlist_link" => self.playlist_link(v),
             "friend_viewers" => {
@@ -117,9 +70,12 @@ impl Session {
             "friend_track_share" => self.post("api/friends/tracks/share", &v["args"]),
             "friend_track_dismiss" => self.post("api/friends/tracks/dismiss", &v["args"]),
             "friend_track_revoke" => self.post("api/friends/tracks/revoke", &v["args"]),
-            "friend_vault_state" => self.post("api/friends/vault/state", &json!({})),
+            "friend_vault_state" => {
+                // This app tells its DJ that friends can play the Vault.
+                self.post("api/friends/vault/state", &json!({"notice":true}))
+            }
             "friend_vault_set" => self.post("api/friends/vault/set", &v["args"]),
-            "friend_vault_refresh" => self.post("api/friends/vault/refresh", &v["args"]),
+            "friend_vault_tracks" => self.post("api/friends/vault/tracks", &v["args"]),
             "friend_vault_list" => self.post("api/friends/vault/list", &v["args"]),
             "friend_vault_match" => self.post("api/friends/vault/match", &v["args"]),
             _ => self.friends(op, v),
@@ -175,6 +131,13 @@ impl Session {
             "friend_decline" => ("decline", json!({"requestId":ident(v,"requestId")?})),
             "friend_remove" => ("remove", json!({"memberId":ident(v,"memberId")?})),
             "friends" => ("state", json!({})),
+            "friend_add" => ("add", v["args"].clone()),
+            "friend_cancel" => ("cancel", json!({"requestId":ident(v,"requestId")?})),
+            "friend_block" => ("block", json!({"memberId":ident(v,"memberId")?})),
+            "friend_unblock" => ("unblock", json!({"memberId":ident(v,"memberId")?})),
+            "friend_here" => ("here", json!({"playing":v["playing"]})),
+            "friend_appear" => ("appear", json!({"hidden":v["hidden"]})),
+            "friend_link" => ("link", json!({})),
             _ => bail!("Unknown Selecta request"),
         };
         self.post(&format!("api/friends/{path}"), &body)

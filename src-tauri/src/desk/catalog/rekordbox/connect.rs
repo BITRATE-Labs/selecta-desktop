@@ -1,8 +1,13 @@
 use super::*;
 use std::io::Write;
+/// Ahead of an index whose reader tells a file on a network drive from
+/// streaming.
+const TELLS_STREAMING: &[u8] = b"v9";
+
 fn stage_cache(root: &Path, key: &str, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let mut temp = tempfile::NamedTempFile::new_in(root)?;
     temp.write_all(key.as_bytes())?;
+    temp.write_all(TELLS_STREAMING)?;
     temp.write_all(bytes)?;
     temp.flush()?;
     Ok(temp)
@@ -13,7 +18,48 @@ fn cached(
     progress: impl FnMut(usize, usize) -> Result<()>,
 ) -> Option<Index> {
     let bytes = fs::read(root.join("Rekordbox.index")).ok()?;
-    snapshot::index_from(bytes.strip_prefix(key.as_bytes())?, progress).ok()
+    let saved = bytes.strip_prefix(key.as_bytes())?;
+    if let Some(saved) = saved.strip_prefix(TELLS_STREAMING) {
+        return snapshot::index_from(saved, progress).ok();
+    }
+    let mut index = snapshot::index_from(saved, progress).ok()?;
+    let unsure = |row: &String| {
+        let fields = &index.items[row].fields;
+        fields.get("Kind").is_some_and(|k| k == "Streaming") && !private_rows::has_service(fields)
+    };
+    let lists = index.lists.iter().filter(|l| l.ids.iter().any(unsure));
+    index.unread.lists = lists.map(|l| l.key.clone()).collect();
+    Some(index)
+}
+
+/// What every file of a linked library looks like now, asked side by side: one
+/// after the other, thousands of files take most of a second.
+fn stamps(index: &Index) -> HashMap<&str, String> {
+    let rows: Vec<_> = index
+        .items
+        .iter()
+        .filter_map(|(key, item)| {
+            let path = Path::new(item.fields.get("Location")?);
+            // A file that can't be played is often still there. A network
+            // drive that is away would hold up every one of its rows.
+            (item.issue.is_empty() || exchange::virtualdj::local_path(path))
+                .then_some((key.as_str(), path))
+        })
+        .collect();
+    std::thread::scope(|threads| {
+        rows.chunks(rows.len().div_ceil(8).max(1))
+            .map(|part| {
+                threads.spawn(|| {
+                    part.iter()
+                        .filter_map(|(key, path)| Some((*key, exchange::stamp(path).ok()?)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flat_map(|part| part.join().unwrap_or_default())
+            .collect()
+    })
 }
 
 // The index is rebuilt on every new binding. Reapply only the
@@ -137,6 +183,7 @@ impl Desk {
             self.generation.fetch_add(1, Ordering::Relaxed);
             return Ok(Value::Null);
         }
+        let _turn = (method == "connect").then(|| self.native.connecting.lock());
         let (paused, prior) = {
             let data = self.data.lock();
             let cat = &data.catalog;
@@ -207,15 +254,13 @@ impl Desk {
             index.provider_grids=exchange::beatport::project(&mut index.items,&mut index.lists,&choices,&self.lib.list(),true);
             let missing = index.items.values().filter(|i| !i.issue.is_empty()).count();
             let report = json!({"items":index.items.len(),"lists":index.lists.len(),"missing":missing,"skipped":index.skipped_refs});
-            // Transfer the index over the WebView bridge once per edition.
-            // A multi-megabyte uncompressed response can delay cursor reads.
-            let buffer=compressed(&index)?;
             progress(1, 1)?;
             let edition = Arc::new(Edition {
                 epoch: self.native.next.fetch_add(1, Ordering::Relaxed) + 1,
-                reader: Reader::Rekordbox, index, references, file, stamp: key, missing, dropped, buffer,
+                reader: Reader::Rekordbox, index, references, file, stamp: key, missing, dropped, packed: Default::default(),
                 known: Default::default(),
             });
+            edition.pack();
             self.install_index(edition, matches!(method, "database" | "native"))?;
             // A cancelled or rejected refresh must leave the last offline copy intact.
             if let Some(cache) = staged
@@ -228,9 +273,35 @@ impl Desk {
         self.find_spotify_names();
         Ok(report)
     }
+    /// Open the linked library while the window is still being made.
+    pub(in crate::desk) fn connect_early(self: &Arc<Self>) -> Result<()> {
+        let linked = self
+            .data
+            .lock()
+            .catalog
+            .linked
+            .as_ref()
+            .is_some_and(|l| l.native);
+        if !linked || !self.discovery.personal {
+            return Ok(());
+        }
+        let desk = self.clone();
+        std::thread::Builder::new()
+            .name("linked-library".into())
+            .spawn(move || {
+                // The window asks again and shows what is wrong.
+                let _ = desk.read_native("connect", &Value::Null);
+            })?;
+        Ok(())
+    }
     pub(super) fn install_index(&self, edition: Arc<Edition>, explicit: bool) -> Result<()> {
         let _select = self.native.resolving.lock();
-        let mut bindings = edition.bindings(&self.data.lock().catalog);
+        let mut bindings = {
+            let data = self.data.lock();
+            edition.bindings(&data.catalog)
+        };
+        let prior = bindings.clone();
+        let stamps = stamps(&edition.index);
         let mut entries = vec![];
         bindings.retain(|k, b| {
             let Some(item) = edition.index.items.get(k) else {
@@ -243,7 +314,7 @@ impl Desk {
                 || exchange::beatport::check(item, &row).is_err()
                 || item.fields.get("Location").map(Path::new) != Some(row.path.as_path())
                 || edition.validate(k, item, &row.path, &b.stamp).is_err()
-                || exchange::stamp(&row.path).ok().as_deref() != Some(&b.stamp)
+                || stamps.get(k.as_str()) != Some(&b.stamp)
             {
                 return false;
             }
@@ -269,7 +340,7 @@ impl Desk {
             if item.fields.get("Location").map(Path::new) != Some(row.path.as_path()) {
                 continue;
             }
-            let Ok(stamp) = exchange::stamp(&row.path) else {
+            let Some(stamp) = stamps.get(k.as_str()).cloned() else {
                 continue;
             };
             let enriched = edition.apply(k, item, &mut row)?;
@@ -283,6 +354,19 @@ impl Desk {
             );
             entries.push(row);
         }
+        // The same reading of the same files is on the disk already.
+        let same = {
+            let data = self.data.lock();
+            let link = data.catalog.linked.as_ref();
+            edition.reader.kind().is_none()
+                && link.is_some_and(|l| l.file == edition.file && l.stamp == edition.stamp)
+                && prior.len() == bindings.len()
+                && prior.iter().all(|(k, was)| {
+                    bindings
+                        .get(k)
+                        .is_some_and(|b| b.id == was.id && b.stamp == was.stamp)
+                })
+        };
         let linked = overlay(
             &edition.index,
             &bindings,
@@ -291,11 +375,15 @@ impl Desk {
             edition.missing,
         );
         self.commit_index(
-            edition,
+            edition.clone(),
             bindings,
             linked,
             entries,
-            Install::Source { explicit },
+            Install::Source {
+                explicit,
+                same,
+                stamps: &stamps,
+            },
         )
         .map(drop)
     }
@@ -388,13 +476,22 @@ impl Desk {
                 volume: edition.reader.volume(),
             }),
         );
+        if let Some(before) = &previous {
+            data.catalog.remember_files(before, &edition);
+        }
+        if let Install::Source { stamps, .. } = install {
+            data.catalog.forget_changed(stamps);
+        }
+        data.catalog.keep_known(&edition);
+        let known = |c: &Catalog| edition.previous(c).map(|(link, _)| link.known.clone());
+        let told = known(&data.catalog) == previous.as_ref().map(|p| p.link.known.clone());
         let reconnected = edition
             .reader
             .kind()
             .filter(|k| data.catalog.removed_sources.remove(k));
         data.catalog.keep_places(&edition.file, &edition.dropped);
         let paused = data.catalog.source_paused;
-        if matches!(install, Install::Source { explicit: true }) {
+        if matches!(install, Install::Source { explicit: true, .. }) {
             data.catalog.source_paused = false
         }
         let mut count = 0;
@@ -419,6 +516,12 @@ impl Desk {
                     count > 0,
                     "There are no available local tracks in this playlist."
                 );
+            }
+            if told && matches!(install, Install::Source { same: true, .. }) {
+                let library = self.lib.entries.read();
+                if undo.iter().all(|(id, was)| was.as_ref() == library.get(id)) {
+                    return Ok(());
+                }
             }
             self.store_with_samples(&mut data)
         })();

@@ -24,7 +24,7 @@ import {
 import { GridToolbar } from "./grid-toolbar";
 import { useNewMarker } from "./new-marker";
 import { gridKey, reviews } from "./grid-review";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   clock,
   HZ,
@@ -474,7 +474,7 @@ function PreviewStatus({
 export function Edit({
   i,
   song,
-  d,
+  d: deck,
   close,
   updated,
   snapshot,
@@ -482,6 +482,12 @@ export function Edit({
   tags,
   initialTab = "markers",
 }: TrackEditorProps) {
+  // The editor is for the track. The deck's Cue can be a called memory cue.
+  const { cue } = song.marks;
+  const d = useMemo(
+    () => ({ ...deck, marks: { ...deck.marks, cue } }),
+    [deck, cue],
+  );
   const [chosenTab, showTab] = useState<Tab>(initialTab);
   const page = useRef<HTMLDivElement>(null);
   const info = useTrackInfo({
@@ -607,6 +613,7 @@ export function Edit({
       ...(applySnap && markerFields),
       gridSet: fields.gridSet || !!beforePreview,
       tempoSet: fields.bpm !== initial.bpm,
+      cueSet: fields.cue !== initial.cue,
     });
     report?.(() =>
       gridReport(

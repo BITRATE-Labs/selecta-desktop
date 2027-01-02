@@ -30,8 +30,8 @@ import {
 
 import { Reduction, riderStatus, type Bus } from "./output";
 import { BeatFx } from "./controller";
-import { DisplayPreset, type Layout } from "./layout";
-import { Fragment, useContext } from "react";
+import type { Layout } from "./layout";
+import { Fragment } from "react";
 import { Icon } from "./icons";
 import { ChannelMeter, Dial, Fader, Meter } from "./widgets";
 
@@ -85,10 +85,12 @@ function Channel({
   s,
   i,
   layout,
+  volumeButtons,
   cue,
   drop,
 }: {
   drop: DropDeck;
+  volumeButtons: boolean;
   s: Snapshot;
   i: Side;
   layout: Layout;
@@ -100,11 +102,8 @@ function Channel({
   const muted = !!s.review || !mayUse(d, s);
   const target = deckTarget(drop, muted, "channel");
   const faderLocked = useLocked(cssSide(i) + ".fader");
-  const preset = useContext(DisplayPreset);
   const presentation = useDeckPresentation(i);
-  const keyboard = presentation
-    ? presentation === "full"
-    : preset === "keyboard";
+  const keyboard = presentation ? presentation === "full" : volumeButtons;
   const EQ = layout.knobs ? Dial : Fader;
   const fx = s.view.board.fx;
   const partEQ = d.part_eq && !external(s.audio, i);
@@ -324,11 +323,13 @@ export function Mixer({
   selectBus,
   s,
   layout,
+  volumeButtons,
   cue,
   phone,
   bass,
 }: {
   dropDeck: (side: Side) => DropDeck;
+  volumeButtons: boolean;
   s: Snapshot;
   layout: Layout;
   cue: (i: Side) => void;
@@ -406,6 +407,7 @@ export function Mixer({
           key={i}
           s={s}
           layout={layout}
+          volumeButtons={volumeButtons}
           i={i}
           cue={cue}
           drop={dropDeck(i)}

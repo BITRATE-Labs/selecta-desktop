@@ -23,6 +23,10 @@ try {
     }
     localStorage.removeItem("test.settings");
     if(ask.has("paused"))localStorage.setItem("selecta-control-choices-v1",JSON.stringify({live:false}));
+    if(ask.has("memory")){
+      localStorage.setItem("selecta-control-choices-v1",JSON.stringify({live:false,assisted:true,start:"memory"}));
+      catalog={...catalog,local:{[songs[2].id]:{cues:[{at:96000,key:"m",name:"",kind:"cue",slot:null,memory:true}],hidden:[]}}};
+    }
     if(ask.has("unmatched"))songs[2].has_grid=false;
     const beat=48000*60/174;
     // 20.5 beats are left and the new drop is 16 beats in: no phrase fits.
@@ -170,6 +174,28 @@ try {
   await read("void roll()");
   await wait(400);
   assert.equal(await read('sent.some(r=>r.change.op==="align_point")'), false);
+
+  // A called memory cue moves the deck and its Cue together.
+  await open("empty&lead&early");
+  await read(
+    `${row}.dispatchEvent(new MouseEvent("dblclick",{bubbles:true,cancelable:true}))`,
+  );
+  await until('notices.includes("Deck 2 starts in 2 s.")');
+  await read(
+    "void (Object.assign(b.decks[1], {pos:96000, marks:{...b.decks[1].marks, cue:96000}}), snap.token++)",
+  );
+  await until('notices.includes("Deck 2 stays paused.")');
+
+  // Stopped at its first memory cue, a track also returns there with Cue.
+  await open("empty&lead&memory");
+  const saved = await read("b.decks[1].marks");
+  await read(
+    `${row}.dispatchEvent(new MouseEvent("dblclick",{bubbles:true,cancelable:true}))`,
+  );
+  await until('sent.some(r=>r.change.op==="seek")');
+  const parked = await read('sent.find(r=>r.change.op==="seek").change');
+  assert.equal(parked.value, 96000);
+  assert.deepEqual(parked.marks, { ...saved, cue: 96000 });
 
   // Replacing the only deck people hear goes on with the new track.
   for (const [query, plays] of [

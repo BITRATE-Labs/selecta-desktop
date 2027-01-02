@@ -15,7 +15,7 @@ use quick_xml::{
 use selecta_engine::{Entry, HZ, beat, scan};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -35,6 +35,7 @@ fn color(value: &str) -> Option<String> {
 }
 
 pub use selecta_desk::catalog::Cue;
+use selecta_desk::catalog::{CueStyle, Ink, Symbol};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -75,6 +76,10 @@ pub struct Linked {
     pub skipped_refs: usize,
     #[serde(skip)]
     pub unread: Unread,
+    /// Playlists whose every row had a known file when the library was last
+    /// open, each with the rows that were only read. They aren't in its list.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub known: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// What this reading of a library could not see. A song missing from a list
@@ -121,6 +126,19 @@ fn frame(m: &Fields, key: &str) -> Option<u64> {
         .filter(|x| (0.0..=86400.).contains(x))
         .map(|x| (x * HZ).round() as u64)
 }
+/// The look of a cue whose colour a Rekordbox XML export carries. The export
+/// also writes Rekordbox's own green or orange on a cue without a colour.
+fn tint(m: &Fields, looped: bool) -> Option<CueStyle> {
+    let [r, g, b] = ["Red", "Green", "Blue"].map(|k| get(m, k).parse::<u8>().ok());
+    let rgb = u32::from_be_bytes([0, r?, g?, b?]);
+    let own = if looped { 0xff8c00 } else { 0x28e214 };
+    if [own, 0x3ceb50, 0].contains(&rgb) {
+        return None;
+    }
+    let ink = Ink::Custom(format!("#{rgb:06x}").try_into().ok()?);
+    let icon = if looped { Symbol::Loop } else { Symbol::Mark };
+    Some(CueStyle::new(ink, icon))
+}
 pub(crate) fn point(m: &Fields) -> Option<Cue> {
     let at = frame(m, "Start")?;
     let kind = match get(m, "Type") {
@@ -150,7 +168,7 @@ pub(crate) fn point(m: &Fields) -> Option<Cue> {
         end,
         slot,
         kind: kind.into(),
-        art: None,
+        art: tint(m, end.is_some()),
         ..Default::default()
     })
 }
@@ -563,6 +581,19 @@ pub(crate) fn spotify_track(location: &str) -> Option<&str> {
     (code.len() == 22 && code.bytes().all(|byte| byte.is_ascii_alphanumeric())).then_some(code)
 }
 
+/// Whether this names a track of a streaming service, and no file.
+pub(crate) fn streaming(address: &str) -> bool {
+    let address = address
+        .strip_prefix("file://localhost/")
+        .unwrap_or(address)
+        .replace("%3A", ":")
+        .replace("%3a", ":");
+    address.split_once(':').is_some_and(|(service, _)| {
+        // One letter is a drive.
+        service.len() > 1 && service != "file" && service.bytes().all(|c| c.is_ascii_alphanumeric())
+    })
+}
+
 // Only the parsed locator can grant an XML row a provider identity.
 fn audio_for_row(fields: &mut Fields, location: &str) -> Result<Entry> {
     fields.retain(|key, _| !key.starts_with("Beatport") && key != "SpotifyID" && key != "TIDALID");
@@ -678,6 +709,51 @@ fn wave_colour(settings: &str) -> &'static str {
         "rgb"
     } else {
         "3band"
+    }
+}
+#[test]
+fn an_xml_export_brings_cue_colors_but_not_rekordboxs_own() {
+    let look = |kind: &str, num: &str, rgb: &str| {
+        let xml = format!(
+            r#"<DJ_PLAYLISTS><COLLECTION><TRACK><POSITION_MARK Type="{kind}" Num="{num}" Start="1" End="2" {rgb}/></TRACK></COLLECTION></DJ_PLAYLISTS>"#
+        );
+        let doc = read_document(xml.as_bytes()).unwrap();
+        serde_json::json!(doc.songs[0].cues[0].art)
+    };
+    let red = r#"Red="230" Green="40" Blue="40""#;
+    let green = r#"Red="40" Green="226" Blue="20""#;
+    let orange = r#"Red="255" Green="140" Blue="0""#;
+    let art = |ink: &str, icon: &str| serde_json::json!({"ink":ink,"icon":icon});
+    assert_eq!(look("0", "0", red), art("#e62828", "mark"));
+    assert_eq!(look("4", "1", green), art("#28e214", "loop"));
+    for (kind, num, rgb) in [
+        ("0", "0", green),
+        ("4", "1", orange),
+        ("0", "-1", ""),
+        ("0", "0", r#"Red="300" Green="0" Blue="0""#),
+    ] {
+        assert!(look(kind, num, rgb).is_null());
+    }
+}
+#[test]
+fn only_the_address_of_a_service_has_no_file() {
+    for address in [
+        "soundcloud:tracks:7",
+        "file://localhost/soundcloud%3Atracks%3A7",
+        "netsearch://dz12",
+        "streaming://tidal/12",
+        "https://example.com/12",
+    ] {
+        assert!(streaming(address), "{address}");
+    }
+    for address in [
+        r"D:\Music\a.wav",
+        r"\\Server\Music\a.wav",
+        "file://localhost/D:/Music/a%3Ab.wav",
+        "file:///Volumes/Music/a.wav",
+        "",
+    ] {
+        assert!(!streaming(address), "{address}");
     }
 }
 #[test]

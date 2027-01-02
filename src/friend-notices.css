@@ -1,0 +1,46 @@
+.friendNotice {
+  position: fixed;
+  z-index: 22;
+  right: 10px;
+  bottom: calc(max(27px, 2.7rem) + 14px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(46rem, calc(100vw - 20px));
+  padding: 8px 8px 8px 12px;
+  border: 1px solid #46556b;
+  border-radius: 4px;
+  background: #1a212b;
+  box-shadow: 0 5px 18px #0008;
+  color: var(--ink);
+  font-size: 1.35rem;
+}
+.friendNotice > span[role="status"] {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.friendNotice > svg {
+  flex: none;
+  color: var(--accent);
+}
+.friendNotice button {
+  flex: none;
+}
+.friendNotice .djAvatar,
+.friendNotice .djAvatar img {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  font-size: 1.1rem;
+}
+body:has(.friendsPane) .friendNotice {
+  right: calc(31rem + 10px);
+}
+body:has(.startupNotice) .friendNotice {
+  bottom: 122px;
+}
+/* Somebody waits to play. */
+body:has(.joinRequests) .friendNotice {
+  display: none;
+}

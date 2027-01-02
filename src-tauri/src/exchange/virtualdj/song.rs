@@ -18,6 +18,9 @@ pub(super) fn export(raw: vdj::Raw, checked: &mut HashSet<PathBuf>) -> Exported 
 fn locate(row: &mut Exported, path: &Path, checked: &mut HashSet<PathBuf>) {
     let fields = &mut row.fields;
     if !snapshot::safe_audio(path) || !local_path(path) {
+        if streaming(&path.to_string_lossy()) {
+            fields.insert("Kind".into(), "Streaming".into());
+        }
         row.issue = "VirtualDJ entry needs a supported local audio file".into();
         return;
     }

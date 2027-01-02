@@ -53,6 +53,7 @@ type Request = {
   sources: { id: string; rev: number; starts: number; playing: boolean }[];
   expires: number;
   ready?: number;
+  marks?: Deck["marks"];
   sync?: "pending" | "accepted";
 };
 function dropMode(s: Snapshot, side: Side, smartMute: boolean) {
@@ -83,7 +84,16 @@ function leaderStillApplies(
 
 function untouchedDeck(s: Snapshot, side: Side, r: Request) {
   const b = s.view.board.decks[side];
+  const old = r.marks ?? b.marks;
+  r.marks = b.marks;
+  // A measured grid can move the start cue with it. Alone it moves only when
+  // the DJ calls a memory cue.
+  const called =
+    old.cue !== b.marks.cue &&
+    old.grid === b.marks.grid &&
+    old.bpm === b.marks.bpm;
   return (
+    !called &&
     b.id === r.id &&
     !b.playing &&
     !b.starts &&
@@ -177,9 +187,17 @@ function preparePaused(
   r: Request,
 ) {
   const value = preparedPosition(b, incoming, r.start, HZ);
-  if (value != null && value >= 0 && value < b.length && value !== b.pos)
+  if (value == null || value < 0 || value >= b.length) return;
+  // Stopped at a memory cue, the deck also returns there with Cue.
+  const marks = { ...b.marks, cue: r.start === "memory" ? value : b.marks.cue };
+  if (value !== b.pos || marks.cue !== b.marks.cue)
     void issue("control", {
-      change: { ...targetFor(side, b), op: "seek", value },
+      change: {
+        ...targetFor(side, b),
+        op: "seek",
+        value,
+        ...(r.start === "memory" && { marks }),
+      },
     });
 }
 

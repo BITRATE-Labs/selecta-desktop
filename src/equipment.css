@@ -715,12 +715,10 @@ main:not(.values) .rail output,
 main:not(.values) .channel .chHeading output {
   visibility: hidden;
 }
-main:not(.values) .dial .dialTitle {
-  position: relative;
-}
-main:not(.values) .dial .dialTitle span {
-  position: relative;
-  top: 5px;
+/* An unseen value keeps its width, so a knob stays where it is, and takes no
+   height from the faders of a short mixer. */
+main:not(.values) .dial .dialTitle output {
+  height: 0;
 }
 main.values .channelGain .rail output,
 main.values .cross .rail output {
@@ -896,7 +894,6 @@ main:not(.values)
   .rotary
   .dialTitle:has(.partFace)
   span {
-  top: 0;
   display: flex;
 }
 main:not(.values) .mixer .dialTitle:has(.partFace) output {

@@ -131,6 +131,12 @@ struct Client {
     /// Silences of the control socket that are over.
     stalled: f64,
     stall: Stall,
+    ahead: ahead::Ahead,
+    /// The clock is on another network, or a rehearsal says so: its messages
+    /// can be late.
+    far: bool,
+    /// The mix up to the last frame known when the connection ended.
+    kept: Option<Box<Mixer>>,
     /// Since when, and the most frames this mix was behind the room.
     lag: (f64, u64),
     welcomed: bool,
@@ -194,7 +200,7 @@ fn merged(held: &Change, new: &Change) -> Option<Change> {
     let value = held.value + new.value;
     (same && value.abs() <= HZ).then_some(Change { value, ..*new })
 }
-pub(super) fn continuous(m: &Change) -> bool {
+pub(crate) fn continuous(m: &Change) -> bool {
     matches!(
         m.op,
         Op::Fader
@@ -397,6 +403,9 @@ impl Client {
             heard: 0.,
             stalled: 0.,
             stall: Stall::default(),
+            ahead: Default::default(),
+            far: route.remote() || !faults.delay.is_zero(),
+            kept: None,
             lag: (0., 0),
             welcomed: false,
             ended: None,
@@ -479,6 +488,7 @@ impl Client {
                     held_frames: clock.held,
                     writer_failed: l.recorder.as_ref().is_some_and(|r| r.failed),
                 });
+                self.kept = self.ahead.stop();
                 l.clock.as_mut().unwrap().running = false;
                 // Otherwise the recording waits for the rejoin. The mixer
                 // has stopped, so nothing is written meanwhile.
@@ -813,7 +823,7 @@ impl Client {
             Local::Change(mut m, delivery) => {
                 let label = if m.op == Op::Select {
                     number_selection(&mut m, &mut self.issued, &self.live.lock().mix.forecast().2)?;
-                    Some(card(self.lib.lookup(m.id)?))
+                    Some(card(self.lib.loadable(m.id)?))
                 } else {
                     None
                 };
@@ -892,8 +902,12 @@ impl Client {
                 rejoin::forward(&mut mix, self.buffer_at);
                 mix.levels = Levels::default();
                 let at = mix.frame;
+                if self.far && !self.polled {
+                    self.ahead.start((*mix).clone());
+                }
                 let mut live = self.live.lock();
                 let l = &mut *live;
+                self.ahead.allow(l);
                 mix.phones = l.mix.phones;
                 std::mem::swap(&mut l.mix, &mut *mix);
                 let previous = mix;

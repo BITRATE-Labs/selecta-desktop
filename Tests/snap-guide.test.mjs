@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SnapGuide } from "../src/snap-guide.ts";
-import { callAt } from "../src/call-positions.ts";
+import { callAt, callPositions } from "../src/call-positions.ts";
 import { buttonSnap, landmarks, effectiveBpm } from "../src/smart-snap.ts";
 
 const hz = 48000;
@@ -33,6 +33,13 @@ function results() {
   });
   return { guide, runs: () => runs };
 }
+
+test("the saved start stays a stop after a memory cue is called", () => {
+  const d = deck(0, false, 30);
+  d.marks.cue = 30 * hz;
+  const stops = callPositions(d, { marks: { cue: 2 * hz } }, {}, hz);
+  assert.deepEqual(stops.markers, [2 * hz, 30 * hz]);
+});
 
 test("CALL stops survive a measure crossing and change only on edits or a mode change", () => {
   const { guide } = results();

@@ -276,7 +276,7 @@ impl Catalog {
             .filter(|key| !key.is_empty())
             .collect()
     }
-    fn bindings(
+    pub(super) fn bindings(
         &self,
     ) -> impl Iterator<Item = (&Linked, &HashMap<String, rekordbox::Binding>)> + Clone {
         self.linked
@@ -364,6 +364,12 @@ impl Catalog {
             for row in ids {
                 rows.entry((*row).to_owned())
                     .or_insert_with(|| (*list).to_owned());
+            }
+        }
+
+        for (list, ids) in self.sources().flat_map(|link| &link.known) {
+            for row in ids.iter().filter(|_| self.private_lists.contains(list)) {
+                rows.entry(row.clone()).or_insert_with(|| list.clone());
             }
         }
 
@@ -470,6 +476,7 @@ impl Catalog {
         }
         if self.private_lists.is_empty() && self.private_tracks.is_empty() {
             self.private_from.clear();
+            self.unread_lists.clear();
             return;
         }
         let cover = self.cover(entries, editions);
@@ -496,6 +503,15 @@ impl Catalog {
                 from.insert(id, cause.clone());
             }
         }
+        for (row, file) in &self.row_files {
+            let Some(cause) = self.row_cause(&cover, row) else {
+                continue;
+            };
+            for id in file.ids.iter().filter(|id| !cover.unlocked.contains(*id)) {
+                from.entry(id.clone()).or_insert_with(|| cause.clone());
+            }
+        }
+        self.unread_lists = self.find_unread(editions);
         self.private_from = from;
     }
     /// Forget unlocks of these tracks and of other versions of their files.

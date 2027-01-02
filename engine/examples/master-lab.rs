@@ -1,12 +1,14 @@
-//! cargo run --release -p selecta-engine --example master-lab -- <tracks.json> [name='{"lift_threshold":-20}' ...]
-//! cargo run --release -p selecta-engine --example master-lab -- --render <folder> [name='{...}' ...]
+//! cargo run --release -p selecta-engine --example master-lab -- <tracks.json> [name='{"recovery_ms":120}' ...]
+//! cargo run --release -p selecta-engine --example master-lab -- --render <folder> <tracks.json> [name='{...}' ...]
 //!
 //! Compare settings of the master chain on whole tracks, each alone at full
 //! fader, and on synced two-track blends, all matched in loudness. The list
-//! holds library entries (`Entry`). Only numbers come out. Each name overrides
-//! fields of `MasterBus::performance()`, which always runs first as "default".
-//! `"match":false` turns loudness matching off. --render writes WAVs of
-//! generated music instead.
+//! holds library entries (`Entry`), or is the word generated for made-up music.
+//! Only numbers come out. Each name overrides fields of
+//! `MasterBus::performance()`, which always runs first as "default".
+//! `"match":false` turns loudness matching off and `"master":0.8` sets the
+//! master level. --render writes WAVs instead, each passage equally loud in
+//! every case: a track alone, joined halfway by the next one in the list.
 use anyhow::{Context, Result};
 use selecta_engine::*;
 use serde_json::{Value, json};
@@ -22,6 +24,7 @@ struct Case {
     name: String,
     bus: MasterBus,
     matched: bool,
+    level: f32,
 }
 impl Case {
     fn read(arg: &str) -> Result<Self> {
@@ -34,6 +37,7 @@ impl Case {
         Ok(Self {
             name: name.into(),
             matched: change["match"] != false,
+            level: change["master"].as_f64().unwrap_or(1.) as f32,
             bus: serde_json::from_value(bus)?,
         })
     }
@@ -44,6 +48,19 @@ struct Song {
     clip: Arc<Clip>,
 }
 impl Song {
+    fn open(entry: &Entry) -> Option<Self> {
+        let clip = decode(entry).ok()?;
+        Some(Self {
+            marks: entry.marks,
+            clip,
+        })
+    }
+    /// Where its loudest 30 s start.
+    fn best(&self) -> f64 {
+        let w = loudness::windows(&self.clip.data, 300);
+        let best = (0..w.len()).max_by(|&i, &j| w[i].total_cmp(&w[j]));
+        self.marks.snap((best.unwrap_or(0) * 4800) as f64).max(0.)
+    }
     fn deck(&self, matched: bool) -> Deck {
         Deck {
             id: self.clip.id,
@@ -92,6 +109,7 @@ fn render(
 ) -> Run {
     let mut m = Mixer::default();
     m.board.output = case.bus;
+    m.board.master = case.level;
     m.board.tempo_master = Some(0);
     for (i, (song, at)) in songs.iter().enumerate() {
         m.board.decks[i] = Deck {
@@ -218,6 +236,153 @@ fn read(run: &Run, case: &Case, windows: &[usize]) -> Option<[f64; 16]> {
     ])
 }
 
+/// Three one-pole stages, 18 dB per octave.
+#[derive(Default)]
+struct Slope([f32; 3]);
+impl Slope {
+    /// What is below this frequency, or above it.
+    fn run(&mut self, mut x: f32, hz: f64, above: bool) -> f32 {
+        let step = 1. - (-std::f64::consts::TAU * hz / f64::from(RATE)).exp() as f32;
+        for s in &mut self.0 {
+            *s += step * (x - *s);
+            x = if above { x - *s } else { *s };
+        }
+        x
+    }
+}
+/// Bass, body and treble, measured apart from the chain's own bands.
+fn split(x: &[Stereo]) -> [Vec<f32>; 3] {
+    let mut f: [Slope; 4] = Default::default();
+    let mut out: [Vec<f32>; 3] = Default::default();
+    for s in x {
+        let v = s[0] + s[1];
+        let below = f[2].run(v, 2500., false);
+        out[0].push(f[0].run(v, 200., false));
+        out[1].push(f[1].run(below, 200., true));
+        out[2].push(f[3].run(v, 2500., true));
+    }
+    out
+}
+fn energy(x: &[f32]) -> f64 {
+    x.iter().map(|x| f64::from(x * x)).sum()
+}
+/// Gain in dB of `now` over `was`. Distortion does not count as level.
+fn gain(was: &[f32], now: &[f32]) -> f64 {
+    let dot: f64 = was.iter().zip(now).map(|(a, z)| f64::from(a * z)).sum();
+    20. * (dot / energy(was).max(1e-12)).max(1e-6).log10()
+}
+/// How far the gain moves inside one beat, in steps of 10 ms.
+fn movement(was: &[f32], now: &[f32]) -> Option<f64> {
+    let loudest = was.chunks(480).map(energy).fold(0., f64::max);
+    let mut gains: Vec<_> = was
+        .as_chunks::<480>()
+        .0
+        .iter()
+        .zip(now.as_chunks::<480>().0)
+        .filter(|(a, _)| energy(*a) > (loudest * 1e-3).max(1e-5))
+        .map(|(a, z)| gain(a, z))
+        .collect();
+    (gains.len() > 3).then(|| at(&mut gains, 1.) - at(&mut gains, 0.))
+}
+/// Change of the first 20 ms of a kick against its next 100 ms.
+fn kick(was: &[f32], now: &[f32]) -> Option<f64> {
+    let steps: Vec<_> = was.as_chunks::<240>().0.iter().map(|x| energy(x)).collect();
+    let sum = |from: usize| steps[from..from + 4].iter().sum::<f64>();
+    let hit = (4..steps.len().saturating_sub(24))
+        .max_by(|&i, &j| (sum(i) - sum(i - 4)).total_cmp(&(sum(j) - sum(j - 4))))?;
+    let (attack, body) = (
+        hit * 240..hit * 240 + 960,
+        hit * 240 + 960..hit * 240 + 5760,
+    );
+    (sum(hit) > (4. * sum(hit - 4)).max(1e-3))
+        .then(|| gain(&was[attack.clone()], &now[attack]) - gain(&was[body.clone()], &now[body]))
+}
+fn crest(x: &[f32]) -> f64 {
+    let peak = x.iter().fold(0f32, |a, x| a.max(x.abs()));
+    20. * f64::from(peak.max(1e-6)).log10() - 10. * (energy(x) / x.len() as f64).max(1e-12).log10()
+}
+
+const FEEL: [&str; 13] = [
+    "low50", "low95", "mid50", "mid95", "high50", "high95", "kick50", "kick95", "crest", "tilt",
+    "tilt95", "drift50", "drift95",
+];
+/// What the chain does to the groove, in dB against the same mix at a plain
+/// gain. low, mid, high: `movement` of each. kick: of the bass. crest: change in
+/// a beat. tilt: bass against mids, mean, and how far single beats stray from
+/// it. drift: range of the gain over eight bars.
+fn feel(
+    run: &Run,
+    bare: &Run,
+    (first, beat): (f64, f64),
+    windows: &[usize],
+) -> Option<[f64; FEEL.len()]> {
+    let (now, was) = (split(&run.master), split(&bare.master));
+    let mut moves: [Vec<f64>; 3] = Default::default();
+    let (mut kicks, mut peaks, mut tilt, mut whole) = (vec![], vec![], vec![], vec![]);
+    // Start 20 ms early so that a kick never sits on the edge.
+    let beats = (1..)
+        .map(|n| first + beat * f64::from(n) - 960.)
+        .map(|from| from as usize..(from + beat) as usize)
+        .take_while(|s| s.end <= run.master.len());
+    for s in beats.filter(|s| windows.contains(&(s.start / 4800).saturating_sub(14))) {
+        let part = |b: usize| (&was[b][s.clone()], &now[b][s.clone()]);
+        let level = [0, 1, 2].map(|b| {
+            let (a, z) = part(b);
+            moves[b].extend(movement(a, z));
+            gain(a, z)
+        });
+        let (a, z) = part(0);
+        kicks.extend(kick(a, z));
+        let (a, z) = (
+            bare.master[s.clone()].as_flattened(),
+            run.master[s.clone()].as_flattened(),
+        );
+        peaks.push(crest(z) - crest(a));
+        tilt.push(level[0] - level[1]);
+        whole.push(gain(a, z));
+    }
+    if whole.len() < 32 {
+        return None;
+    }
+    let lean = mean(tilt.iter().copied());
+    let mut stray: Vec<_> = tilt.iter().map(|t| (t - lean).abs()).collect();
+    let mut drift: Vec<_> = whole
+        .windows(32)
+        .map(|w| at(&mut w.to_vec(), 1.) - at(&mut w.to_vec(), 0.))
+        .collect();
+    let [low, mid, high] = moves.each_mut().map(|m| (at(m, 0.5), at(m, 0.95)));
+    let middle = at(&mut kicks, 0.5);
+    kicks.iter_mut().for_each(|k| *k = k.abs());
+    Some([
+        low.0,
+        low.1,
+        mid.0,
+        mid.1,
+        high.0,
+        high.1,
+        middle,
+        at(&mut kicks, 0.95),
+        mean(peaks),
+        lean,
+        at(&mut stray, 0.95),
+        at(&mut drift, 0.5),
+        at(&mut drift, 0.95),
+    ])
+}
+
+/// The bare sum: no master chain at all.
+fn plain() -> Case {
+    Case {
+        name: "plain".into(),
+        bus: MasterBus {
+            limiter: false,
+            ..MasterBus::default()
+        },
+        matched: true,
+        level: 1.,
+    }
+}
+
 /// The loud part of a track, and what is at least 8 dB below it.
 fn parts(song: &Song) -> [Vec<usize>; 2] {
     let level = f64::from(song.clip.find_loudness(None).unwrap_or(-70.));
@@ -226,79 +391,108 @@ fn parts(song: &Song) -> [Vec<usize>; 2] {
     [pick(&|x| x > -2.), pick(&|x| (-30. ..-8.).contains(&x))]
 }
 
-type Rows = Mutex<Vec<(usize, usize, [f64; 16])>>;
+struct Row {
+    part: usize,
+    case: usize,
+    level: [f64; HEADS.len()],
+    feel: Option<[f64; FEEL.len()]>,
+}
+type Rows = Mutex<Vec<Row>>;
 
 fn alone(song: &Song, cases: &[Case], rows: &Rows) {
     let [loud, quiet] = parts(song);
+    let bare = render(&plain(), &[(song, 0.)], song.clip.frames(), |_, _| {});
+    let beat = beat(song.marks.bpm);
+    let first = song.marks.grid.rem_euclid(beat);
     for (c, case) in cases.iter().enumerate() {
         let run = render(case, &[(song, 0.)], song.clip.frames(), |_, _| {});
         for (part, windows) in [&loud, &quiet].into_iter().enumerate() {
-            if let Some(row) = read(&run, case, windows) {
-                rows.lock().unwrap().push((part, c, row));
+            if let Some(level) = read(&run, case, windows) {
+                let feel = feel(&run, &bare, (first, beat), windows);
+                rows.lock().unwrap().push(Row {
+                    part,
+                    case: c,
+                    level,
+                    feel,
+                });
             }
         }
     }
 }
 
-/// Both at full fader from their loudest 30 s on. The bass is swapped halfway.
+/// How long two tracks play together.
+const LENGTH: usize = 40 * RATE as usize;
+
+/// Both at full fader from their loudest 30 s on, once with the bass swapped
+/// halfway and once with both basses in.
 fn blend(a: &Song, b: &Song, cases: &[Case], rows: &Rows) {
-    const LENGTH: usize = 40 * RATE as usize;
-    let start = |s: &Song| {
-        let w = loudness::windows(&s.clip.data, 300);
-        let best = (0..w.len()).max_by(|&i, &j| w[i].total_cmp(&w[j]));
-        s.marks.snap((best.unwrap_or(0) * 4800) as f64).max(0.)
-    };
-    let (a, b) = ((a, start(a)), (b, start(b)));
-    for (c, case) in cases.iter().enumerate() {
-        let run = render(case, &[a, b], LENGTH, |board, n| {
-            let first = n < LENGTH / 2;
-            board.decks[0].low = if first { 1. } else { 0. };
-            board.decks[1].low = if first { 0. } else { 1. };
-        });
-        let windows: Vec<_> = (0..LENGTH / 4800 - 30).collect();
-        if let Some(row) = read(&run, case, &windows) {
-            rows.lock().unwrap().push((2, c, row));
+    let beat = beat(a.marks.bpm);
+    let (a, b) = ((a, a.best()), (b, b.best()));
+    let windows: Vec<_> = (0..LENGTH / 4800 - 30).collect();
+    for (part, swap) in [(2, true), (3, false)] {
+        let play = |case: &Case| {
+            render(case, &[a, b], LENGTH, |board, n| {
+                let first = n < LENGTH / 2;
+                board.decks[0].low = if first || !swap { 1. } else { 0. };
+                board.decks[1].low = if first && swap { 0. } else { 1. };
+            })
+        };
+        let bare = play(&plain());
+        for (c, case) in cases.iter().enumerate() {
+            let run = play(case);
+            if let Some(level) = read(&run, case, &windows) {
+                rows.lock().unwrap().push(Row {
+                    part,
+                    case: c,
+                    level,
+                    feel: feel(&run, &bare, (0., beat), &windows),
+                });
+            }
         }
     }
 }
 
+fn compare(songs: &[Song], cases: &[Case], rows: &Rows) {
+    for song in songs {
+        alone(song, cases, rows);
+    }
+    if let [a, b] = songs {
+        blend(a, b, cases, rows);
+    }
+}
 fn measure(list: &str, cases: &[Case]) -> Result<()> {
+    let (next, rows) = (AtomicUsize::new(0), Rows::default());
+    if list == GENERATED {
+        compare(&[study(0)?, study(1)?], cases, &rows);
+        report(&rows.into_inner().unwrap(), cases);
+        return Ok(());
+    }
     let mut list: Vec<Entry> = serde_json::from_slice(&std::fs::read(list)?)?;
     // Neighbours play together, so let them have about the same tempo.
     list.sort_by(|a, b| a.marks.bpm.total_cmp(&b.marks.bpm));
-    let (next, rows) = (AtomicUsize::new(0), Rows::default());
-    let open = |e: &Entry| {
-        decode(e).ok().map(|clip| Song {
-            marks: e.marks,
-            clip,
-        })
-    };
     std::thread::scope(|s| {
         for _ in 0..4 {
             s.spawn(|| {
-                loop {
-                    let n = 2 * next.fetch_add(1, Ordering::Relaxed);
-                    let Some(pair) = list
-                        .get(n..(n + 2).min(list.len()))
-                        .filter(|p| !p.is_empty())
-                    else {
-                        return;
-                    };
-                    let songs: Vec<_> = pair.iter().filter_map(open).collect();
-                    for song in &songs {
-                        alone(song, cases, &rows);
-                    }
-                    if let [a, b] = &songs[..] {
-                        blend(a, b, cases, &rows);
-                    }
+                while let Some(pair) = list.chunks(2).nth(next.fetch_add(1, Ordering::Relaxed)) {
+                    let songs: Vec<_> = pair.iter().filter_map(Song::open).collect();
+                    compare(&songs, cases, &rows);
                 }
             });
         }
     });
-    let rows = rows.into_inner().unwrap();
-    for (part, title) in ["Loud part, alone", "Breakdown, alone", "Two-track blend"]
-        .into_iter()
-        .enumerate()
+    report(&rows.into_inner().unwrap(), cases);
+    Ok(())
+}
+
+fn report(rows: &[Row], cases: &[Case]) {
+    for (part, title) in [
+        "Loud part, alone",
+        "Breakdown, alone",
+        "Two-track blend",
+        "Two tracks, both basses",
+    ]
+    .into_iter()
+    .enumerate()
     {
         println!("\n{title} (mean over tracks, and the spread of LUFS)");
         println!(
@@ -309,10 +503,13 @@ fn measure(list: &str, cases: &[Case]) -> Result<()> {
             HEADS.map(|h| format!("{h:>9}")).concat()
         );
         for (c, case) in cases.iter().enumerate() {
-            let mine: Vec<_> = rows.iter().filter(|r| (r.0, r.1) == (part, c)).collect();
-            let column = |k: usize| mean(mine.iter().map(|r| r.2[k]));
+            let mine: Vec<_> = rows
+                .iter()
+                .filter(|r| (r.part, r.case) == (part, c))
+                .collect();
+            let column = |k: usize| mean(mine.iter().map(|r| r.level[k]));
             let centre = column(0);
-            let sd = mean(mine.iter().map(|r| (r.2[0] - centre).powi(2))).sqrt();
+            let sd = mean(mine.iter().map(|r| (r.level[0] - centre).powi(2))).sqrt();
             println!(
                 "{:14}{:>4}{sd:>7.2}{}",
                 case.name,
@@ -322,10 +519,30 @@ fn measure(list: &str, cases: &[Case]) -> Result<()> {
                     .collect::<String>()
             );
         }
+        println!(
+            "\n{:14}{:>8}{}",
+            "against plain",
+            "",
+            FEEL.map(|h| format!("{h:>9}")).concat()
+        );
+        for (c, case) in cases.iter().enumerate() {
+            let mine: Vec<_> = rows
+                .iter()
+                .filter(|r| (r.part, r.case) == (part, c))
+                .filter_map(|r| r.feel)
+                .collect();
+            let column = |k: usize| mine.iter().map(move |r| r[k]).filter(|x| x.is_finite());
+            let show = |what: &str, f: &dyn Fn(usize) -> f64| {
+                let cells: String = (0..FEEL.len()).map(|k| format!("{:>9.2}", f(k))).collect();
+                println!("{:14}{what:>8}{cells}", case.name);
+            };
+            show("mean", &|k| mean(column(k)));
+            show("top 10%", &|k| at(&mut column(k).collect::<Vec<_>>(), 0.9));
+        }
     }
-    Ok(())
 }
 
+const GENERATED: &str = "generated";
 /// Generated music, driven into a clipper as a loud release is. The 16 bars
 /// before its drop are a breakdown.
 fn study(index: usize) -> Result<Song> {
@@ -341,48 +558,65 @@ fn study(index: usize) -> Result<Song> {
         clip: Arc::new(Clip::new(Id([index as u8 + 1; 32]), data)),
     })
 }
-fn listen(dir: &Path, cases: &[Case]) -> Result<()> {
+fn listen(dir: &Path, list: &str, cases: &[Case]) -> Result<()> {
     std::fs::create_dir_all(dir)?;
-    let songs = [study(0)?, study(1)?];
-    for case in cases {
-        for (what, n, from) in [("breakdown", 1, 12.), ("blend", 2, 32.)] {
-            let at = bars(from) as f64;
-            let decks: Vec<_> = songs[..n].iter().map(|s| (s, at)).collect();
-            let run = render(case, &decks, 40 * RATE as usize, |_, _| {});
-            let spec = hound::WavSpec {
-                channels: 2,
-                sample_rate: RATE,
-                bits_per_sample: 24,
-                sample_format: hound::SampleFormat::Int,
-            };
-            let path = dir.join(format!("{what} - {}.wav", case.name));
-            let mut wav = hound::WavWriter::create(&path, spec)?;
-            for x in run.master.iter().flatten() {
-                wav.write_sample((x.clamp(-1., 1.) * 8_388_607.) as i32)?;
-            }
-            wav.finalize()?;
-            println!("{}", path.display());
+    let songs = if list == GENERATED {
+        vec![study(0)?, study(1)?, study(0)?]
+    } else {
+        let list: Vec<Entry> = serde_json::from_slice(&std::fs::read(list)?)?;
+        list.iter().filter_map(Song::open).collect()
+    };
+    for (n, pair) in songs.windows(2).enumerate() {
+        let decks = [(&pair[0], pair[0].best()), (&pair[1], pair[1].best())];
+        let runs: Vec<_> = cases
+            .iter()
+            .map(|case| {
+                render(case, &decks, LENGTH, |board, at| {
+                    board.decks[1].fader = if at < LENGTH / 2 { 0. } else { 1. };
+                })
+                .master
+            })
+            .collect();
+        let loud: Vec<_> = runs
+            .iter()
+            .map(|x| loudness::windows(x, LENGTH / 4800)[0])
+            .collect();
+        let least = loud.iter().copied().fold(f64::MAX, f64::min);
+        for ((case, run), loud) in cases.iter().zip(&runs).zip(loud) {
+            let path = dir.join(format!("passage-{}-{}.wav", n + 1, case.name));
+            save(&path, run, 10f64.powf((least - loud) / 20.) as f32)?;
+            println!("{} {loud:.2} LUFS", path.display());
         }
     }
     Ok(())
 }
+fn save(path: &Path, sound: &[Stereo], level: f32) -> Result<()> {
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: RATE,
+        bits_per_sample: 24,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut wav = hound::WavWriter::create(path, spec)?;
+    for x in sound.iter().flatten() {
+        wav.write_sample(((x * level).clamp(-1., 1.) * 8_388_607.) as i32)?;
+    }
+    Ok(wav.finalize()?)
+}
 
 fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
-    let render = args.first().is_some_and(|a| a == "--render");
-    if render {
-        args.remove(0);
-    }
-    let target = args
+    let folder = (args.first().is_some_and(|a| a == "--render") && args.len() > 1)
+        .then(|| args.drain(..2).nth(1).unwrap());
+    let list = args
         .first()
-        .context("Name a list of tracks, or --render and a folder")?;
+        .context("Name a list of tracks, or the word generated")?;
     let mut cases = vec![Case::read("default={}")?];
     for arg in &args[1..] {
         cases.push(Case::read(arg)?);
     }
-    if render {
-        listen(Path::new(target), &cases)
-    } else {
-        measure(target, &cases)
+    match folder {
+        Some(folder) => listen(Path::new(&folder), list, &cases),
+        None => measure(list, &cases),
     }
 }

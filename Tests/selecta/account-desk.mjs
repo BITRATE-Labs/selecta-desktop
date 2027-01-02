@@ -27,11 +27,14 @@ export const library = {
   },
 };
 const other = { memberId: "demo-friend", displayName: "Friend example" };
-let contacts = {
+const contacts = {
   me: { memberId: "self", displayName: "Owner" },
   link: null,
-  friends: [],
-  incoming: [{ ...other, requestId: "req" }],
+  hidden: false,
+  met: [],
+  blocked: [],
+  friends: [other],
+  incoming: [],
   outgoing: [],
 };
 const signedOut = {
@@ -180,8 +183,6 @@ function people(req) {
   switch (req.op) {
     case "friends":
       return contacts;
-    case "friend_accept":
-      return (contacts = { ...contacts, friends: [other], incoming: [] });
     case "friend_viewers":
       return {
         page: viewer ? [{ ...other, role: "viewer" }] : [],

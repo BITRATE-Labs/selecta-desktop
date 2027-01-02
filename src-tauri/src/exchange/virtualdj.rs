@@ -329,8 +329,10 @@ fn reference(index: &mut Index, moved: &Moved, row: &Fields) -> Option<String> {
             issue: issue.into(),
             ..Default::default()
         };
-        if leftovers::named(path) {
+        if leftovers::named(path) || snapshot::safe_audio(Path::new(path)) {
             item.fields.insert("Location".into(), path.into());
+        } else if streaming(path) {
+            item.fields.insert("Kind".into(), "Streaming".into());
         }
         for (source, dest) in [
             ("title", "Name"),

@@ -124,3 +124,27 @@ fn musicbee_plain_paths_protection_and_nested_empty_folders() -> Result<()> {
     assert!(read(cyclic.path(), "musicbee", |_, _| Ok(())).is_err());
     Ok(())
 }
+
+#[test]
+fn a_song_that_is_only_streamed_has_no_file() -> Result<()> {
+    let song = |fields: &str| -> Result<String> {
+        let xml = format!(
+            "<plist><dict><key>Tracks</key><dict><key>1</key><dict>\
+            <key>Kind</key><string>AAC audio file</string>{fields}\
+            </dict></dict></dict></plist>"
+        );
+        let index = read(fixture(&xml)?.path(), "itunes", |_, _| Ok(()))?;
+        let item = &index.items["itunes:track:1"];
+        assert!(!item.issue.is_empty() && !item.fields.contains_key("Location"));
+        Ok(item.fields["Kind"].clone())
+    };
+    let remote = "<key>Track Type</key><string>Remote</string>";
+    let apple = format!("{remote}<key>Apple Music</key><true/>");
+    let radio = "<key>Location</key><string>https://example.com/live</string>";
+    for streamed in [&apple, radio] {
+        assert_eq!(song(streamed)?, "Streaming");
+    }
+    // Bought or uploaded: a file that another computer may have.
+    assert_eq!(song(remote)?, "AAC audio file");
+    Ok(())
+}
