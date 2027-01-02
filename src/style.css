@@ -735,7 +735,7 @@ header nav {
   background: transparent;
   color: var(--ink);
   border: 0;
-  min-height: 27px;
+  min-height: 28px;
   padding-inline: 11px;
   font-weight: 650;
 }
@@ -1133,7 +1133,7 @@ footer[data-without~="size"]
   .interfaceZoom
   :is([data-id="size-down"], [data-id="size-up"]),
 footer[data-without~="mark"] > [data-id="mark-mix"] span,
-footer[data-without~="library"] .librarySwitch span {
+footer[data-without~="library"] :is(.librarySwitch, .friendsButton) span {
   display: none;
 }
 /* Room for the longest text, so nothing beside it moves when it changes. */
@@ -1186,7 +1186,10 @@ footer .interfaceZoom [data-id="size-reset"] {
 /* The lines sit halfway between what they part. */
 footer:not([data-without~="gaps"]) :is(.interfaceZoom, .installStatus.bare) {
   margin-left: -5px;
-  padding-left: 9px;
+  padding-inline: 9px;
+}
+footer .interfaceZoom {
+  padding-inline-end: 0;
 }
 footer[data-without~="gaps"] {
   gap: 6px;
@@ -1197,7 +1200,7 @@ footer[data-without~="gaps"] .pair {
 /* The last step before a name of an action goes. */
 footer[data-without~="tight"] {
   --footer-button-padding: 5px;
-  gap: 5px;
+  gap: 4px;
   padding-inline: 3px;
   font-size: min(1.15rem, 16px);
 }
@@ -1206,7 +1209,7 @@ footer[data-without~="tight"]
   font-size: inherit;
 }
 footer[data-without~="tight"] .speakerLevel input[type="range"] {
-  width: clamp(45px, 5vw, 118px);
+  width: clamp(45px, 4.5vw, 118px);
 }
 footer[data-without~="tight"] > .zoom {
   padding-left: 3px;
@@ -1256,7 +1259,7 @@ footer[data-without~="wrap"] > .footerDisplay {
 .toast {
   position: fixed;
   z-index: 22;
-  bottom: 35px;
+  bottom: var(--toast-bottom, 35px);
   max-width: min(83vw, 750px);
   left: 50%;
   transform: translateX(-50%);
@@ -1281,9 +1284,14 @@ footer[data-without~="wrap"] > .footerDisplay {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-/* A later message goes above, so Undo stays where it is. */
-body:has(.undoToast) :is(.toast:not(.undoToast), .roomToast) {
-  margin-bottom: 3.9em;
+/* A later message goes above, so Undo stays where it is. The body hands the
+   room down as a value. With "body:has(a) b", Edge styles the whole window
+   again for every element that comes or goes, from the first message on. */
+body:has(.undoToast) {
+  --undo-room: 3.9em;
+}
+:is(.toast:not(.undoToast), .roomToast) {
+  margin-bottom: var(--undo-room, 0);
 }
 /* Half of a small screen. */
 @media (max-width: 900px) {

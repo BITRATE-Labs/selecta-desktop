@@ -180,7 +180,7 @@ impl Link {
     pub(super) fn addr(&self) -> &str {
         &self.addr
     }
-    fn clients(&self) -> usize {
+    pub(super) fn clients(&self) -> usize {
         let pages = self.shared.pages.lock();
         pages.iter().filter(|p| !p.spout).count()
     }
@@ -744,6 +744,7 @@ impl Source for Desk {
     }
     fn state(&self, prev: &mut Value) {
         self.update_stage_mix(prev);
+        self.visuals.write_lanes(prev);
         self.visuals.write_links(prev, || self.stage_listing());
         self.visuals.write_djs(prev);
     }

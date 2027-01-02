@@ -116,8 +116,7 @@ header .captionSpace {
   align-self: stretch;
 }
 /* Quiet title-bar notices: plain text, no fill until hover. */
-header button.bare.updateButton,
-header .playRequest {
+header button.bare.updateButton {
   flex: none;
   gap: 6px;
   margin-right: 6px;
@@ -138,8 +137,7 @@ header button.updateButton:not(.bare) {
 header button.updateButton:not(.bare):hover {
   background: color-mix(in srgb, var(--accent) 28%, #121a22);
 }
-header .updateButton span,
-header .playRequest > span {
+header .updateButton span {
   color: var(--muted);
   font-weight: 450;
 }
@@ -190,17 +188,6 @@ header .reactions > span {
   line-height: 1;
   opacity: 0;
   will-change: transform, opacity;
-}
-header .playRequest {
-  display: flex;
-  align-items: center;
-  color: var(--ink);
-}
-header .playRequest > b {
-  max-width: 11em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .captionLookup {
@@ -395,12 +382,8 @@ header[data-without~="labels"] {
   & .roomFaces > span + span:not([data-speaking]),
   & .roomFaces:has(> span + span[data-speaking]) > span:first-child,
   & .roomFaces > span + span[data-speaking] ~ span,
-  & .playRequest > span,
   & .badge {
     display: none;
-  }
-  & .playRequest > b {
-    max-width: 4em;
   }
   & .updateButton {
     font-size: 0;
@@ -427,7 +410,6 @@ header[data-without~="signs"] {
   }
   & .liveFlag,
   & .roomFaces:has(~ .roomAttention),
-  & .playRequest > b,
   & .voiceTalk span,
   & .visualsWord em {
     display: none;
@@ -439,9 +421,6 @@ header[data-without~="signs"] {
     padding-inline: 5px;
     font-size: 0;
   }
-}
-header .playRequest svg {
-  display: none;
 }
 /* With everything at once in half of a small screen. */
 header[data-without~="icons"] {
@@ -461,7 +440,6 @@ header[data-without~="icons"] {
     width: 7px;
     height: 7px;
   }
-  & .playRequest,
   & button.updateButton[data-id] {
     margin-right: 0;
   }
@@ -481,17 +459,6 @@ header[data-without~="icons"] {
   & .vjStopWindow {
     font-size: min(1.25rem, 12px);
     max-width: calc(6.4em + 10px);
-  }
-  & .playRequest {
-    gap: 0;
-    & button {
-      gap: 0;
-      padding-inline: 5px;
-      font-size: 0;
-    }
-    & svg {
-      display: block;
-    }
   }
 }
 @media (max-width: 900px) {

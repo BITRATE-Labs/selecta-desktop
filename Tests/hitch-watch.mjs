@@ -39,6 +39,13 @@ assert.equal(
   held.sample(190, 2, true, { empty: true, answer: 2 }),
   "UI gap 190 ms, transport reply 2 ms, answered in 2 ms, mixer held",
 );
+// A modal loop on the window's thread, not the mixer, holds a reply this long.
+held.sample(12000, 2, false);
+held.sample(12100, 2, true, { answer: 2 });
+assert.equal(
+  held.sample(14200, 2100, true, { empty: true, answer: 2071 }),
+  "UI gap 2100 ms, transport reply 2100 ms, answered in 2071 ms, app slow to answer",
+);
 
 // A desk that takes 100 ms every time leaves the display standing too.
 const slow = new HitchWatch();

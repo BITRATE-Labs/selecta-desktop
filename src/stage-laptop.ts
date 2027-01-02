@@ -250,7 +250,7 @@ export function laptopDesk(
     c.fillStyle = "#10161d";
     c.fillRect(0, y, 512, 23);
     if (d?.id && d.length && d.bins?.length)
-      wave(c, z.id + "-deck" + i, d, s, 0, y, 512, 23, 32, color, 0, 2);
+      wave(c, z.id + "-deck" + i, d, 0, y, 512, 23, 32, color, 0);
     else {
       c.fillStyle = button;
       c.fillRect(0, y + 11, 512, 1);

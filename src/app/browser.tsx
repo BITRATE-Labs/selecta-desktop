@@ -33,6 +33,7 @@ type LibraryProps = {
     BrowserProps,
     | "libraryHost"
     | "layoutSlot"
+    | "latest"
     | "slide"
     | "bridge"
     | "lib"
@@ -62,7 +63,7 @@ export function LibraryPane({
     lib = browser.lib;
   const live = !!room && room.role !== "solo" && !review;
   const session = live ? room.group : undefined;
-  // Tracks are sent ahead to other DJs only. Without them this computer reads.
+  // Tracks are sent ahead to other DJs only.
   const shared = live && withDjs(room);
   return (
     <OpenBeatport.Provider value={openBeatport}>

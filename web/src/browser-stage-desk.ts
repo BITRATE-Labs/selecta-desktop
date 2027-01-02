@@ -11,6 +11,7 @@ import { publicListenerRoom } from "../../src/stream-layout";
 import { publicCode } from "../../src/room-link";
 import { stageDjsNow } from "../../src/dj-board";
 import { analyse, music } from "../../src/stage-music";
+import { laneCount } from "../../src/stage-lanes";
 import { stageTracks, type Packet } from "../../src/stage-tracks";
 import {
   anchor,
@@ -220,6 +221,7 @@ export class StageDesk {
       cross: board.cross,
       ...(snapshot.review && { review: true }),
       count: decks.length,
+      lanes: browserStage?.lanes,
       decks,
     };
   }
@@ -253,6 +255,7 @@ export class StageDesk {
       lighting: current ? browserStage?.lighting : undefined,
       deck,
       count: packet.count,
+      lanes: laneCount(packet.lanes, packet.decks),
       frame: this.frame,
       clock: clockFor(music, t - this.advanced < freshForMs),
     };

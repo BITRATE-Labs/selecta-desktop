@@ -4,6 +4,7 @@ pub(crate) mod camera;
 mod catalog;
 mod changes;
 mod clips;
+mod comeback;
 mod commands;
 mod computers;
 mod cuts;
@@ -41,14 +42,14 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use catalog::{Catalog, Importing, Plays};
+use changes::Named;
 use parking_lot::{Mutex, MutexGuard};
 pub(crate) use selecta_desk::motion;
 use selecta_desk::{
-    Bank, Core, FINISH_RECORDING, Mode, Monitor, Pads, Platform, ReviewConsent, ShareOnce, field,
-    input,
+    Bank, Core, FINISH_RECORDING, Mode, Monitor, Platform, ReviewConsent, ShareOnce, field, input,
 };
 use selecta_engine::{take::*, *};
-use selecta_room::{Faults, Library, LiveMutex, Session};
+use selecta_room::{Faults, Library, LiveMutex, MAX_AHEAD, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -61,6 +62,7 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+pub(crate) use takes::packing::run as pack_recordings;
 
 fn stop_worker(stop: &AtomicBool, task: &mut Option<std::thread::JoinHandle<()>>) {
     stop.store(true, Ordering::Release);
@@ -214,6 +216,8 @@ pub struct Desk {
     data: Mutex<Data>,
     room_attempt: AtomicU64,
     startup_claimed: AtomicBool,
+    /// What was on the decks when Selecta last ended, until they are back.
+    left_behind: Mutex<Option<Board>>,
     files: Mutex<()>,
     review_read: Mutex<()>,
     unsaved: AtomicBool,
@@ -223,6 +227,7 @@ pub struct Desk {
     _writer: fs::File,
     stems: stems::Jobs,
     recordings: takes::Recordings,
+    packing: Arc<takes::packing::Packing>,
     preload: preload::Queue,
     health: health::Health,
     obs: Mutex<Option<obs::Link>>,
@@ -262,7 +267,6 @@ pub struct Desk {
     phrase_lines: Mutex<[selecta_desk::catalog::PhraseLines; DECKS]>,
     /// Those that only gave a linked row the identity of its file.
     opened: AtomicU64,
-    last_placement: Mutex<Option<catalog::Placement>>,
 }
 // QueryPerformanceCounter spans processes. The isolated recorder reads the
 // same counter via Python's perf_counter_ns on Windows.
@@ -333,6 +337,14 @@ impl Desk {
     /// Save an edit made on the MIDI thread, which must never wait for a disk.
     fn save_soon(&self) {
         self.generation.fetch_add(1, Ordering::Relaxed);
+        self.queue_save();
+    }
+    /// The same for a change that says what it was.
+    fn save_named(&self, held: &Data, what: Named) {
+        self.named(held, what);
+        self.queue_save();
+    }
+    fn queue_save(&self) {
         self.unsaved.store(true, Ordering::Release);
         // A full queue already holds a save that will include this edit.
         let _ = self.saver.try_send(());
@@ -534,7 +546,7 @@ impl Desk {
             self.obs.lock().take();
             *self.route.lock() = Source::Review(player.clone());
             self.midi.drain(false);
-            *self.pads.lock() = Pads::default();
+            self.pads.lock().let_go();
             *mode = Mode::Review(key.to_string(), player);
         }
         self.usage.capture(Metric::ReviewOpened);
@@ -636,10 +648,24 @@ impl Desk {
         }
         result
     }
+    /// The hand on its way to Play or Cue when the deck started by itself.
+    /// It meant to start the music, and would stop it.
+    fn pressed_by_habit(&self, m: &Change) -> bool {
+        matches!(m.op, Op::Pause | Op::ReturnCue)
+            && self.pads.lock().went_on.get(m.side).is_some_and(|on| {
+                on.is_some_and(|(id, at)| id == m.id && at.elapsed().as_secs() < 1)
+            })
+    }
     fn control(&self, m: Change) -> Result<()> {
+        if self.pressed_by_habit(&m) {
+            return Ok(());
+        }
         self.core.control(self, m)
     }
     fn control_in(&self, m: Change, approval: Option<ShareOnce<'_>>) -> Result<()> {
+        if self.pressed_by_habit(&m) {
+            return Ok(());
+        }
         self.core.control_in(self, m, approval)
     }
     fn first_free_deck(&self, s: &Session) -> Result<(usize, u64)> {
@@ -704,20 +730,28 @@ impl Desk {
             }
             return Err(error);
         }
-        self.generation.fetch_add(1, Ordering::Relaxed);
+        // Another name moves the track in every list and can match other files.
+        // Linked cues belong to their source, not to the file.
+        let renamed = (self.lib.entries.read().get(&id))
+            .is_none_or(|e| (&e.title, &e.artist) != (&before.title, &before.artist));
+        if aligned || renamed {
+            self.generation.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.named(&data, Named::Tracks(vec![id]));
+        }
         Ok(())
     }
     /// A cue or drop mark set from the controller.
     fn mark_soon(&self, v: &Value) -> Result<()> {
         let edit = self.regrid(v)?;
+        let id = edit.id;
+        let mut data = self.data.lock();
         {
-            let mut data = self.data.lock();
             let mut entries = self.lib.entries.write();
-            let id = edit.id;
             let e = entries.get_mut(&id).context("Missing file")?;
             edit.apply(e, data.catalog.local.entry(id).or_default(), v);
         }
-        self.save_soon();
+        self.save_named(&data, Named::Tracks(vec![id]));
         Ok(())
     }
     pub fn dispatch(self: &Arc<Self>, v: Value) -> Result<Value> {
@@ -786,6 +820,11 @@ impl Platform for Desk {
     fn hot_cue(&self, i: usize, d: &Deck, pad: usize, shift: bool) -> Result<Option<Change>> {
         self.hot_pad(i, d, pad, shift)
     }
+    fn starts(&self, side: usize, playing: bool) {
+        if let Some(tell) = self.on_transport.get() {
+            tell(json!({"sides":[side],"playing":playing}));
+        }
+    }
     fn noted(&self, m: &Change) {
         self.pickup_noted(m);
         if m.input == InputSource::Midi
@@ -794,7 +833,7 @@ impl Platform for Desk {
         {
             let partner = m.partner.map(|_| m.partner_side());
             let sides: Vec<_> = std::iter::once(m.side).chain(partner).collect();
-            tell(json!({"sides":sides,"playing":m.op == Op::Play,"quantize":m.next_beat}));
+            tell(json!({"sides":sides,"playing":m.op == Op::Play}));
         }
         self.agent.note(m);
     }

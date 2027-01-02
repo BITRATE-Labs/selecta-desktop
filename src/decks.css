@@ -353,15 +353,11 @@ footer .zoom button {
   color: #acb8c7;
   font-size: calc(clamp(11px, 6.7cqh, 13px) * var(--text-scale));
 }
-.trackInfo .originalBpm {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
 .trackInfo .damaged {
   flex: none;
   color: #ffcf7d;
 }
-.trackInfo > div:has(.damaged) > :is(.comment, .originalBpm) {
+.trackInfo > div:has(.damaged) > .comment {
   display: none;
 }
 /* Shares the artist row, so the deck keeps its height. */
@@ -377,9 +373,6 @@ footer .zoom button {
   flex: none;
 }
 @container track (max-width: 305px) {
-  .trackInfo .originalBpm {
-    display: none;
-  }
   .trackInfo > div {
     gap: 5px;
   }
@@ -421,20 +414,33 @@ footer .zoom button {
   padding-bottom: var(--even);
   color: var(--ink);
 }
-.tempo[data-outside] {
-  align-items: center;
-}
 .tempo[data-outside] strong,
-.tempoDelta,
 .tempoRail[data-outside] .rail output {
   color: var(--amber);
 }
-.tempoDelta {
-  font-size: clamp(10px, 1.12rem, 13px);
+.tempo .originalBpm {
+  flex: none;
+  visibility: hidden;
+  min-height: 0;
+  padding: 1px 3px;
+  border-radius: 3px;
+  font-size: calc(clamp(12px, 6.7cqh, 14px) * var(--text-scale));
   line-height: 1.3;
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  color: #acb8c7;
+}
+.tempo .originalBpm[data-shown] {
+  visibility: visible;
+  opacity: 1;
+}
+.tempo .originalBpm[aria-pressed="false"]:enabled:is(:hover, :focus-visible) {
+  color: var(--ink);
+}
+@container deck (max-width: 305px) {
+  .tempo .originalBpm {
+    display: none;
+  }
 }
 .tempo.unset {
   gap: 5px;
@@ -606,6 +612,9 @@ footer .zoom button {
   height: 5px;
   background: #36404b;
   border-radius: 1px;
+  /* As wide as the lit one. When the painted area changes with the beat, the
+     window builds all its layers again. */
+  box-shadow: 0 0 5px #0000;
 }
 .phase i:first-child {
   width: 14px;
@@ -681,11 +690,12 @@ footer .zoom button {
 }
 .phase span {
   contain: size layout;
-  width: 6ch;
+  /* Room to spare, for the same reason. Six letters fit to a 64th of a pixel. */
+  width: 7ch;
   height: 1lh;
   font: 1.1rem var(--mono);
   color: var(--muted);
-  margin-right: 3px;
+  margin-right: calc(3px - 1ch);
 }
 .phase i:first-of-type {
   width: 13px;
@@ -761,16 +771,15 @@ footer .zoom button {
 }
 .instruments .play {
   --light: var(--green);
+  border-radius: 4px;
 }
 .instruments .play.lit {
-  color: #f2fff8;
+  color: var(--dark);
   border-color: var(--light);
   background: var(--light);
 }
 .deck .instruments .transport .playRing.play.lit {
-  box-shadow:
-    0 0 0 2px #090d12,
-    0 0 14px 1px color-mix(in srgb, var(--light) 55%, transparent);
+  box-shadow: none;
 }
 .instruments .hold.lit,
 .instruments .hold:enabled:active {
@@ -1167,7 +1176,7 @@ main:not(.values) .tempoRail .rail output {
   padding: 5px 0;
 }
 
-.deck .tempoLock {
+.deck .tempoReset {
   min-height: 0;
   height: clamp(15px, 8.3cqh, 21px);
   flex: none;
@@ -1181,12 +1190,14 @@ main:not(.values) .tempoRail .rail output {
   gap: 3px;
   box-shadow: none;
 }
-.deck .tempoLock[aria-pressed="true"] {
-  background: #18343a;
-  border-color: #477975;
-  color: var(--accent);
+/* On like the lamp of a tempo reset button, wherever it is. */
+.deck :is(.tempoReset, .originalBpm)[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0b1019;
+  opacity: 1;
 }
-.tempoRail .tempoLock:enabled:hover {
+.tempoRail .tempoReset:enabled:hover {
   border-color: #849bae;
 }
 .zoomCount {
@@ -1349,7 +1360,7 @@ main:not(.values) .tempoRail .rail output {
 .deck .instruments .transport:not([data-transport="traditional"]) .playRing {
   width: 100%;
   height: 100%;
-  border-radius: 5px;
+  border-radius: 4px;
   box-shadow: none;
   font-size: clamp(10px, 23cqw, 14px);
 }
@@ -1382,7 +1393,7 @@ main:not(.values) .tempoRail .rail output {
 
 .deck .transport .smartSnapButton {
   width: 100%;
-  border-radius: 5px;
+  border-radius: 4px;
   color: var(--accent);
   border: 1px solid currentColor;
   background: #17363b;

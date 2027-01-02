@@ -138,6 +138,11 @@ export function Flyout({
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const d = dialog.current!;
+    // The colors of the decks are on the desk, and this opens outside it.
+    const desk = document.querySelector("main")?.style;
+    for (const name of desk ?? [])
+      if (/^--[a-h]\b/.test(name))
+        d.style.setProperty(name, desk!.getPropertyValue(name));
     // Keep transport controls reachable while a library menu is open.
     d.show();
     const arrange = () => {

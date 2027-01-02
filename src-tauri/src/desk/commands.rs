@@ -39,8 +39,15 @@ impl Desk {
 
     fn control_command(self: &Arc<Self>, v: &Value) -> Result<Value> {
         let approval = ShareOnce::requested(v)?;
-        let change = field(v, "change")?;
-        done(self.smart_load(v, || self.control_in(change, approval)))
+        let change: Change = field(v, "change")?;
+        let (side, id) = (change.side, change.id);
+        self.smart_load(v, || self.control_in(change, approval))?;
+        if v["goes_on"] == true
+            && let Some(slot) = self.pads.lock().went_on.get_mut(side)
+        {
+            *slot = Some((id, std::time::Instant::now()));
+        }
+        done(Ok(()))
     }
 
     fn check_controller_access(&self, cmd: &str) -> Result<()> {
@@ -216,6 +223,10 @@ impl Desk {
             "public_rooms" => self.list_rooms(v),
             "cancel_room" => self.cancel_room_request(v),
             "room" if v["startupCheck"] == true => self.startup_check(),
+            "room" if v["decksBack"] == true => {
+                self.bring_back();
+                Ok(Value::Null)
+            }
             "offline" | "host" | "room" | "join" => self.switch_session(cmd, v),
             _ => self.recording_command(cmd, v),
         }

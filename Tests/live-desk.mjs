@@ -34,6 +34,9 @@ export const live =
     if(desk.refuse==="later"){if(current())timers.delete(side);snap.room={...snap.room,notice:snap.room.notice+1,message:"Refused"};return;}
     // The room does not say that it waits for a beat. A desk alone knows.
     if(shared)await after(desk.wait);
+    // A press on a loading track waits for it.
+    const soon=performance.now()+2000;
+    while(!decks[side].length&&current()){if(performance.now()>soon){timers.delete(side);return;}await after(5);}
     if(!current())return;
     planned.set(side,playing);
     if(shared&&!playing){advance();stops.set(side,at+desk.lead*48);}
@@ -41,7 +44,9 @@ export const live =
     if(current())land(side,playing);
   };
   // A controller changes the desk without the window. It only hears of it.
-  desk.controller=(side)=>{const playing=!decks[side].playing;void press({side,op:playing?"play":"pause"});dispatchEvent(new CustomEvent("desk-press",{detail:{sides:[side],playing,quantize:false}}));};
+  desk.controller=(side)=>{const playing=!decks[side].playing;void press({side,op:playing?"play":"pause"});tell(side,playing);};
+  // The desk says so when a pad asks for a start or a place ends one.
+  const tell=(side,playing)=>dispatchEvent(new CustomEvent("desk-press",{detail:{sides:[side],playing}}));
   desk.cut=(side)=>{timers.delete(side);land(side,false);};
   __TAURI_INTERNALS__.invoke=async(cmd,a)=>{
     const req=a?.req;
@@ -71,9 +76,16 @@ export const live =
       snap.token++;
       return null;
     }
+    if(req?.cmd==="pad"&&req.bank==="hot"){
+      desk.log.push({op:"pad",...req});
+      await after(desk.answer);
+      void press({side:req.side,op:"play"});tell(req.side,true);
+      return null;
+    }
     if(req?.cmd==="control"&&req.change.op==="seek"){
       desk.log.push(req.change);
       await after(desk.answer);
+      if(timers.delete(req.change.side))tell(req.change.side,false);
       advance();decks[req.change.side].pos=req.change.value;snap.token++;
       return null;
     }

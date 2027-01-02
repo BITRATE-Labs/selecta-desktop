@@ -65,6 +65,25 @@ fn pad_units_are_beats_and_all_actions_keep_the_transport_state() {
 }
 
 #[test]
+fn a_jump_past_the_end_names_the_deck() {
+    let mut b = ready().mix.board;
+    let refused = |b: &mut Board, op| {
+        let jump = Change::new(0, op, 4.).on(&b.decks[0]);
+        b.apply(Actor::Solo, jump).unwrap_err().to_string()
+    };
+    for op in [Op::BeatJump, Op::Jump] {
+        b.decks[0].pos = 1000.;
+        assert_eq!(refused(&mut b, op), "Deck 1 ends before that");
+        b.decks[0].pos = b.decks[0].length as f64;
+        assert_eq!(refused(&mut b, op), "Deck 1 is at its end");
+    }
+    // Back from the end still works.
+    let back = Change::new(0, Op::BeatJump, -1.).on(&b.decks[0]);
+    b.apply(Actor::Solo, back).unwrap();
+    assert_eq!(b.decks[0].pos, 48000. - 19200.);
+}
+
+#[test]
 fn dj_plays_count_once_when_a_start_first_reaches_master() {
     let mut l = ready();
     let (tx, rx) = crossbeam_channel::bounded(20);

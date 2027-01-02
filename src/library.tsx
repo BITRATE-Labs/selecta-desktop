@@ -1,7 +1,9 @@
-import { mapSplit, paneTree, bands } from "./workspace-splits";
+import { JoinRequests } from "./join-requests";
+import { bands } from "./workspace-splits";
 import { SideLibrary } from "./library-resize";
 import { createPortal } from "react-dom";
 import {
+  Activity,
   memo,
   useContext,
   useCallback,
@@ -12,10 +14,9 @@ import {
   useRef,
   useState,
   type Ref,
-  type ReactNode,
   type RefObject,
 } from "react";
-import type { Song, Library, Side, DeckSlots } from "./api";
+import type { Song, Library, Side, DeckSlots, Snapshot } from "./api";
 import type { Layout } from "./layout";
 import { usePreloadPaused } from "./preload-work";
 import { Icon } from "./icons";
@@ -30,6 +31,7 @@ import { controllerLoads } from "./select-next";
 import { setSetting, useSetting } from "./settings-store";
 import {
   type Split,
+  type PaneLayout,
   type Shelf,
   splits,
   splitNames,
@@ -40,10 +42,14 @@ import {
   useSavePanes,
   describePane,
 } from "./library-state";
-import { type PaneApi, usePreview } from "./library-pane-model";
+import { type PaneApi, resolveSource, usePreview } from "./library-pane-model";
+import { historyKey } from "./history-library";
+import { linkSource, type Provider } from "./library-catalog";
 import { WindowPane } from "./library-pane";
+import { AutoPanes } from "./pane-picker";
+import { touchPane, useAutoPanes } from "./use-auto-panes";
 
-export { splitNames, splits } from "./library-state";
+export { splitNames, splits, type PaneLayout } from "./library-state";
 
 const sourceNames = new Map([
   ["recommended", "Recommended"],
@@ -51,10 +57,24 @@ const sourceNames = new Map([
   ["mixes", "Favorite mixes"],
   ["hidden", "Hidden"],
   ["all", "All tracks"],
-  ["local", "Local"],
-  ["demo", "Practice"],
+  ["local", "My tracks"],
+  ["demo", "Demo crate"],
+  ["vault", "Vault"],
   ["beatport", "Beatport"],
 ]);
+
+/** As the playlist tree calls it. */
+function sourceName(source: string, catalog: ReturnType<typeof libraryIndex>) {
+  const name = catalog.byList.get(source)?.name ?? sourceNames.get(source);
+  if (name) return name;
+  if (historyKey(source)) return "History";
+  if (source.startsWith("room:")) return "Shared playlist";
+  if (catalog.hasSource(source))
+    return source.endsWith("missing")
+      ? "Unavailable"
+      : "All " + linkSource(source as Provider).name;
+  return source.split(/[\\/]/).findLast(Boolean) ?? source;
+}
 
 export type BrowserApi = Omit<
   PaneApi,
@@ -67,7 +87,7 @@ export type BrowserApi = Omit<
   folders: () => void;
   roomDrop: (token: string) => Song | undefined;
   observeFocus: (field: Element | null) => void;
-  split: (n: Split) => void;
+  split: (n: PaneLayout) => void;
   searchPane: (n: number) => void;
   stepPane: (step: number) => void;
 };
@@ -77,6 +97,7 @@ type Props = {
   bridge: Ref<BrowserApi>;
   libraryHost?: Ref<HTMLElement>;
   layoutSlot: HTMLElement | null;
+  latest: RefObject<Snapshot | undefined>;
   slide: "enter" | "away" | "";
   lib: Library;
   layout: Layout;
@@ -99,6 +120,7 @@ export const Browser = memo(function Browser({
   preview,
   bridge,
   layoutSlot,
+  latest,
   slide,
   lib,
   layout,
@@ -114,22 +136,15 @@ export const Browser = memo(function Browser({
   const [state, set] = useState(read);
   const side = useContext(SideLibrary);
   const pref = side ? "browse.sideSplit" : "browse.split";
-  const regular = useSetting("browse.split") as Split;
-  const docked = useSetting("browse.sideSplit") as Split | "auto";
-  const mode = !side
+  const regular = useSetting("browse.split") as PaneLayout;
+  const docked = useSetting("browse.sideSplit") as PaneLayout | "auto";
+  const choice = !side
     ? regular
     : docked !== "auto"
       ? docked
       : regular === "splitX"
         ? "splitY"
         : regular;
-  useEffect(() => {
-    set((old) =>
-      old.mode === mode
-        ? old
-        : { ...old, mode, active: Math.min(old.active, paneCount[mode] - 1) },
-    );
-  }, [mode]);
   const [arrange, arrangePanes] = useState<{ to: Split; picks: number[] }>();
   const grid = useRef<HTMLDivElement>(null),
     apis = useRef<(PaneApi | null)[]>([]);
@@ -138,6 +153,10 @@ export const Browser = memo(function Browser({
   const [level, showLevel] = useState<Level>();
   const levelRef = useRef<Level>(undefined);
   const sourceBack = useSetting("labs.controllerBack");
+  const panes = useRef(state.panes);
+  useLayoutEffect(() => {
+    panes.current = state.panes;
+  }, [state.panes]);
   const canChoose = useCallback(
     () => sourceBack && !!apis.current[active.current]?.hasSources(),
     [sourceBack],
@@ -150,7 +169,7 @@ export const Browser = memo(function Browser({
   }, []);
   const [hover, point] = useState("");
   const preloadPaused = usePreloadPaused();
-  const local = !shared && !preloadPaused && "__TAURI_INTERNALS__" in window;
+  const local = !preloadPaused && "__TAURI_INTERNALS__" in window;
   const [held, hoverLocal] = useState("");
   useEffect(() => {
     if (!local) {
@@ -170,7 +189,7 @@ export const Browser = memo(function Browser({
   useLayoutEffect(() => {
     const l = levelRef.current;
     if (l === "sources" || l === "panes") {
-      const next = fit(l, paneCount[state.mode], canChoose());
+      const next = fit(l, shown.length, canChoose());
       if (l !== next) go(next);
     }
   });
@@ -198,6 +217,22 @@ export const Browser = memo(function Browser({
     [room, computers],
   );
   const byId = catalog.items;
+  const { auto, mode, shown, toggle, reset } = useAutoPanes({
+    layout: choice,
+    dense: layout.dense,
+    state,
+    set,
+    grid,
+    latest,
+    tracksIn: (source) =>
+      ["all", "local"].includes(source)
+        ? undefined
+        : (room.sources.get(source)?.tracks ?? catalog.pick(source)),
+  });
+  // Panes Auto has shown stay mounted, so they come back where they were.
+  const kept = useRef(new Set<number>());
+  if (!auto) kept.current.clear();
+  else for (const n of shown) kept.current.add(n);
   const keys = useMemo(
     () => keysIn(lib.songs, layout.camelot),
     [lib, layout.camelot],
@@ -205,14 +240,9 @@ export const Browser = memo(function Browser({
 
   useSavePanes(state);
   const resize = useCallback(
-    (mode: Split) => {
+    (mode: PaneLayout) => {
       setSetting(pref, mode);
       arrangePanes(undefined);
-      set((old) => ({
-        ...old,
-        mode,
-        active: Math.min(paneCount[mode] - 1, old.active),
-      }));
     },
     [pref],
   );
@@ -220,6 +250,7 @@ export const Browser = memo(function Browser({
   // background WebView where focusing a field need not produce focusin.
   const activate = useCallback((i: number) => {
     active.current = i;
+    touchPane(panes.current[i]);
     set((old) => (old.active === i ? old : { ...old, active: i }));
   }, []);
   // A background WebView can change its active element without a focusin.
@@ -246,7 +277,7 @@ export const Browser = memo(function Browser({
       track: () => apis.current[active.current]?.track(),
       folders: () => {
         const l = levelRef.current ?? "tracks";
-        go(back(l, paneCount[state.mode], canChoose()));
+        go(back(l, shown.length, canChoose()));
       },
       encoder: (by) => {
         const l = levelRef.current ?? "tracks";
@@ -256,7 +287,9 @@ export const Browser = memo(function Browser({
           apis.current[active.current]?.encoder(by, l === "playlists");
         else {
           leaveField();
-          activate(turn(active.current, by, paneCount[state.mode]));
+          activate(
+            shown[turn(shown.indexOf(active.current), by, shown.length)],
+          );
         }
       },
       passed: (row) => apis.current[row.pane]?.passed(row),
@@ -271,9 +304,9 @@ export const Browser = memo(function Browser({
           : undefined;
       },
       stepPane: (step) => {
-        const size = paneCount[state.mode];
+        const size = shown.length;
         leaveField();
-        activate((active.current + size + step) % size);
+        activate(shown[(shown.indexOf(active.current) + size + step) % size]);
       },
       searchPane: (n) => {
         if (!apis.current[n]) return;
@@ -289,7 +322,7 @@ export const Browser = memo(function Browser({
         apis.current[active.current]?.open(source);
       },
     }),
-    [resize, activate, go, state.mode, room, canChoose],
+    [resize, activate, go, shown, room, canChoose],
   );
   const change = useCallback(
     (i: number, patch: Partial<Shelf>, own = false) => {
@@ -298,6 +331,7 @@ export const Browser = memo(function Browser({
         ["selected", "source", "sort", "search"].some((key) => key in patch)
       )
         controllerLoads.moved(i);
+      if (!own) touchPane(panes.current[i]);
       set((old) => ({
         ...old,
         panes: old.panes.map((p, n) => (n === i ? { ...p, ...patch } : p)),
@@ -314,12 +348,15 @@ export const Browser = memo(function Browser({
     550,
   );
 
-  const { count, tall, wide, style, panes } = useGrid(
+  const count = shown.length;
+  const { tall, wide, style, lone } = useGrid(
     mode,
+    shown,
     col,
     row,
+    // Auto only adds a row where there is room for it.
+    !!layoutSlot && !auto,
     grid,
-    layoutSlot,
   );
   function chooseSlot(index: number) {
     if (!arrange) return;
@@ -344,6 +381,7 @@ export const Browser = memo(function Browser({
         mode: to,
         active: next < size ? next : 0,
         panes: order.map((i) => old.panes[i]),
+        hand: undefined,
       };
     });
     arrangePanes(undefined);
@@ -354,9 +392,10 @@ export const Browser = memo(function Browser({
     const far = elsewhere.get(pane.source);
     const name =
       (far?.key === "all" ? far.name : far?.title) ??
-      catalog.byList.get(pane.source)?.name ??
-      sourceNames.get(pane.source) ??
-      pane.source;
+      sourceName(
+        resolveSource({ lib, catalog }, pane, pane.source === "vault"),
+        catalog,
+      );
     return describePane(pane, name);
   }
   function adjust(i: number, value: number) {
@@ -381,7 +420,17 @@ export const Browser = memo(function Browser({
       <div
         key={i}
         className={"grip " + (horiz ? "rowGrip" : "columnGrip")}
-        style={horiz ? { top: 100 * at + "%" } : { left: 100 * at + "%" }}
+        style={
+          horiz
+            ? { top: 100 * at + "%" }
+            : {
+                left: 100 * at + "%",
+                ...(lone !== undefined &&
+                  (lone < 2
+                    ? { top: 100 * row + "%" }
+                    : { bottom: 100 * (1 - row) + "%" })),
+              }
+        }
         role="separator"
         aria-label={horiz ? "Library row height" : "Pane split " + (i + 1)}
         aria-valuenow={Math.round(100 * at)}
@@ -424,11 +473,13 @@ export const Browser = memo(function Browser({
             <button
               key={n}
               data-id={"panes-" + n}
-              aria-pressed={mode === n}
+              aria-pressed={!auto && mode === n}
               aria-label={splitNames[n]}
-              data-hint={splitNames[n] + " · Shift-click to arrange panes"}
+              data-hint={
+                splitNames[n] + (auto ? "" : " · Shift-click to arrange panes")
+              }
               onClick={(e) => {
-                if (e.shiftKey && (count > 1 || n !== "one"))
+                if (e.shiftKey && !auto && (count > 1 || n !== "one"))
                   arrangePanes({ to: n, picks: [] });
                 else resize(n);
               }}
@@ -436,6 +487,14 @@ export const Browser = memo(function Browser({
               <Icon name={n} size={17} />
             </button>
           ))}
+          <AutoPanes
+            on={auto}
+            shown={shown}
+            choose={() => resize("fit")}
+            toggle={toggle}
+            reset={state.fit && state.hand?.[state.fit.space] && reset}
+            label={paneLabel}
+          />
         </div>
       </div>,
       layoutSlot,
@@ -499,10 +558,10 @@ export const Browser = memo(function Browser({
       inert={!layout.library}
       aria-label="Library"
     >
+      <JoinRequests />
       {paneSelector()}
       <div
         className="paneGrid"
-        data-axis={panes.axis}
         ref={grid}
         style={style}
         onPointerOver={
@@ -518,80 +577,77 @@ export const Browser = memo(function Browser({
             : undefined
         }
         onPointerLeave={() => point("")}
+        onWheelCapture={(event) => {
+          const pane = (event.target as Element).closest<HTMLElement>(
+            "[data-pane]",
+          );
+          if (pane) touchPane(state.panes[Number(pane.dataset.pane)]);
+        }}
         onScrollCapture={() => point("")}
         onPointerDownCapture={() => {
           point("");
           go(undefined);
         }}
       >
-        {mapSplit<Side, ReactNode>(
-          panes,
-          (n) => (
-            <WindowPane
-              checking={checking}
-              locked={layout.locked}
-              practiceControls={
-                !shared ? (
-                  <>
-                    {lib.demos.length >= 2 && (
-                      <button
-                        className="bare pairDemo"
-                        data-id={n === 0 ? "demo" : undefined}
-                        aria-label="Load demo pair"
-                        disabled={!can[0] || !can[1]}
-                        onClick={demo}
-                      >
-                        <Icon name="loadPair" size={15} />
-                      </button>
-                    )}
-                  </>
-                ) : null
-              }
-              preview={preview}
-              local={local}
-              hovered={
-                local && n === state.active
-                  ? byId.get(lib.catalog?.native_ids?.[held]?.id ?? held)
-                  : undefined
-              }
+        {paneIndices
+          .filter((n) => shown.includes(n) || kept.current.has(n))
+          .map((n) => (
+            <Activity
               key={state.panes[n].identity}
-              lib={lib}
-              pane={state.panes[n]}
-              number={n}
-              active={n === state.active}
-              activate={activate}
-              change={change}
-              loaded={loaded}
-              can={can}
-              put={put}
-              room={room}
-              elsewhere={elsewhere}
-              catalog={catalog}
-              keys={keys}
-              xml={xml}
-              libraries={libraries}
-              music={music}
-              camelot={layout.camelot}
-              dense={layout.dense}
-              showFilters={layout.filters}
-              bind={bind}
-              focus={n === state.active ? level : undefined}
-            />
-          ),
-          (node, children) =>
-            node === panes ? (
-              children
-            ) : (
-              <div
-                className="paneBand"
-                key={node.key}
-                data-axis={node.axis}
-                style={bands(node.axis, node.weights ?? [1])}
-              >
-                {children}
-              </div>
-            ),
-        )}
+              mode={shown.includes(n) ? "visible" : "hidden"}
+            >
+              <WindowPane
+                checking={checking}
+                locked={layout.locked}
+                practiceControls={
+                  !shared ? (
+                    <>
+                      {lib.demos.length >= 2 && (
+                        <button
+                          className="bare pairDemo"
+                          data-id={n === 0 ? "demo" : undefined}
+                          aria-label="Load demo pair"
+                          disabled={!can[0] || !can[1]}
+                          onClick={demo}
+                        >
+                          <Icon name="loadPair" size={15} />
+                        </button>
+                      )}
+                    </>
+                  ) : null
+                }
+                preview={preview}
+                local={local}
+                hovered={
+                  local && n === state.active
+                    ? byId.get(lib.catalog?.native_ids?.[held]?.id ?? held)
+                    : undefined
+                }
+                lib={lib}
+                pane={state.panes[n]}
+                number={n}
+                wide={lone === n}
+                active={n === state.active}
+                activate={activate}
+                change={change}
+                loaded={loaded}
+                can={can}
+                put={put}
+                room={room}
+                elsewhere={elsewhere}
+                catalog={catalog}
+                keys={keys}
+                xml={xml}
+                libraries={libraries}
+                music={music}
+                camelot={layout.camelot}
+                dense={layout.dense}
+                showFilters={layout.filters}
+                bind={bind}
+                focus={n === state.active ? level : undefined}
+              />
+            </Activity>
+          ))}
         {wide && grip(0)}
         {tall && grip(-1)}
       </div>
@@ -602,15 +658,15 @@ export const Browser = memo(function Browser({
 
 function useGrid(
   mode: Split,
+  shown: number[],
   col: number,
   row: number,
+  crowded: boolean,
   grid: RefObject<HTMLDivElement | null>,
-  layoutSlot: HTMLElement | null,
 ) {
-  const count = paneCount[mode],
-    tall = mode === "splitY" || mode === "quad",
+  const tall = mode === "splitY" || mode === "quad",
     wide = mode === "splitX" || mode === "quad";
-  const twoRows = tall && !!layoutSlot;
+  const twoRows = tall && crowded;
   useLayoutEffect(() => {
     const main = grid.current?.closest("main");
     if (!main || !twoRows) return;
@@ -619,7 +675,14 @@ function useGrid(
       delete main.dataset.paneRows;
     };
   }, [twoRows, grid]);
-  const panes = paneTree(mode, col, row);
-  const style = bands(panes.axis, panes.weights ?? [1]);
-  return { count, tall, wide, style, panes };
+  // Three of four: the one without a neighbour has its row to itself.
+  const lone =
+    mode === "quad"
+      ? shown.find((n) => !shown.includes(n % 2 ? n - 1 : n + 1))
+      : undefined;
+  const style = {
+    ...bands("x", wide ? [col, 1 - col] : [1]),
+    gridTemplateRows: bands("y", tall ? [row, 1 - row] : [1]).gridTemplateRows,
+  };
+  return { tall, wide, style, lone };
 }

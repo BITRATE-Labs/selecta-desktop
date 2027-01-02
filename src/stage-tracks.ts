@@ -1,6 +1,7 @@
 // State shared by every scene on one Stage page, including both sides of a fade.
 import type { DeckView } from "./stage-draw";
 import { lastTrack } from "./stage-last-track";
+import { deckLanes } from "./stage-lanes";
 import type { Zone } from "./stage-layout";
 import type { Show } from "./stage-live";
 import { fakeBins, fakeCover } from "./stage-demo";
@@ -68,6 +69,8 @@ export type Packet = {
   master?: number;
   cross?: number;
   camelot?: boolean;
+  /** How many decks the DJ has in view. */
+  lanes?: number;
   count: number;
   decks: Deck[];
 };
@@ -94,6 +97,7 @@ export function stageTracks(
   const level: number[] = [],
     glow: number[] = [];
   let order: number[] = [];
+  const lanes = deckLanes();
   const heard = new Set<string>();
   const observe = lastTrack(local && ((token) => local(token)?.mayCredit));
   let previous: ReturnType<typeof observe>;
@@ -108,6 +112,7 @@ export function stageTracks(
     previous = observe(p);
     const dt = Math.max(0, Math.min(200, t - last));
     last = t;
+    lanes.step(p.decks, p.master ?? 1, p.cross ?? 0, t, dt);
     p.decks.forEach((d, i) => {
       if (lastIds[i] !== d.id) {
         level[i] = glow[i] = 0;
@@ -261,6 +266,7 @@ export function stageTracks(
         (d.fader ?? 1) > 0 &&
         (p.master ?? 1) > 0.0001 &&
         d.level > 0.0001,
+      lane: lanes.alpha(i, d.id),
       glow: glow[i] ?? 0,
       level: level[i] ?? 0,
       raw: d.level,

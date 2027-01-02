@@ -131,6 +131,12 @@ struct Client {
     /// Silences of the control socket that are over.
     stalled: f64,
     stall: Stall,
+    ahead: ahead::Ahead,
+    /// The clock is on another network, or a rehearsal says so: its messages
+    /// can be late.
+    far: bool,
+    /// The mix up to the last frame known when the connection ended.
+    kept: Option<Box<Mixer>>,
     /// Since when, and the most frames this mix was behind the room.
     lag: (f64, u64),
     welcomed: bool,
@@ -161,7 +167,40 @@ type Speech = (u64, [i16; SPOKEN]);
 /// A continuous mixer control sends at most one move per this many ms. A
 /// 14-bit controller reports a fader sweep as hundreds of positions a second.
 const SETTLE_MS: f64 = 30.;
-pub(super) fn continuous(m: &Change) -> bool {
+/// A jog wheel and a tempo fader are heard as they move. A wheel move lasts at
+/// least 25 ms, so the next one is there in time.
+const TURN_MS: f64 = 15.;
+fn spacing(op: Op) -> f64 {
+    if matches!(op, Op::Wheel | Op::Pitch) {
+        TURN_MS
+    } else {
+        SETTLE_MS
+    }
+}
+/// The move that stands for both. A wheel reports distances, which add up. Of
+/// any other control only the newest position matters. None if the two are not
+/// the same gesture.
+fn merged(held: &Change, new: &Change) -> Option<Change> {
+    if new.op != Op::Wheel {
+        return Some(*new);
+    }
+    let same = (
+        held.id,
+        held.rev,
+        held.input,
+        held.rim_only,
+        held.jog_breaks_sync,
+    ) == (
+        new.id,
+        new.rev,
+        new.input,
+        new.rim_only,
+        new.jog_breaks_sync,
+    );
+    let value = held.value + new.value;
+    (same && value.abs() <= HZ).then_some(Change { value, ..*new })
+}
+pub(crate) fn continuous(m: &Change) -> bool {
     matches!(
         m.op,
         Op::Fader
@@ -170,6 +209,7 @@ pub(super) fn continuous(m: &Change) -> bool {
             | Op::Mid
             | Op::Low
             | Op::Color
+            | Op::Pitch
             | Op::Cross
             | Op::Master
             | Op::SampleLevel
@@ -363,6 +403,9 @@ impl Client {
             heard: 0.,
             stalled: 0.,
             stall: Stall::default(),
+            ahead: Default::default(),
+            far: route.remote() || !faults.delay.is_zero(),
+            kept: None,
             lag: (0., 0),
             welcomed: false,
             ended: None,
@@ -445,6 +488,7 @@ impl Client {
                     held_frames: clock.held,
                     writer_failed: l.recorder.as_ref().is_some_and(|r| r.failed),
                 });
+                self.kept = self.ahead.stop();
                 l.clock.as_mut().unwrap().running = false;
                 // Otherwise the recording waits for the rejoin. The mixer
                 // has stopped, so nothing is written meanwhile.
@@ -623,14 +667,23 @@ impl Client {
                 let now = self.now();
                 match &a {
                     // A quantised press is never merged with a move.
-                    Local::Change(m, Delivery::Once) if continuous(m) && !m.next_beat => {
+                    Local::Change(m, Delivery::Once)
+                        if (continuous(m) || m.op == Op::Wheel) && !m.next_beat =>
+                    {
+                        // What is due leaves first: a distance is never lost.
+                        self.settle(link, false);
                         let slot = self
                             .settling
                             .iter_mut()
                             .find(|s| (s.0, s.1) == (m.op, m.side));
                         match slot {
-                            Some(s) if now - s.2 < SETTLE_MS => {
-                                s.3 = Some(**m);
+                            Some(s) if now - s.2 < spacing(m.op) => {
+                                let both = s.3.map_or(Some(**m), |held| merged(&held, m));
+                                if both.is_none() {
+                                    self.settle(link, true);
+                                    return self.local(link, a);
+                                }
+                                s.3 = both;
                                 return;
                             }
                             Some(s) => *s = (m.op, m.side, now, None),
@@ -770,7 +823,7 @@ impl Client {
             Local::Change(mut m, delivery) => {
                 let label = if m.op == Op::Select {
                     number_selection(&mut m, &mut self.issued, &self.live.lock().mix.forecast().2)?;
-                    Some(card(self.lib.lookup(m.id)?))
+                    Some(card(self.lib.loadable(m.id)?))
                 } else {
                     None
                 };
@@ -849,8 +902,12 @@ impl Client {
                 rejoin::forward(&mut mix, self.buffer_at);
                 mix.levels = Levels::default();
                 let at = mix.frame;
+                if self.far && !self.polled {
+                    self.ahead.start((*mix).clone());
+                }
                 let mut live = self.live.lock();
                 let l = &mut *live;
+                self.ahead.allow(l);
                 mix.phones = l.mix.phones;
                 std::mem::swap(&mut l.mix, &mut *mix);
                 let previous = mix;
@@ -888,6 +945,8 @@ impl Client {
         Ok(())
     }
 }
+#[cfg(test)]
+mod shaped;
 #[cfg(test)]
 mod stall;
 #[cfg(test)]

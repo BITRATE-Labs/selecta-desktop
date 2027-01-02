@@ -1,6 +1,8 @@
 //! Select and play a pad against the bank, page and deck revision at the gesture.
 use super::*;
 
+const BOUNCE: Duration = Duration::from_millis(50);
+
 impl Desk {
     pub(super) fn midi_bank(&self, i: usize, kind: &str) -> Result<()> {
         let bank = match kind {
@@ -18,16 +20,18 @@ impl Desk {
     }
 
     fn pad_bank(&self, i: usize, g: &Gesture) -> Result<(Bank, u8)> {
-        Ok(if let Some((mode, page)) = g.bank {
-            let bank = Bank::from_mode(mode)?;
-            if g.down {
-                self.bank(i, bank, page)?
-            }
-            (bank, page)
-        } else {
+        let now = {
             let p = self.pads.lock();
             (p.banks[i], p.pages[i])
-        })
+        };
+        let Some((mode, page)) = g.bank else {
+            return Ok(now);
+        };
+        let pad = (Bank::from_mode(mode)?, page);
+        if g.down && pad != now {
+            self.bank(i, pad.0, page)?
+        }
+        Ok(pad)
     }
 
     pub(super) fn midi_pad(
@@ -63,6 +67,9 @@ impl Desk {
                 .on(d),
             );
         }
+        if g.down && !held && self.bounced(i, slot) {
+            return Ok(());
+        }
         self.pad(
             i,
             slot - 1,
@@ -78,6 +85,13 @@ impl Desk {
             }
         }
         Ok(())
+    }
+    /// A worn pad can report one press twice, 25 to 45 ms apart. No finger
+    /// presses the same pad again that fast.
+    fn bounced(&self, i: usize, slot: usize) -> bool {
+        let now = Instant::now();
+        let before = self.pads.lock().pressed[i].replace((slot, now));
+        before.is_some_and(|(s, at)| s == slot && now.duration_since(at) < BOUNCE)
     }
     pub fn jump_pages(&self) -> [[i16; 8]; 2] {
         self.data.lock().catalog.jumps()

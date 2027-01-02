@@ -76,6 +76,13 @@ export function cues(song?: Track): readonly Marker[] {
   return saved;
 }
 
+/** The memory cues and loops the deck can call, in the order they play. */
+export function memoryCues(song: Track | undefined, length: number) {
+  return cues(song)
+    .filter((c) => c.memory && c.at < length)
+    .sort((a, b) => a.at - b.at);
+}
+
 /** Rooms and the two waveform views put the DJ's own cues first. */
 export function ownFirst(song: Track) {
   return cues(song).toSorted((a, b) => Number(a.imported) - Number(b.imported));
@@ -115,7 +122,9 @@ const padInks = [
   "pink",
   "#b6eb58",
 ] as const;
-export function look(m: Marker): CueArt {
+export function look(
+  m: Pick<Marker, "look" | "memory" | "slot" | "end">,
+): CueArt {
   if (m.look) return m.look;
   if (!m.memory && m.slot == null) return { ink: "light", icon: "note" };
   return {
@@ -160,7 +169,8 @@ function pairMemory(m: Marker, other: Marker) {
   m.memory = true;
   m.name ||= other.name;
   m.end ??= other.end;
-  m.look ??= other.look;
+  // A color that only came with the memory cue must not repaint the pad.
+  if (other.look !== other.art) m.look ??= other.look;
   m.hover ||= other.hover;
   if (other.note && other.note !== m.note)
     m.note = m.note ? m.note + "\n" + other.note : other.note;

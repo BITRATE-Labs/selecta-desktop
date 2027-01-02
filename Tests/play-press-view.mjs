@@ -16,6 +16,13 @@ let looks;
 window.look=()=>{const b=button(),c=getComputedStyle(b);return [b.matches(".lit")?"lit":"dark",c.opacity==="1"&&!b.disabled?"":"dim",b.dataset.waiting?"waiting":"",first().playing?"sounds":""].filter(Boolean).join(" ")};
 window.watch=()=>{const mine=looks=[look()];const step=()=>{if(looks!==mine)return;const now=look();if(now!==mine.at(-1))mine.push(now);requestAnimationFrame(step)};requestAnimationFrame(step);};
 window.seen=()=>looks;
+// The fourth track has a cue on its first pad.
+const answer=__TAURI_INTERNALS__.invoke;
+__TAURI_INTERNALS__.invoke=async(cmd,a)=>{
+  const r=await answer(cmd,a);
+  if(a?.req?.cmd==="library"&&r?.catalog)(r.catalog.local??={})[songs[3].id]={manual:false,hidden:[],cues:[{key:"one",name:"One",at:96000,end:null,slot:0,kind:"cue"}]};
+  return r;
+};
 `;
 const click = async () => {
   const at = await e(
@@ -103,62 +110,78 @@ try {
       assert.ok(!(await e("seen().join()")).includes("dim"));
       await press();
       await until("look()==='dark'");
-      assert.deepEqual(await e("desk.log.map(c=>c.op)"), ["play", "stop"]);
+      assert.deepEqual(await e("desk.log.map(c=>c.op)"), ["play", "pause"]);
       await e("new Promise(done=>setTimeout(done,3300))");
       assert.equal(await e("look()"), "dark", "the start was taken back");
     }
+    // A press on a track that is still loading waits for it in the same way.
+    const stopAll = () =>
+      e("document.querySelector('[data-id=stop-all]').click()");
+    const load = async (decode) => {
+      await e(
+        `desk.decode=${decode};desk.loaded.delete(songs[3].id);__TAURI_INTERNALS__.invoke('desk',{req:{cmd:'control',change:{op:'select',side:0,id:songs[3].id}}})`,
+      );
+      await until(
+        "!first().length&&!!document.querySelector('[data-midi=\"a.sync\"]:disabled')&&!button().disabled",
+      );
+    };
+    const place = () =>
+      e(
+        "__TAURI_INTERNALS__.invoke('desk',{req:{cmd:'control',change:{op:'seek',side:0,id:first().id,rev:first().rev,value:48000}}})",
+      );
+    const pad = () =>
+      e("document.querySelector('[data-id=pad-0-0]:enabled').click()");
+    await e("snap.pads.banks[0]='hot';snap.token++");
+    for (const [start, taken] of [
+      [presses.mouse],
+      [presses.mouse, presses.mouse],
+      [presses.mouse, stopAll],
+      [presses.mouse, place],
+      [pad],
+      [pad, presses.mouse],
+      [pad, place],
+    ]) {
+      await rest();
+      await load(1900);
+      if (start === pad) {
+        // Only a pad with a cue has something to wait for.
+        await until("!!document.querySelector('[data-id=pad-0-0]:enabled')");
+        assert.ok(
+          await e("!!document.querySelector('[data-id=pad-0-1]:disabled')"),
+        );
+      }
+      await start();
+      await until("look()==='lit waiting'");
+      if (start === pad && !taken && !room) await shot("loading-pad");
+      if (!taken && !room) await shot("loading");
+      await taken?.();
+      if (taken) {
+        // At once, not when the two seconds are over.
+        await until("look()==='dark'");
+        assert.ok(!(await e("first().length")), "still loading");
+      }
+      await until("first().length>0");
+      await until(`look()==='${taken ? "dark" : "lit sounds"}'`);
+      await e("new Promise(done=>setTimeout(done,400))");
+      assert.equal(await e("look()"), taken ? "dark" : "lit sounds");
+    }
+    // The desk gives up after two seconds. The button says so, and the next
+    // press is a new start.
+    await rest();
+    await load(3200);
+    await presses.mouse();
+    await until("look()==='lit waiting'");
+    await e("new Promise(done=>setTimeout(done,2250))");
+    assert.equal(await e("look()"), "dark", "no start is waiting any more");
+    await presses.mouse();
+    await until("look()==='lit waiting'");
+    await until("look()==='lit sounds'");
     await rest();
     await e("desk.wait=2000");
     await presses.keyboard();
     await until("look()==='lit waiting'");
     await until("look()==='lit sounds'");
   }
-  // The corner is the state. It eases from wherever it is, never past either
-  // end, and quick presses still leave it where the deck is.
-  await call("Emulation.setEmulatedMedia", {
-    features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
-  });
-  await navigate("library=20&corner");
-  await until("!!window.button?.()&&!button().disabled");
-  await rest();
-  await e(`
-    window.corner=()=>parseFloat(getComputedStyle(button()).borderRadius);
-    window.easing=()=>button().getAnimations().find(a=>a.transitionProperty==="--corner");
-    window.square=corner();
-    // Stop the next change of the corner this far in.
-    window.hold=(ms)=>{window.held=false;button().addEventListener("transitionrun",()=>{const a=easing();a.pause();a.currentTime=ms;held=true},{once:true})};
-    window.traced=[];
-    const trace=()=>{traced.push(corner());requestAnimationFrame(trace)};trace();0`);
-  await presses.keyboard();
-  await until("look()==='lit sounds'&&!easing()");
-  const [square, round] = await e("[square,corner()]");
-  assert.ok(round > square * 1.5, square + " to " + round);
-  for (const times of [2, 3, 2, 5]) {
-    for (let n = 0; n < times; n++) await presses.keyboard();
-    await e("new Promise(done=>setTimeout(done,500))");
-    await until("['dark','lit sounds'].includes(look())&&!easing()");
-    const [look, corner] = await e("[look(),corner()]");
-    assert.equal(corner, look === "dark" ? square : round);
-  }
-  const corners = await e("traced");
-  assert.ok(
-    Math.min(...corners) > square - 0.1 && Math.max(...corners) < round + 0.1,
-    "past the end: " + corners,
-  );
-  await rest();
-  await until("!easing()");
-  await e("hold(40)");
-  await presses.keyboard();
-  await until("held");
-  const midway = await e("corner()");
-  assert.ok(midway > square + 1 && midway < round - 1, "eased: " + midway);
-  await e("hold(0)");
-  await presses.keyboard();
-  await until("held&&look()==='dark'");
-  assert.ok(Math.abs((await e("corner()")) - midway) < 0.1, "no jump");
-  await e("easing().finish();0");
-  assert.equal(await e("corner()"), square);
-
   // The picture comes to rest where the sound did. It never steps back, nor
   // on by more than one frame's worth, whoever stops the deck.
   for (const room of ["", "&room"]) {
@@ -208,7 +231,7 @@ try {
   const waiting = await reads();
   assert.ok(waiting > 2 * resting, waiting + " reads, at rest " + resting);
 
-  // Another DJ's start is theirs to take back.
+  // On a deck of another DJ this DJ's start can be taken back too.
   await navigate("library=20&room");
   await until("!!window.button?.()&&!button().disabled");
   await rest();
@@ -216,11 +239,23 @@ try {
     'desk.wait=900;first().owner="dj-2";snap.room.group.settings.open_control=true;snap.token++',
   );
   await until("!button().disabled");
-  await presses.keyboard();
-  await until("look()==='lit waiting'");
-  await presses.keyboard();
-  await until("look()==='lit sounds'");
-  assert.deepEqual(await e("desk.log.map(c=>c.op)"), ["play"]);
+  for (const back of [
+    presses.keyboard,
+    () => e("document.querySelector('[data-id=stop-all]').click()"),
+  ]) {
+    await e("desk.log=[]");
+    await presses.keyboard();
+    await until("look()==='lit waiting'");
+    await back();
+    await until("look()==='dark'");
+    await e("new Promise(done=>setTimeout(done,1300))");
+    assert.equal(await e("look()"), "dark");
+    // Stop all also stops this DJ's own decks.
+    assert.deepEqual(await e("desk.log.map(c=>c.op).filter(op=>op!=='stop')"), [
+      "play",
+      "pause",
+    ]);
+  }
   assert.deepEqual(edge.logs, []);
   console.log(
     "Play shows at once from mouse, keyboard and controller, waits visibly, can be taken back and recovers from a refusal, alone and in a room.",

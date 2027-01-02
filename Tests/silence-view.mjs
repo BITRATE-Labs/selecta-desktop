@@ -67,10 +67,23 @@ try {
   await call("Page.addScriptToEvaluateOnNewDocument", { source: mock });
   await size(1440, 900);
   await open();
-  await play(0, 2);
+  // Another deck is heard, so this one waits.
+  await play(0, 1);
   await delay(1000);
   assert.equal((await lines())[0].notice, "", "shown too early");
-  await shown();
+  // Nothing plays any more. The next start says at once what mutes it.
+  await play();
+  await delay(1000);
+  await play(0, 2);
+  await delay(300);
+  alone((await lines())[0]);
+  // Pause and play leave it there.
+  await play(2);
+  await delay(300);
+  alone((await lines())[0]);
+  await play(0, 2);
+  await delay(100);
+  alone((await lines())[0]);
   for (const [w, h] of sizes) {
     await size(w, h);
     await delay(500);

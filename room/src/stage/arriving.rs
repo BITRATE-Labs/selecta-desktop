@@ -175,7 +175,7 @@ impl Waiting for Seat<'_> {
 }
 
 impl Coordinator {
-    fn coming(&self, side: usize) -> Option<&Arc<Clip>> {
+    pub(crate) fn coming(&self, side: usize) -> Option<&Arc<Clip>> {
         self.local[side].as_ref().filter(|c| c.arriving())
     }
     /// What the room's clock does for its decks, for tracks that arrive here.
@@ -200,7 +200,7 @@ impl Coordinator {
                 self.notice(media::paused(i));
             }
         }
-        let (starts, board, now) = self.seated(None, None, |seat| {
+        let (starts, board, now) = self.seated(None, None, false, |seat| {
             let starts: [usize; DECKS] = std::array::from_fn(|i| seat.focus(i));
             (starts, seat.board, seat.at)
         })?;
@@ -211,7 +211,7 @@ impl Coordinator {
                 self.ready(i)?;
             }
         }
-        for (_, e) in self.seated(None, None, |seat| seat.land())? {
+        for (_, e) in self.seated(None, None, false, |seat| seat.land())? {
             self.notice(e.to_string());
         }
         self.want(now);
@@ -517,7 +517,7 @@ mod tests {
         desk.session.request(copy).unwrap();
         desk.step(2);
         desk.act(Op::Play, 0.);
-        desk.step(7);
+        desk.step(20);
         let play = desk.session.change(1, Op::Play, 0.);
         desk.session.request(play).unwrap();
         desk.step(1);

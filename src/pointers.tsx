@@ -1,7 +1,13 @@
 import { controlId } from "./room-link";
 import { djColor } from "./room-identity";
 import { swatchInk, type Hex } from "./color-value";
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type CSSProperties,
+} from "react";
 import { roleName, send, type Room, type RoomPointer } from "./api";
 import "./pointers.css";
 
@@ -364,8 +370,10 @@ function FriendPointer({
   p,
   name,
   color,
+  viewer,
 }: {
   p: RoomPointer;
+  viewer?: boolean;
   name: string;
   color: Hex;
 }) {
@@ -416,7 +424,7 @@ function FriendPointer({
     view.pulse = p.pulse;
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.hidden = false;
-    el.dataset.away = String(away);
+    el.dataset.away = viewer && (away || !view.node) ? "off" : String(away);
     el.dataset.edge = String(goal.x > innerWidth - 170);
     el.dataset.bottom = String(goal.y > innerHeight - 58);
     const draw = (now: number) => {
@@ -442,7 +450,7 @@ function FriendPointer({
       );
     }
     return () => cancelAnimationFrame(frame);
-  }, [p.seq, p.pulse]);
+  }, [p.seq, p.pulse, viewer]);
   return (
     <div
       className="friendPointer"
@@ -470,7 +478,28 @@ function FriendPointer({
     </div>
   );
 }
-export function RoomPointers({ room }: { room: Room }) {
+// Each step of a friend's mouse is a new snapshot. It moves the pointers and
+// leaves the desk as it is.
+let points: RoomPointer[] | undefined;
+const watchers = new Set<() => void>();
+export function movePointers(next: RoomPointer[] | undefined) {
+  if (JSON.stringify(next) === JSON.stringify(points)) return;
+  points = next;
+  for (const changed of watchers) changed();
+}
+function watchPointers(changed: () => void) {
+  watchers.add(changed);
+  return () => void watchers.delete(changed);
+}
+
+export function RoomPointers({
+  room,
+  viewer,
+}: {
+  room: Room;
+  /** Shows the DJs, and only on something this window has too. */
+  viewer?: boolean;
+}) {
   const allowed =
     room.online &&
     !!room.group &&
@@ -479,17 +508,21 @@ export function RoomPointers({ room }: { room: Room }) {
   const sharing = useSetting("room.shareCursor") && allowed;
   const showing = useSetting("room.showCursors") && allowed;
   useEffect(() => (sharing ? sharePointer() : undefined), [sharing, room.role]);
+  const pointers = useSyncExternalStore(watchPointers, () => points);
   if (!showing || !room.group) return null;
+  const { people } = room.group;
+  const plays = (role: string) =>
+    people.some((p) => p.role === role && p.access !== "listener");
+  const shown = pointers?.filter((p) => !viewer || plays(p.role));
   return (
     <>
-      {room.group.pointers?.map((p) => (
+      {shown?.map((p) => (
         <FriendPointer
           key={p.role}
           p={p}
+          viewer={viewer}
           name={roleName(p.role, room.group)}
-          color={djColor(
-            room.group!.people.find((person) => person.role === p.role) ?? p,
-          )}
+          color={djColor(people.find((person) => person.role === p.role) ?? p)}
         />
       ))}
     </>

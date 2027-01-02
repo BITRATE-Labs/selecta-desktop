@@ -186,7 +186,7 @@ fn lift_defaults_and_range_preserve_old_profiles_and_reject_bad_values() {
     opt.lift_threshold = 0.1;
     assert!(!opt.valid());
     opt.set(Op::ResetOutput, 0.).unwrap();
-    assert_eq!(opt, MasterBus::performance());
+    assert_eq!(opt, MasterBus::banded());
 }
 
 #[test]
@@ -796,7 +796,8 @@ fn random_replay_seek_preserves_a_running_limiter_without_a_wav_or_private_filte
     let mut expected = vec![Output::default(); 210000];
     live.render(&mut expected);
     live.recorder.take().unwrap().close().unwrap();
-    let log = fs::read_to_string(dir.join("readers.jsonl")).unwrap();
+    let log =
+        std::io::read_to_string(take::open_log(&dir, "readers.jsonl", u64::MAX).unwrap()).unwrap();
     assert!(log.contains("limiter") && !log.contains("monitor") && !log.contains("phones"));
     assert!(!dir.join("master.wav").exists());
     let history = Arc::new(History::open(&dir).unwrap());

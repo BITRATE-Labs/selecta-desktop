@@ -14,7 +14,7 @@ import { contacts } from "./room-social-session";
 import { ContactChoice, AddFriend } from "./room-social";
 import { displayName, djColor, nickname } from "./room-identity";
 import { djName, nameLimit } from "./shell-rules";
-import { chooseDjColor } from "./public-rooms";
+import { chooseDjColor, respond } from "./public-rooms";
 import { ChooseColor } from "./choose-color";
 import { hues } from "./room-colors";
 import { swatchInk, type Hex } from "./color-value";
@@ -35,7 +35,8 @@ import { Icon, type Glyph } from "./icons";
 import { inVoice, useVoice } from "./voice-store";
 
 type LiveRoom = { r: Room; g: RoomGroup };
-type Command = "grant" | "revoke" | "transfer" | "remove" | "propose" | "offer";
+type Command =
+  "grant" | "revoke" | "transfer" | "remove" | "propose" | "offer" | "never";
 export type Choice = {
   id: Command;
   icon: Glyph;
@@ -45,6 +46,15 @@ export type Choice = {
   accept: string;
   danger?: boolean;
 };
+
+const never = (name: string): Choice => ({
+  id: "never",
+  icon: "shield",
+  label: "Never let ask to DJ…",
+  prompt: "Never let " + name + " ask to DJ?",
+  accept: "Never",
+  danger: true,
+});
 
 function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
   const current = g.people.find((p) => p.role === r.role);
@@ -57,20 +67,21 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
   const live = person.live && person.connected;
   const { leader, proposal } = g.timing;
   // Admission is a separate action on the roster.
-  if (person.access === "listener")
-    return !self && live && (own || mod)
-      ? [
-          {
-            id: "remove",
-            icon: "remove",
-            label: "Remove from room…",
-            prompt: "Remove " + name + "?",
-            info: "They can join again.",
-            accept: "Remove listener",
-            danger: true,
-          },
-        ]
-      : [];
+  if (person.access === "listener") {
+    if (self || !live) return [];
+    if (own || mod || g.timing.leader === r.role) entries.push(never(name));
+    if (own || mod)
+      entries.push({
+        id: "remove",
+        icon: "remove",
+        label: "Remove from room…",
+        prompt: "Remove " + name + "?",
+        info: "They can join again.",
+        accept: "Remove listener",
+        danger: true,
+      });
+    return entries;
+  }
   if (current.access === "listener") return [];
   if (
     live &&
@@ -201,7 +212,7 @@ export function Avatar({
         if (!mounted || !src) return;
         load({ src, id, slug });
         portraits.set(key, src);
-        if (portraits.size > 16)
+        if (portraits.size > 64)
           portraits.delete(portraits.keys().next().value!);
         portraitChange.dispatchEvent(new Event(key));
       })
@@ -310,6 +321,7 @@ function apply(r: Role, p: Person, cmd: Command) {
   if (cmd === "offer")
     return issue("lead", { change: { action: "offer", target } });
   if (target === r) return;
+  if (cmd === "never") return respond(target, false, true);
   return issue("manage", {
     change: { action: cmd, target, expected: p.access },
   });
@@ -617,14 +629,18 @@ export function PersonOptions({
   const me = g.people.find((p) => p.role === r.role);
   const present = g.people.some((p) => p.role === person.role);
   const actions = (present ? choices(r, g, person) : []).filter(
-    (a) => !chat || ["grant", "revoke", "remove"].includes(a.id),
+    (a) => !chat || ["grant", "revoke", "remove", "never"].includes(a.id),
   );
   if (chat && naming)
     return <Nickname focus person={person} g={g} back={back} />;
   return (
     <>
       {person.contact && (
-        <AddFriend key={person.contact} card={person.contact} />
+        <AddFriend
+          key={person.contact}
+          card={person.contact}
+          name={person.name}
+        />
       )}
       {chat ? (
         <button

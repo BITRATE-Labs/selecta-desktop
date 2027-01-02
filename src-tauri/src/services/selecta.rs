@@ -1,12 +1,13 @@
 //! One member's connection to the Selecta website: the browser sign-in, the
 //! key it leaves behind and every request made with it.
 use super::*;
+pub mod borrowed;
 mod group;
 mod keep;
 mod social;
 #[cfg(test)]
 pub(crate) use keep::fake;
-pub(crate) use keep::{Listing, Partial, STAYS, Stored, Transit};
+pub(crate) use keep::{Listing, Partial, STAYS, Stored, Transit, Usage};
 mod login;
 #[cfg(test)]
 mod tests;
@@ -115,12 +116,14 @@ impl std::fmt::Display for Refusal {
             (403, _) if self.lacks => {
                 "This sign-in doesn’t allow that yet. Open Selecta and choose Allow."
             }
+            (_, Some("vaultFull")) => "Vault full",
             (403, _) => "This Selecta account can’t make changes.",
             (404, _) => "This is no longer available on Selecta.",
             (400, Some("takenDown")) => "Selecta can’t store this recording.",
             // Follows the folder's name.
             (400, Some("folderShared")) => "stop sharing it on trackselecta.com, then try again.",
             (400, Some("cannotFriendYourself")) => "That’s your own friend link.",
+            (400, Some("tooManyRequests")) => "Too many requests. Try again later.",
             (409, _) => "This changed on Selecta. Refresh to review it.",
             (413, _) => "This is too large to send to Selecta.",
             (429 | 500.., _) => "Selecta is busy. Try again in a moment.",
@@ -131,6 +134,9 @@ impl std::fmt::Display for Refusal {
 impl Refusal {
     pub fn folder_shared(&self) -> bool {
         self.code.as_deref() == Some("folderShared")
+    }
+    pub fn vault_full(&self) -> bool {
+        self.code.as_deref() == Some("vaultFull")
     }
 }
 impl std::error::Error for Refusal {}

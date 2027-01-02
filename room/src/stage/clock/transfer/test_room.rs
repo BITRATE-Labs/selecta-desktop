@@ -177,11 +177,13 @@ pub(super) fn deliver(c: &mut Clock, mail: &mut Mail, ms: u64, down: bool) -> Re
     }
     Ok(())
 }
+/// Between two answers in these rooms.
+const HALF: u64 = 24_000;
 pub(super) fn late(c: &mut Clock) -> Result<()> {
     c.now += u64::from(RATE);
     for ms in [30, 250] {
         c.command(FRIEND, Msg::Pong(c.now - ms * 48))?;
-        c.now += PING;
+        c.now += HALF;
     }
     Ok(())
 }
@@ -199,7 +201,7 @@ pub(super) fn spare_queue() -> Result<(Clock, Key)> {
 }
 
 pub(super) fn answer(c: &mut Clock, ms: u64) {
-    c.now += PING;
+    c.now += HALF;
     for who in [OWNER, FRIEND] {
         c.command(who, Msg::Pong(c.now - ms * 48)).unwrap();
     }

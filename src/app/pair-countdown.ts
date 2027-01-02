@@ -35,7 +35,8 @@ function startCue(
   if (wait == null) return "Check marks or loop";
   if (both)
     return Math.abs(wait) < 0.05 ? "Drops aligned" : beatsText(wait) + " apart";
-  if (q(follow) ? wait > 0 && wait <= 0.25 : Math.abs(wait) < 0.05)
+  // Quantize brings a press within half a beat to the right place.
+  if (Math.abs(wait) < (q(follow) ? 0.125 : 0.05))
     return "Start " + letter(follow) + " now";
   return letter(follow) + (wait > 0 ? " in " : " late by ") + beatsText(wait);
 }
@@ -55,8 +56,7 @@ export function dropTiming(
   const follow = leader === x ? y : x;
   const ahead =
     live && room && !both && b.decks[leader].playing
-      ? (q(follow) ? room.lead_ms / 2 + 5 : room.lead_ms) +
-        (room.role === "friend" ? room.rtt_ms * 0.5 : 0)
+      ? room.lead_ms + (room.role === "friend" ? room.rtt_ms * 0.5 : 0)
       : 0;
   const w = untilDrop(s, songs, leader),
     z = untilDrop(s, songs, follow);

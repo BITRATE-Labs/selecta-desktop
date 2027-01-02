@@ -281,6 +281,9 @@ pub struct Midi {
     trace: Mutex<trace::Monitor>,
     /// When a controller screen last asked for news.
     asked: Mutex<Instant>,
+    /// A new session starts with its own mixer. The controller's positions
+    /// from before went into the old one, so they are asked for again.
+    unread: std::sync::atomic::AtomicBool,
     guard: Mutex<()>,
     navigation: Mutex<VecDeque<(Instant, Nav)>>,
     // Serializes dispatch and marks the earliest callback allowed in this mode.
@@ -338,6 +341,7 @@ impl Midi {
             check: Mutex::default(),
             trace: Mutex::default(),
             asked: Mutex::new(Instant::now()),
+            unread: false.into(),
             guard: Mutex::default(),
             navigation: Mutex::default(),
             serial: Mutex::new(Instant::now()),

@@ -19,6 +19,7 @@ const why: Record<Exclude<Reason, "refused">, string> = {
   format: "Not a WAV, AIFF, FLAC or MP3 file",
   large: "Over 4 GB",
   long: "Over 20 minutes",
+  full: "Vault full",
 };
 export function Skipped({ rows }: { rows: Skip[] }) {
   // A refusal says why in its own words.

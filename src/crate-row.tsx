@@ -26,6 +26,7 @@ import { WaitingTempo } from "./waiting-tempo";
 import { Icon } from "./icons";
 import { grabTrack, refused } from "./track-drag";
 import { Sleeve } from "./cover";
+import { FaceOf } from "./friend-face";
 import { SourcePicture } from "./source-row";
 import { audioFormat, shownTitle, trackColor } from "./track-columns";
 import { TrackName } from "./track-name";
@@ -240,6 +241,7 @@ function rowLabel(
 }
 
 function sourceMarks(t: Song, supplier: Details["supplier"]) {
+  const { friendPlay } = t;
   return (
     <>
       {(t.privateList || t.privateTrack) && (
@@ -253,7 +255,8 @@ function sourceMarks(t: Song, supplier: Details["supplier"]) {
           <Icon name="lock" size={13} />
         </span>
       )}
-      {supplier && (
+      {supplier && !(friendPlay && !friendPlay.target.reference) && (
+        // In their own library every row would say the same.
         <span
           className="sharedAudio"
           role="img"
@@ -261,7 +264,11 @@ function sourceMarks(t: Song, supplier: Details["supplier"]) {
           data-hint={supplier}
           data-hint-soon
         >
-          <Icon name="people" size={14} />
+          {friendPlay ? (
+            <FaceOf id={friendPlay.target.ownerId} name={friendPlay.from} />
+          ) : (
+            <Icon name="people" size={14} />
+          )}
         </span>
       )}
       {t.vaulted && (
@@ -336,7 +343,7 @@ function titleMarks(
         </span>
       )}
       {sourceMarks(t, supplier)}
-      {issue && !reference && (
+      {issue && (!reference || t.friendIssue) && (
         <span data-hint={issue} aria-label={issue}>
           <Icon
             name={t.beatport ? "update" : "warning"}
@@ -437,7 +444,7 @@ function trackCells(t: Song, n: number, view: RowView, details: Details) {
   );
 }
 
-export function trackRow(t: Song, n: number, view: RowView) {
+export function trackRow(t: Song, n: number, view: RowView, key: string) {
   const {
     root,
     playlist,
@@ -470,7 +477,7 @@ export function trackRow(t: Song, n: number, view: RowView) {
   };
   return (
     <div
-      key={t.id + "-" + n}
+      key={key}
       className={rowClass(t, n, view, details)}
       data-position={slot + 1}
       data-addition={added || undefined}

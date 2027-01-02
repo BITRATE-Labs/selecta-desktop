@@ -5,7 +5,13 @@ import { useFavorites } from "./use-hidden";
 import { isFavorite } from "./favorite-mix";
 import { MixContext } from "./mix-context";
 import { queueKey } from "./smart-load";
-import { useContext, type DragEvent, type ReactNode } from "react";
+import {
+  useContext,
+  type DragEvent,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { FaceOf } from "./friend-face";
 import { send, complain } from "./api";
 import { browserMusic } from "./browser-music";
 import { notCached } from "./beatport";
@@ -204,7 +210,7 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
   function item(
     value: string,
     name: string,
-    icon: Glyph,
+    icon: Glyph | ReactElement,
     hint?: string,
     additions = false,
     partial = false,
@@ -231,8 +237,10 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
       >
         {whose ? (
           <SourcePicture source={whose.source} />
-        ) : (
+        ) : typeof icon === "string" ? (
           <Icon name={icon} size={14} />
+        ) : (
+          icon
         )}
         <span data-hint-clip>{name}</span>
         {computer && (
@@ -325,6 +333,18 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
             .join(" · "),
         )}
       </div>
+    );
+  }
+
+  function friendRow({ key, friend }: Extract<Entry, { kind: "friend" }>) {
+    const { memberId, displayName, tracks = 0 } = friend;
+    return item(
+      key,
+      displayName,
+      <span className="friendMark">
+        <FaceOf id={memberId} name={displayName} />
+      </span>,
+      tracks.toLocaleString() + (tracks === 1 ? " track" : " tracks"),
     );
   }
 
@@ -428,6 +448,8 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
         return historyRow(row);
       case "room":
         return roomRow(row);
+      case "friend":
+        return friendRow(row);
       case "section":
         return sectionRow(row);
       case "branch":
@@ -472,7 +494,7 @@ export function SourceRows({ tree }: { tree: SourceTreeModel }) {
             type="button"
             className="bare"
             data-id="cloud-playlists"
-            data-hint="Cloud playlists, shared playlists, groups and friends"
+            data-hint="Cloud playlists, shared playlists and groups"
             onClick={() => openCloudPlaylists()}
           >
             <Icon name="playlist" />

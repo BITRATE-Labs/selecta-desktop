@@ -152,7 +152,7 @@ export function StemCoverage({
         {spans.map(({ from, until }) => (
           <i key={from} style={geometry(from, until)} />
         ))}
-        {p.active.map((page) => (
+        {p.active?.map((page) => (
           <b key={page} style={geometry(page, page + 1)} />
         ))}
         {!compact && (
@@ -170,7 +170,7 @@ function preparationStatus(
   sections: string,
 ) {
   if (paused && p?.preparing)
-    return p.active.length ? "Finishing current section" : "Queued";
+    return p.active?.length ? "Finishing current section" : "Queued";
   if (p?.waiting_audio) return "Waiting for audio";
   if (p?.waiting) return "Waiting for free memory";
   if (done) return "Ready";

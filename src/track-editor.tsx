@@ -1,7 +1,7 @@
 import { cueReporter } from "./analytics-runtime";
 import { useInitialCue } from "./deck-cue-menu";
 import { gridReport } from "./cue-report";
-import { TrackDetails, useTrackInfo, type TagSource } from "./tag-review";
+import { useTrackInfo, type TagSource } from "./tag-review";
 import {
   CueReview,
   GridSource,
@@ -9,19 +9,22 @@ import {
   OriginalGrid,
   LinkedTiming,
   linkedDraft,
+  useGridReview,
   useLinkedTiming,
 } from "./editor-linked";
 import type { SourceTiming } from "./restore-import";
 import { MarkerList, type MarkerFilter, useMarkerSession } from "./marker-list";
-import { useMarkerAudition } from "./marker-audition";
+import { useMarkerAudition, useWindowKeys } from "./marker-audition";
 import { withMemoryBeats } from "./memory-beats";
 import {
   previewMarkers,
   gridMarkerDraft,
   trackOverrides,
 } from "./anatomy-edits";
+import { GridToolbar } from "./grid-toolbar";
+import { useNewMarker } from "./new-marker";
 import { gridKey, reviews } from "./grid-review";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   clock,
   HZ,
@@ -34,12 +37,18 @@ import {
   type Snapshot,
 } from "./api";
 import { Icon } from "./icons";
-import { scaleTempo, cueShift, shiftGrid } from "./editor-time";
+import { cueShift, shiftGrid } from "./editor-time";
+import { editing } from "./app/shortcut";
+import { isPlace } from "./marker-spots";
+import { markers } from "./markers";
+import { displayKey } from "./music";
 import {
   EditorWave,
   EditorWindow,
+  deckNow,
   useCursor,
   type EditorProps,
+  type WaveEdit,
 } from "./editor-wave";
 
 const positions = [
@@ -59,9 +68,16 @@ type GridFields = {
 };
 type Fields = GridFields & { cue: string };
 
+const tabs = {
+  markers: "Markers",
+  grid: "Grid",
+  info: "Track info",
+} as const;
+type Tab = keyof typeof tabs;
+
 type TrackEditorProps = EditorProps & {
   tags: TagSource;
-  initialTab?: "info" | "grid";
+  initialTab?: Tab;
   updated: () => void;
   snapshot: Snapshot;
 };
@@ -395,86 +411,6 @@ function useTrackFields(song: Song, d: Deck) {
 
 export type TrackFields = ReturnType<typeof useTrackFields>;
 
-function GridToolbar({
-  edit,
-  busy,
-  pin,
-}: {
-  edit: TrackFields;
-  busy: boolean;
-  pin: () => void;
-}) {
-  const {
-    fields,
-    change,
-    nudge,
-    timing: { validTempo, validFrame, bpm },
-  } = edit;
-  const nudgeButton = (dir: -1 | 1) => {
-    const way = dir < 0 ? "earlier" : "later";
-    return (
-      <button
-        type="button"
-        data-id={"grid-" + way}
-        disabled={busy || !validTempo || !validFrame("grid")}
-        aria-label={"Move grid 5 ms " + way}
-        data-hint={"Move grid 5 ms " + way + " · Shift for 1 ms"}
-        onClick={(e) => nudge(dir * (e.shiftKey ? 1 : 5))}
-      >
-        {dir < 0 ? "−" : "+"}5
-      </button>
-    );
-  };
-  return (
-    <>
-      <div className="setDownbeat">
-        <button type="button" data-id="pin-grid" disabled={busy} onClick={pin}>
-          <Icon name="grid" />
-          Downbeat here
-        </button>
-        {nudgeButton(-1)}
-        <span className="gridShift" role="status">
-          {fields.shift?.ms ?? 0} ms
-        </span>
-        {nudgeButton(1)}
-      </div>
-      <div className="tempoScale">
-        <span>BPM</span>
-        <input
-          form="editor-form"
-          name="bpm"
-          type="number"
-          step="any"
-          min="30"
-          max="360"
-          required
-          aria-label="Tempo in BPM"
-          value={fields.bpm}
-          onChange={(e) => change("bpm", e.target.value)}
-        />
-        {([0.5, 2] as const).map((factor) => {
-          const next = scaleTempo(bpm, factor);
-          return (
-            <button
-              key={factor}
-              type="button"
-              aria-label={factor === 2 ? "Double BPM" : "Halve BPM"}
-              data-hint={
-                next === undefined
-                  ? "Tempo must stay between 30 and 360 BPM"
-                  : next + " BPM"
-              }
-              disabled={busy || next === undefined}
-              onClick={() => change("bpm", String(next))}
-            >
-              {factor === 2 ? "×2" : "½"}
-            </button>
-          );
-        })}
-      </div>
-    </>
-  );
-}
 function PreviewStatus({
   busy,
   preview,
@@ -538,22 +474,30 @@ function PreviewStatus({
 export function Edit({
   i,
   song,
-  d,
+  d: deck,
   close,
   updated,
   snapshot,
   library = false,
   tags,
-  initialTab,
+  initialTab = "markers",
 }: TrackEditorProps) {
-  const [details, showInfo] = useState(initialTab === "info");
+  // The editor is for the track. The deck's Cue can be a called memory cue.
+  const { cue } = song.marks;
+  const d = useMemo(
+    () => ({ ...deck, marks: { ...deck.marks, cue } }),
+    [deck, cue],
+  );
+  const [chosenTab, showTab] = useState<Tab>(initialTab);
+  const page = useRef<HTMLDivElement>(null);
   const info = useTrackInfo({
     ...tags,
     song,
     original: tags.originals.get(tags.bindings?.[song.id]?.id ?? song.id),
     next: close,
   });
-  const inInfo = details && info.available && !song.remote;
+  const hasInfo = info.available && !song.remote;
+  const tab = chosenTab === "info" && !hasInfo ? "markers" : chosenTab;
   const initialCue = useInitialCue(i, d, library);
   const session = useMarkerSession(initialCue?.key);
   const { selection, select } = session;
@@ -564,21 +508,13 @@ export function Edit({
     i,
     snapshot,
     d.marks.bpm,
-    location.move,
+    // An open marker holds the line while others are heard.
+    (at) => {
+      if (!selection) location.move(at);
+    },
     location.at,
     library ? d : undefined,
   );
-  const cursor = {
-    ...location,
-    move: (at: number, end?: number | null) => {
-      audition.cancel();
-      return location.move(at, end);
-    },
-    follow: () => {
-      audition.cancel();
-      location.follow();
-    },
-  };
   const edit = useTrackFields(song, d);
   const {
     fields,
@@ -593,7 +529,59 @@ export function Edit({
     timing,
   } = edit;
   const { marks, beat, validTempo, saveWarning } = timing;
-  const dirty = gridDirty || info.dirty;
+  const beats = !d.no_tempo || validTempo;
+  const marker = useNewMarker({
+    i,
+    d,
+    library,
+    marks,
+    beats,
+    heard: audition.heard,
+    location,
+    session,
+    page,
+  });
+  const cursor = {
+    ...location,
+    move: (at: number, end?: number | null) => {
+      audition.cancel();
+      return location.move(at, end);
+    },
+    follow: () => {
+      audition.cancel();
+      if (marker.adding) return location.move(library ? d.pos : deckNow(i, d));
+      select(undefined);
+      location.follow();
+    },
+  };
+  const readOnly = "roomGrid" in song || !!song.remote;
+  const held = markers(song).find((m) => "cue:" + m.key === selection);
+  const waveEdit: WaveEdit | undefined =
+    tab !== "markers" || readOnly
+      ? undefined
+      : {
+          adding: marker.adding,
+          end: held && (!held.imported || isPlace(held)) ? held.end : null,
+          place: () => select("new"),
+          leave: () => {
+            if (!marker.adding) select(undefined);
+          },
+          drop: (...pull) => session.actions.current?.drop(...pull),
+          done: marker.focus,
+        };
+  useWindowKeys(page, (e) => {
+    if (tab !== "markers" || editing(e.target)) return;
+    const key = e.key.toLowerCase();
+    if (key === "escape" && selection) marker.done();
+    else if (key === "z" && (e.ctrlKey || e.metaKey) && !e.shiftKey)
+      session.actions.current?.undo();
+    else if (key === "m" && !e.ctrlKey && !e.metaKey && !readOnly) {
+      if (!e.repeat) marker.place(e.altKey);
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  const { suggestion } = useGridReview(song, d, fields, marks, beforePreview);
   const { restoring, adjusted } = edit.links;
   const [review, ask] = useState(false);
   const plan = planMarkers(song, d, timing, resnap);
@@ -625,6 +613,7 @@ export function Edit({
       ...(applySnap && markerFields),
       gridSet: fields.gridSet || !!beforePreview,
       tempoSet: fields.bpm !== initial.bpm,
+      cueSet: fields.cue !== initial.cue,
     });
     report?.(() =>
       gridReport(
@@ -664,9 +653,8 @@ export function Edit({
 
   async function save(mode?: "align" | "keep") {
     if (busy || info.busy || awaiting) return;
-    if (info.keyError) return;
     if (info.dirty && !info.valid) {
-      showInfo(true);
+      showTab("info");
       return warn("Check the track title, artist and genres.");
     }
     const warning = saveWarning();
@@ -680,29 +668,31 @@ export function Edit({
   function trackHeading() {
     return (
       <>
-        {info.available && !song.remote ? (
-          <div role="group" className="tabs" aria-label="Track editor">
-            <button
-              type="button"
-              data-id="editor-grid"
-              aria-pressed={!inInfo}
-              onClick={() => showInfo(false)}
-            >
-              Grid & cues
-            </button>
-            <button
-              type="button"
-              data-id="editor-info"
-              aria-pressed={!!inInfo}
-              onClick={() => showInfo(true)}
-            >
-              Track info
-            </button>
-          </div>
-        ) : (
-          <h2 tabIndex={-1}>Grid & cues</h2>
-        )}
-        {!inInfo && <TrackDetails edit={info} />}
+        <div role="group" className="tabs" aria-label="Track editor">
+          {(Object.keys(tabs) as Tab[]).map(
+            (key) =>
+              (key !== "info" || hasInfo) && (
+                <button
+                  key={key}
+                  type="button"
+                  data-id={"editor-" + key}
+                  aria-pressed={tab === key}
+                  data-review={(key === "grid" && !!suggestion) || undefined}
+                  onClick={() => {
+                    showTab(key);
+                    select(undefined);
+                  }}
+                >
+                  {tabs[key]}
+                </button>
+              ),
+          )}
+        </div>
+        <div className="editorTrack">
+          <strong>{song.title}</strong>
+          <span>{song.artist}</span>
+        </div>
+        {song.key && <b className="editorKey">{displayKey(song.key)}</b>}
       </>
     );
   }
@@ -767,10 +757,6 @@ export function Edit({
               </div>
             ))}
           </div>
-          <div className="editorAudition">
-            {audition.route}
-            {audition.previewButton}
-          </div>
         </div>
         <div className="gridChanges">
           <LinkedTiming
@@ -797,11 +783,6 @@ export function Edit({
             />
           )}
         </div>
-        {(info.keyError || error) && (
-          <div role="alert" className="bad">
-            {info.keyError || error}
-          </div>
-        )}
       </form>
     );
   }
@@ -812,7 +793,7 @@ export function Edit({
         i={i}
         d={d}
         song={editorSong}
-        close={dirty ? () => cursor.follow() : close}
+        close={gridDirty || info.dirty ? () => cursor.follow() : close}
         cursor={cursor}
         samples={snapshot.room?.group?.samples ?? snapshot.samples ?? []}
         {...session}
@@ -821,10 +802,18 @@ export function Edit({
         previewSource={(source) => {
           edit.previewSource(source);
           select(undefined);
+          showTab("grid");
           const at = source.grid ?? source.cue;
           if (at != null) cursor.move(at);
         }}
-        previewGrid={previewingGrid ? { rows: shown ?? [], beat } : undefined}
+        previewGrid={
+          previewingGrid
+            ? { rows: shown ?? [], beat, grid: marks.grid }
+            : undefined
+        }
+        here={marker.here}
+        markHere={marker.place}
+        done={marker.done}
         listenButton={audition.listenButton}
         onChanged={updated}
       />
@@ -833,16 +822,24 @@ export function Edit({
   function gridActions() {
     return (
       <div className="editorActions">
+        {error && (
+          <div role="alert" className="bad">
+            {error}
+          </div>
+        )}
         <small className="grow editorHint">
-          <kbd>Alt</kbd> + click for exact placement
+          {tab === "grid" && (
+            <>
+              <kbd>Alt</kbd> + click for exact placement
+            </>
+          )}
         </small>
         <button
           type="button"
           className="bare"
-          disabled={!dirty || busy}
+          disabled={!gridDirty || busy}
           onClick={() => {
             edit.reset();
-            info.reset();
             select(undefined);
             cursor.follow();
           }}
@@ -852,11 +849,13 @@ export function Edit({
         </button>
         <button
           className="primary"
-          form="editor-form"
           data-id="saveEdit"
-          disabled={busy || awaiting || !!info.keyError}
+          disabled={busy || awaiting}
+          {...(tab === "grid"
+            ? { form: "editor-form" }
+            : { onClick: () => void save() })}
         >
-          Save grid & cues
+          Save grid
         </button>
       </div>
     );
@@ -864,54 +863,59 @@ export function Edit({
 
   return (
     <EditorWindow
-      title={inInfo ? "Track info" : "Grid & cues"}
+      title={tabs[tab]}
       i={i}
       library={library}
       track={trackHeading()}
       close={close}
     >
-      <div className="editorWorkspace">
+      <div className="editorWorkspace windowPage" ref={page} data-tab={tab}>
         <EditorWave
+          hidden={tab === "info"}
+          edit={waveEdit}
           library={library}
           i={i}
           d={d}
           song={editorSong}
           anatomy={shown}
           marks={marks}
-          beats={!d.no_tempo || validTempo}
+          beats={beats}
           cursor={cursor}
           previewAt={audition.position}
-          selectMarker={(key) => {
-            select(key);
-            filterBy("All");
-          }}
+          selectMarker={tab === "markers" ? select : undefined}
           selectedMarker={selection}
-          openMenu={inInfo ? undefined : session.menuAt}
+          openMenu={tab === "markers" ? session.menuAt : undefined}
         >
-          {!inInfo && (
-            <GridToolbar
-              edit={edit}
-              busy={busy}
-              pin={() => {
-                edit.setDownbeat(cursor.at);
-                cursor.move(cursor.at);
-              }}
-            />
-          )}
+          {audition.previewButton}
+          {audition.route}
         </EditorWave>
-        {inInfo ? (
-          info.form({
-            submit: () => void save(),
-            busy: busy || awaiting,
-            gridDirty,
-            error,
-          })
-        ) : (
+        {tab === "markers" && markerPanel()}
+        {tab === "grid" && (
           <>
-            {gridForm()}
-            {markerPanel()}
-            {gridActions()}
+            <div className="markerBand">
+              <GridToolbar
+                edit={edit}
+                busy={busy}
+                pin={() => {
+                  edit.setDownbeat(cursor.at);
+                  cursor.move(cursor.at);
+                }}
+              />
+            </div>
+            <div className="editorScroll">{gridForm()}</div>
           </>
+        )}
+        {tab === "info" ? (
+          <div className="editorScroll">
+            {info.form({
+              submit: () => void save(),
+              busy: busy || awaiting,
+              gridDirty,
+              error,
+            })}
+          </div>
+        ) : (
+          (tab === "grid" || gridDirty) && gridActions()
         )}
       </div>
       {review && edit.links.canAlign && (

@@ -15,11 +15,13 @@ pub fn nearest_memory_beat(d: &Deck) -> u64 {
 }
 
 pub fn select_point(i: usize, d: &Deck, point: &Cue) -> Result<Change> {
+    // The length is not known before the track is there.
     ensure!(
-        point.at < d.length as u64
-            && point
-                .end
-                .is_none_or(|f| f > point.at && f <= d.length as u64),
+        !d.ready()
+            || point.at < d.length as u64
+                && point
+                    .end
+                    .is_none_or(|f| f > point.at && f <= d.length as u64),
         "Cue is outside this exact edit"
     );
     let mut change = Change::new(
@@ -34,6 +36,18 @@ pub fn select_point(i: usize, d: &Deck, point: &Cue) -> Result<Change> {
     .on(d);
     change.loop_end = point.end;
     Ok(change)
+}
+
+/// A called memory cue is also the place Cue returns to, until the track is
+/// loaded again. See `Core::submit_control`.
+pub(super) fn called(d: &Deck, jump: Change) -> Change {
+    Change {
+        marks: Some(Marks {
+            cue: jump.value,
+            ..d.marks
+        }),
+        ..jump
+    }
 }
 
 /// The cue on a pad: the track's own first, then an imported one not hidden.
@@ -94,6 +108,7 @@ pub fn hot_pad(
         }));
     }
     ensure!(!shift, "No cue saved here");
+    ensure!(d.ready(), "Wait for the selected edit to be ready");
     ensure!(
         d.pos.round() < d.length as f64,
         "Choose a point inside the track"
@@ -126,5 +141,10 @@ pub fn cue_jump<'a>(
         .and_then(|n| n.cues.iter().find(|c| c.key == key))
         .or_else(|| imported.find(|c| c.key == key))
         .context("Cue not found")?;
-    select_point(i, d, cue)
+    let jump = select_point(i, d, cue)?;
+    Ok(if cue.is_memory() {
+        called(d, jump)
+    } else {
+        jump
+    })
 }

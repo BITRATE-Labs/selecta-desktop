@@ -5,7 +5,10 @@ const closed = 0.01;
 // A fader this low is not an attempt to be heard.
 const raised = 0.1;
 /** How long a deck must stay silent before it says so. Quick cuts are shorter. */
-export const silenceDelay = 2000;
+const silenceDelay = 2000;
+/** The same while nothing at all is heard. A cut of two beats at 174 BPM is
+ * shorter. A deck that starts into the silence says so at once. */
+const cutDelay = 700;
 
 export type Silence = {
   by: "trim" | "cross" | "master";
@@ -18,7 +21,7 @@ export const crossGain = (cross: number, assign: Deck["assign"]) =>
   1 + Math.min(cross * assign, 0);
 
 // A line or phono input reaches the mix whatever its deck is doing.
-const heard = (b: Board, d: Deck, line: boolean, floor = closed) =>
+export const heard = (b: Board, d: Deck, line: boolean, floor = closed) =>
   (line || (d.playing && !d.holding)) &&
   d.trim > floor &&
   d.fader * crossGain(b.cross, d.assign) > floor &&
@@ -39,6 +42,18 @@ export function onMaster(
     d.parts !== 0 &&
     heard(b, d, false, floor) &&
     !line(side as Side)
+  );
+}
+
+/** Whether this deck is all the room hears, or will be once it plays. */
+export function onlySound(b: Board, side: Side, line: (i: Side) => boolean) {
+  const decks = b.decks.map((d, i) =>
+    i === side ? { ...d, playing: true, holding: false } : d,
+  );
+  return decks.every((d, i) =>
+    i === side
+      ? onMaster({ ...b, decks }, i, line)
+      : !heard(b, d, line(i as Side)),
   );
 }
 
@@ -75,4 +90,50 @@ export function silence(
   if (cued && !alone) return;
   if (crossGain(b.cross, d.assign) <= closed) return { by: "cross", alone };
   if (b.master <= closed) return { by: "master", alone };
+}
+
+export type SilenceWatch = {
+  /** When the master went quiet. Unset while anything is heard. */
+  quiet?: number;
+  /** The cause, since when, and from when until when the deck names it. */
+  muted?: Silence & { since: number; from: number; until: number };
+};
+
+/**
+ * Follow one deck: pass in the last answer, get the next. While nothing is
+ * heard, a notice that is on stays for a short pause. Playing again cannot
+ * help, and hiding it would hide the cause.
+ */
+export function watchSilence(
+  was: SilenceWatch,
+  b: Board,
+  i: number,
+  cued: boolean,
+  line: (i: Side) => boolean,
+  now: number,
+): SilenceWatch {
+  const quiet = b.decks.some((x, n) => heard(b, x, line(n as Side)))
+    ? undefined
+    : (was.quiet ?? now);
+  const old = was.muted;
+  const found = silence(b, i, cued, line);
+  if (found) {
+    const same = old?.by === found.by && old.until === Infinity;
+    const since = same ? old.since : now;
+    let from = since + silenceDelay;
+    if (quiet != null) from = Math.min(from, Math.max(since, quiet + cutDelay));
+    // One that is on stays on when other music starts.
+    if (same && old.from <= now) from = old.from;
+    return { quiet, muted: { ...found, since, from, until: Infinity } };
+  }
+  if (quiet == null || !old || now < old.from || now >= old.until)
+    return { quiet };
+  const decks = b.decks.map((d, n) => (n === i ? { ...d, playing: true } : d));
+  if (
+    b.decks[i].playing ||
+    silence({ ...b, decks }, i, cued, line)?.by !== old.by
+  )
+    return { quiet };
+  const until = Math.min(old.until, now + silenceDelay);
+  return { quiet, muted: { ...old, alone: true, until } };
 }

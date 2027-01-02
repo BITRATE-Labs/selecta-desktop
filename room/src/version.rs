@@ -33,6 +33,10 @@ pub const ROOM: Network = Network {
     // deleted, sends pings, and takes strokes of 384 points
     // with the time from each point to the next. A load or a
     // start can raise a closed fader while nobody else plays.
+    // The clock asks a listener's app for a handle before a request to play
+    // waits, and refuses for good whom the owner chose. Tempo reset glides
+    // back, takes the deck off Sync and holds it there.
+    // A wheel move says how long it lasts, and a record held by hand fades.
     minor: 26,
     min_minor: 26,
 };

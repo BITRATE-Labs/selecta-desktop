@@ -168,6 +168,7 @@ export async function deckTools(
     }
   }
   await click("edit3");
+  await click("editor-grid");
   const start = find('input[name="grid"]') as HTMLInputElement;
   Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
@@ -443,7 +444,7 @@ export async function deckTools(
   );
   await until(
     "default gain recovery",
-    (s) => s.view.board.output?.response?.recovery_db_s === 2,
+    (s) => s.view.board.output?.response?.recovery_db_s === 0.5,
   );
   const bus = (await snap()).view.board.output;
   if (!bus?.multiband) await click("bus-split");
@@ -454,9 +455,9 @@ export async function deckTools(
   );
   await wait(
     () =>
-      (document
-        .querySelector<SVGPathElement>(".spectrumCurve path[stroke]")
-        ?.getBBox().y ?? 100) < 95,
+      !!document.querySelector(
+        '.spectrumCurve i[data-hint]:not([data-hint*="−∞"])',
+      ),
     "live spectrum",
   );
   for (const [control, value] of Object.entries({
@@ -577,8 +578,7 @@ export async function deckTools(
   await click("text-done");
   await screen(1920, 1080, 1.25);
   await click("viewPrefs");
-  for (const toggle of ["quantize", "loop", "jump"])
-    await click("pref-" + toggle);
+  for (const toggle of ["loop", "jump"]) await click("pref-" + toggle);
   await click("doneView");
   await measure("expanded");
   for (const i of [0, 1, 2, 3] as const) await live(i, "fader", 0);

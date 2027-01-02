@@ -13,6 +13,7 @@ impl Board {
                 // A promoted follower keeps the master's effective tempo.
                 // At Wide a validated 30..360 BPM edit can run at 0..720.
                 d.held_bpm.is_none_or(|bpm| (0.0..=720.).contains(&bpm))
+                    && d.returning <= tempo::RETURN
                     && (-2..=2).contains(&d.doubling)
                     && (1.0..=100.).contains(&d.range)
                     && (-100.0..=100.).contains(&d.pitch),

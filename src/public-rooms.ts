@@ -2,6 +2,7 @@ import { readActivity, type Activity } from "./chat-activity";
 import { deckLimits, type RoomAllocation } from "./room-deck-policy";
 import { contacts } from "./room-social-session";
 import { myRoomTheme } from "./theme-session";
+import { followNevers } from "./room-nevers";
 import { displayName, followIdentity, rememberColor } from "./room-identity";
 import { bytes } from "./room-colors";
 import type { Hex } from "./color-value";
@@ -60,8 +61,9 @@ export const setAutoApprove = (enabled: boolean) =>
   manage({ action: "auto_approve", enabled });
 export const setSettings = (requests: boolean, reactions: boolean) =>
   manage({ action: "settings", requests, reactions });
-export const respond = (target: string, accept: boolean) =>
-  manage({ action: "answer", target, accept });
+export const respond = (target: string, accept: boolean, never = false) =>
+  manage({ action: "answer", target, accept, never });
+export const forgive = (id: string) => manage({ action: "forgive", id });
 export const setAnnotations = (enabled: boolean) =>
   manage({ action: "annotations", enabled });
 export const sendReaction = (kind: string, deck?: DeckTarget) =>
@@ -188,6 +190,7 @@ function startRoom(next: Feed) {
 // Call with every snapshot's room.
 export function roomSnapshot(r: Room | undefined, decks: Deck[]) {
   followIdentity(r, publishColor);
+  followNevers(r, (list) => void manage({ action: "nevers", list }));
   const { feed: next, bubbles: shown } = readRoom(feed, r, decks, (p) =>
     displayName(p, r?.group?.people),
   );
@@ -230,8 +233,12 @@ export function runWish() {
 
 export function request() {
   askedAt = Date.now();
-  patch({ ask: "pending" });
+  patch({ ask: "pending", withdrawn: false });
   return manage({ action: "request" });
+}
+export function withdraw() {
+  patch({ ask: "idle", withdrawn: true });
+  return manage({ action: "withdraw" });
 }
 // Anonymous listeners choose a name, rejoin with it, then do what they asked.
 export async function named(name: string, then: () => void) {

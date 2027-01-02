@@ -33,11 +33,13 @@ import {
 } from "./visible-audio";
 import { useTextScale } from "./display";
 import { cueColor, cueText } from "./cue-art";
+import { CueSign } from "./cue-style";
 import { paintStacks, roles, stackMarks, type Mark } from "./indicators";
 import { phraseSymbols } from "./phrase-symbol";
-import { flagsOf } from "./wave-overlay";
+import { headOf } from "./wave-overlay";
 import { sections as trackSections } from "./anatomy";
 import { Icon } from "./icons";
+import { Stepper } from "./marker-controls";
 import { Pop } from "./widgets";
 import { watchBins } from "./waves";
 import { drawWave } from "./wave-painter";
@@ -54,7 +56,6 @@ import { atScreen, now } from "./transport-view";
 import "./editor.css";
 import {
   waveSections,
-  dropStarts,
   waveNotes,
   sectionHint,
   type WaveNote,
@@ -82,12 +83,15 @@ export function EditorWindow({
 }) {
   return (
     <Pop
-      scrollBody
+      page
       dismissal="explicit"
       title={library ? title : "Deck " + letter(i) + " · " + title}
       close={close}
       heading={
         <div className={"editorHeading " + cssSide(i)}>
+          <button className="bare" data-id="editor-back" onClick={close}>
+            ‹ Back to mix
+          </button>
           {!library && <b aria-label={"Deck " + letter(i)}>{letter(i)}</b>}
           {track}
         </div>
@@ -120,6 +124,28 @@ export function useCursor(d: Deck, initial?: number, library = false) {
 
 type Cursor = ReturnType<typeof useCursor>;
 
+/** The next beat in this direction, or so many milliseconds. */
+export function stepFrom(
+  at: number,
+  { grid, bpm }: Pick<Marks, "grid" | "bpm">,
+  length: number,
+  count: number,
+  fine = false,
+) {
+  return fine
+    ? atFrame(at + (count * HZ) / 1000, length)
+    : stepBeat(at, grid, (HZ * 60) / bpm, length, count);
+}
+
+/** Where the deck is on the screen at this moment. */
+export function deckNow(
+  side: Side,
+  { id, rev, length, pos }: Pick<Deck, "id" | "rev" | "length" | "pos">,
+) {
+  const at = { side, id, rev, length, pos, fixed: false };
+  return atScreen(current(), at, now());
+}
+
 // Snapshots arrive about 30 times a second with uneven spacing. While the
 // editor follows the deck, read the audio clock on every display frame like
 // the deck waveforms do. A stopped deck returns the same frame and no render.
@@ -135,13 +161,7 @@ function usePlayhead(i: Side, d: Deck, on: boolean) {
     if (!on) return;
     let frame = 0;
     const tick = () => {
-      show(
-        atScreen(
-          current(),
-          { side: i, id, rev, length, pos: fallback.current, fixed: false },
-          now(),
-        ),
-      );
+      show(deckNow(i, { id, rev, length, pos: fallback.current }));
       frame = requestAnimationFrame(tick);
     };
     tick();
@@ -254,13 +274,13 @@ function Plot({
         const bar = n % 4 === 0;
         ctx.fillStyle = bar ? "#eeeffa" : "#8e9db4";
         ctx.globalAlpha = bar ? 0.45 : 0.18;
-        ctx.fillRect(x, 0, 1, h);
+        ctx.fillRect(x, inset, 1, h - inset);
         ctx.globalAlpha = 1;
         const tick = bar ? 8 : 4;
-        ctx.fillRect(x, 0, 1, tick);
+        ctx.fillRect(x, inset, 1, tick);
         ctx.fillRect(x, h - tick, 1, tick);
         if (bar && n >= -4 * priorBars && (beat * w) / span > 13 * text)
-          ctx.fillText(String(priorBars + n / 4 + 1), x + 5, h - 4);
+          ctx.fillText(String(priorBars + n / 4 + 1), x + 5, inset + 17);
       }
     }
     const observer = new ResizeObserver(paint);
@@ -270,6 +290,20 @@ function Plot({
   }, [raw, start, span, length, overview, grid, bpm, text, beats]);
   return <canvas ref={canvas} aria-hidden="true" />;
 }
+
+/** Markers can be placed and moved on the waveform. Without this a click only
+ * moves the line. */
+export type WaveEdit = {
+  adding: boolean;
+  /** The end of the selected loop. */
+  end?: number | null;
+  place: () => void;
+  /** The line steps away from a marker. */
+  leave: () => void;
+  drop: (key: string, from: number, to: number) => void;
+  /** The pointer let go. */
+  done: () => void;
+};
 
 type Section = ReturnType<typeof waveSections>[number];
 
@@ -297,11 +331,7 @@ function Standing({
         at,
         role,
         ink: note && cueColor(note.art.ink),
-        flags: note
-          ? flagsOf(note, overview)
-          : role === "first"
-            ? "top"
-            : undefined,
+        head: note && headOf(note, overview),
       });
     }
     for (const p of sections) {
@@ -357,8 +387,12 @@ export function EditorWave({
   selectedMarker,
   previewAt,
   beats,
+  edit,
+  hidden,
   children,
 }: Pick<EditorProps, "i" | "d" | "song" | "library"> & {
+  edit?: WaveEdit;
+  hidden?: boolean;
   anatomy?: PhraseMarker[];
   previewAt?: number | null;
   /** Whether `marks` holds a tempo to draw. */
@@ -374,7 +408,13 @@ export function EditorWave({
   const [error, warn] = useState("");
   const plot = useRef<HTMLDivElement>(null);
   const strips = useRef<(HTMLDivElement | null)[]>([]);
-  const grab = useRef({ x: 0, moved: false });
+  const grab = useRef<{
+    x: number;
+    moved: boolean;
+    key?: string;
+    from: number;
+  }>({ x: 0, moved: false, from: 0 });
+  const [drag, carry] = useState<{ key: string; from: number; at: number }>();
   const { length, id } = d;
   const { move } = cursor;
   const head = usePlayhead(i, d, cursor.following);
@@ -400,46 +440,30 @@ export function EditorWave({
     return waveSections(rows, true, true, trackSections(rows, length, beat));
   }, [anatomy, length, beat]);
   const notes = useMemo(
-    () =>
-      waveNotes(
-        song,
-        box.width,
-        box.height,
-        span,
-        false,
-        undefined,
-        dropStarts(labels),
-      ),
-    [song, box, span, labels],
+    () => waveNotes(song, box.width, box.height, span),
+    [song, box, span],
   );
   const points = useMemo(
     () => pins(notes, marks.grid, marks.cue),
     [notes, marks.grid, marks.cue],
   );
-  const sections = useMemo(() => {
-    const x = (frame: number) => (frame * box.width) / span;
-    let next = 0;
-    return labels.map((p, index) => {
-      const left = x(p.at);
-      while (notes[next] && x(notes[next].at) + notes[next].width + 6 < left)
-        next++;
-      // A phrase label gives way to any nearby marker, even just off screen.
-      const room =
-        Math.min(
-          x(notes[next]?.at ?? Infinity),
-          x(labels[index + 1]?.at ?? Infinity),
-        ) - left;
-      return { ...p, fit: room > 100 };
-    });
-  }, [labels, notes, span, box]);
+  const sections = useMemo(
+    () =>
+      labels.map((p, index) => {
+        const next = labels[index + 1]?.at ?? Infinity;
+        return { ...p, fit: ((next - p.at) * box.width) / span > 100 };
+      }),
+    [labels, span, box],
+  );
   useEffect(() => {
     if (length)
       return watchBins(id, setRaw, () => warn("Waveform unavailable"));
   }, [id, length]);
-  const step = (n: number, fine = false) =>
-    move(
-      fine ? at + (n * HZ) / 1000 : stepBeat(at, marks.grid, beat, length, n),
-    );
+  const step = (n: number, fine = false) => {
+    edit?.leave();
+    move(stepFrom(at, marks, length, n, fine));
+  };
+  const line = drag?.at ?? at;
   function key(e: KeyboardEvent) {
     switch (e.key) {
       case "ArrowLeft":
@@ -505,13 +529,18 @@ export function EditorWave({
       );
     }
     // Zoomed in, a click this far from any beat was meant for its own place.
-    const place = (e: PointerEvent, frame = frameAt(e).frame) => {
-      const reach = e.altKey ? -1 : 24 * frameAt(e).perPixel;
-      move(cursorFrame(frame, marks.grid, beat, length, reach));
+    const spot = (e: PointerEvent, frame = frameAt(e).frame) => {
+      const reach = e.altKey
+        ? -1
+        : Math.max(24 * frameAt(e).perPixel, span / 48);
+      return cursorFrame(frame, marks.grid, beat, length, reach);
     };
     function press(e: PointerEvent, frame?: number) {
       const marker = hit(e);
-      if (marker == null) return place(e, frame);
+      if (marker == null) {
+        edit?.place();
+        return move(spot(e, frame));
+      }
       const pin = document
         .elementFromPoint(e.clientX, e.clientY)
         ?.closest<HTMLElement>("[data-pin]");
@@ -525,6 +554,9 @@ export function EditorWave({
         (note && "cue:" + note.key) ||
         (phrase && "phrase:" + phrase.at);
       if (key) selectMarker?.(key);
+      else edit?.place();
+      if (edit && !overview) grab.current.key = key;
+      grab.current.from = marker;
       move(marker, key?.startsWith("cue:") ? note?.end : undefined);
     }
     return (
@@ -578,19 +610,25 @@ export function EditorWave({
           }
           e.currentTarget.focus({ preventScroll: true });
           e.currentTarget.setPointerCapture(e.pointerId);
-          grab.current = { x: e.clientX, moved: false };
+          grab.current = { x: e.clientX, moved: false, from: 0 };
           press(e);
         }}
         onPointerMove={(e) => {
-          const { x, moved } = grab.current;
+          const { x, moved, key, from } = grab.current;
           if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
             if (!e.buttons)
               e.currentTarget.toggleAttribute("data-hit", hit(e) != null);
           } else if (moved || Math.abs(e.clientX - x) >= 4) {
             grab.current.moved = true;
-            place(e);
+            if (key) carry({ key, from, at: spot(e) });
+            else move(spot(e));
           }
         }}
+        onPointerUp={() => {
+          if (drag) edit?.drop(drag.key, drag.from, drag.at);
+          edit?.done();
+        }}
+        onLostPointerCapture={() => carry(undefined)}
       >
         {inView(previewAt) && (
           <span
@@ -622,7 +660,7 @@ export function EditorWave({
           range={range}
           points={points}
           sections={sections}
-          needle={cursor.following ? undefined : at}
+          needle={cursor.following ? undefined : line}
           overview={overview}
         />
         {points.map((pin, index) => {
@@ -659,7 +697,7 @@ export function EditorWave({
                       color: cueText(note.art.ink),
                     }}
                   >
-                    <Icon name={note.art.icon} size={15} />
+                    <CueSign art={note.art} text={note.sign} />
                     {note.name}
                   </i>
                   {note.note}
@@ -698,11 +736,22 @@ export function EditorWave({
             )}
           </Fragment>
         ))}
-        {!cursor.following && !outside(range, at) && (
+        {!overview && edit?.end != null && inView(edit.end) && (
+          <span
+            className="editorLoopEnd"
+            data-pin={edit.end}
+            data-marker={selectedMarker}
+            style={{ left: x(edit.end) }}
+          />
+        )}
+        {!cursor.following && !outside(range, line) && (
           <span
             className="editorNeedle"
-            style={{ left: `clamp(1px, ${x(at)}, 100% - 1px)` }}
-          />
+            data-new={(edit && (edit.adding || !!drag)) || undefined}
+            style={{ left: `clamp(1px, ${x(line)}, 100% - 1px)` }}
+          >
+            {!overview && <b>{clock(line, true)}</b>}
+          </span>
         )}
         {!library && length > 0 && head >= start && head <= start + span && (
           <span
@@ -722,25 +771,7 @@ export function EditorWave({
     );
   }
   return (
-    <div className="editorWave">
-      <div ref={plot}>
-        {strip(true, { start: 0, span: Math.max(length, 1) })}
-        <div className="editorFocus">
-          {strip(false, view)}
-          {away && !cursor.following && (
-            <button
-              type="button"
-              className="findSelection"
-              data-id="find-selection"
-              data-side={away}
-              data-hint={"Return to " + clock(at)}
-              onClick={findSelection}
-            >
-              <Icon name="arrow" reverse={away === "left"} /> Find selection
-            </button>
-          )}
-        </div>
-      </div>
+    <div className="editorWave" hidden={hidden}>
       <div className="editorRail">
         {children}
         <div className="zoomGrid">
@@ -764,31 +795,34 @@ export function EditorWave({
             <Icon name="plus" />
           </button>
         </div>
-        <div className="stepGrid">
-          {([-1, 1] as const).map((direction) => (
-            <button
-              key={direction}
-              type="button"
-              aria-label={direction < 0 ? "Previous beat" : "Next beat"}
-              data-hint={
-                (direction < 0 ? "Previous" : "Next") +
-                " beat · Shift for a bar · Ctrl for 1 ms"
-              }
-              onClick={(e) => step(direction * (e.shiftKey ? 4 : 1), e.ctrlKey)}
-            >
-              <Icon name="arrow" reverse={direction < 0} />
-            </button>
-          ))}
-          <time data-id="editor-position">{clock(at, true)}</time>
-        </div>
+        <Stepper at={at} step={step} id="editor-position" />
         <button
           type="button"
+          data-id="find-playhead"
           aria-pressed={library ? undefined : cursor.following}
           onClick={cursor.follow}
         >
           <Icon name="center" />
           {library ? "Find start cue" : "Find playhead"}
         </button>
+      </div>
+      <div ref={plot}>
+        {strip(true, { start: 0, span: Math.max(length, 1) })}
+        <div className="editorFocus">
+          {strip(false, view)}
+          {away && !cursor.following && (
+            <button
+              type="button"
+              className="findSelection"
+              data-id="find-selection"
+              data-side={away}
+              data-hint={"Return to " + clock(at)}
+              onClick={findSelection}
+            >
+              <Icon name="arrow" reverse={away === "left"} /> Find selection
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

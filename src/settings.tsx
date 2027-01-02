@@ -264,7 +264,7 @@ export function Settings(props: SettingsProps) {
         </>
       }
     >
-      <div className="settingsPage">
+      <div className="settingsPage windowPage">
         <Navigation
           section={section}
           select={select}

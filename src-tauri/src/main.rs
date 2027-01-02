@@ -21,16 +21,20 @@ mod https;
 mod invite;
 mod midi;
 mod oauth;
+mod placement;
 mod profiles;
 mod protected;
 mod services;
 mod soundcloud;
+mod startup;
 mod startup_window;
 mod tray;
 mod updates;
 mod usage;
 mod voice_key;
 mod window_close;
+#[cfg(all(test, windows))]
+mod window_thread;
 use desk::Desk;
 use selecta_room::logs;
 use serde_json::Value;
@@ -98,7 +102,7 @@ async fn transport_view(
 
 /// One picture of the DJ's webcam from the window, as raw JPEG bytes.
 #[tauri::command]
-fn camera_frame(
+async fn camera_frame(
     state: tauri::State<'_, Arc<Desk>>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<(), String> {
@@ -142,10 +146,31 @@ async fn request(
     state: tauri::State<'_, Arc<Desk>>,
     req: Value,
     app: tauri::AppHandle,
+) -> Result<tauri::ipc::Response, String> {
+    let text = if req["cmd"] == "library" {
+        let desk = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || desk.library_text(&req))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("{e:#}"))?
+    } else {
+        answer(state, req, app).await?.to_string()
+    };
+    Ok(tauri::ipc::Response::new(text))
+}
+
+async fn answer(
+    state: tauri::State<'_, Arc<Desk>>,
+    req: Value,
+    app: tauri::AppHandle,
 ) -> Result<Value, String> {
     if req["cmd"] == "log" {
         if req["action"] == "frames" {
             state.window_frames(&req);
+            return Ok(Value::Null);
+        }
+        if req["action"] == "started" {
+            startup::page(&req);
             return Ok(Value::Null);
         }
         return logs::command(&req);
@@ -481,16 +506,18 @@ fn startup_root(
     Ok(Some((root, qa)))
 }
 
-fn report_startup_warning(desk: &Desk) {
+fn report_startup_warning(desk: &Desk, w: &tauri::WebviewWindow) {
     // A controller or library notice can replace the first in-app message.
     if desk.qa.is_empty()
         && let Some(text) = desk.take_warning().as_str().filter(|s| !s.is_empty())
     {
         logs::line(text);
-        rfd::MessageDialog::new()
+        // The desk goes on behind it.
+        let message = rfd::MessageDialog::new()
             .set_title("Selecta")
             .set_description(text)
-            .show();
+            .set_parent(w);
+        std::thread::spawn(move || message.show());
     }
 }
 
@@ -502,10 +529,18 @@ fn start_agent_handoff(desk: &Arc<Desk>) -> anyhow::Result<()> {
             while let Some(desk) = weak.upgrade() {
                 desk.agent_handoff();
                 desk.watch_recording();
+                desk.watch_packing();
                 drop(desk);
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
         })?;
+    // An exercise reads its recordings as they were written.
+    if desk.qa.is_empty() {
+        let weak = Arc::downgrade(desk);
+        std::thread::Builder::new()
+            .name("take-packer".into())
+            .spawn(move || desk::pack_recordings(weak))?;
+    }
     Ok(())
 }
 
@@ -555,12 +590,14 @@ fn launch(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     let exe = env::current_exe()?;
     let app_dir = exe.parent().unwrap().to_path_buf();
     let Some((root, qa)) = startup_root(&app_dir, args)? else {
+        startup::mark("passed on");
+        startup::report("launcher");
         return Ok(());
     };
+    startup::mark("checked");
     if tray::requested(args) {
         return tray::run(root, app_dir);
     }
-    let trial = !qa.is_empty() || candidate::active();
     let initial = invite::argument()?;
     let inbox = root.clone();
     // `--agent-access` sets the remembered agent level, also for a window
@@ -578,20 +615,10 @@ fn launch(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     else {
         return Ok(());
     };
+    startup::mark("claimed");
     flags::init(&root);
     let data = root.join("WebView");
     fs::create_dir_all(&data)?;
-    let desk = Desk::new(root, app_dir.clone(), qa)?;
-    report_startup_warning(&desk);
-    desk.agent_start(&launch_args)?;
-    if !trial {
-        tray::refresh_startup(&app_dir);
-        start_agent_handoff(&desk)?;
-    }
-    desk.start_music_index()?;
-    desk.start_bp_sync()?;
-    midi::Midi::start(&desk);
-    let ending = desk.clone();
     let program = app_dir.clone();
     let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
         caption::caption,
@@ -609,39 +636,95 @@ fn launch(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     let builder = builder.any_thread();
     let builder = builder
         .manage(profiles.clone())
-        .manage(desk)
         .invoke_handler(move |invoke| {
             // Beatport's sign-in page has a window too. Tauri already refuses
             // it for having no capability; this doesn't depend on that.
-            if invoke.message.webview_ref().label() != "main" {
+            let view = invoke.message.webview_ref();
+            if view.label() != "main" {
                 invoke.resolver.reject("Not available");
                 return true;
             }
+            wait_for_desk(view);
             commands(invoke)
         })
         .setup(move |app| {
-            let w = startup_window::open(app, data, initial)?;
-            let shown = w.clone();
-            let _ = app
-                .state::<Arc<Desk>>()
-                .on_transport
-                .set(Box::new(move |press| {
-                    let _ = shown.eval(format!(
-                        "window.dispatchEvent(new CustomEvent('desk-press',{{detail:{press}}}))"
-                    ));
-                }));
-            if !trial {
-                let closing = w.clone();
-                app.state::<Arc<Desk>>().on_quit(move || {
-                    let _ = closing.close();
+            startup::mark("app");
+            // Windows makes the window while the library is read.
+            let (handle, dir, scenario) = (app.handle().clone(), app_dir.clone(), qa.clone());
+            let top = root.clone();
+            let making = std::thread::Builder::new()
+                .name("desk".into())
+                .spawn(move || {
+                    let desk = Desk::new(top, dir, scenario)?;
+                    handle.manage(desk.clone());
+                    startup::mark("desk");
+                    anyhow::Ok(desk)
+                })?;
+            let w = startup_window::open(app, data, &root, &qa, initial)?;
+            startup::mark("window");
+            let ready = making
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("The desk stopped while it opened")))
+                .and_then(|desk| {
+                    startup_window::connect(&w, app, &desk)?;
+                    open_desk(&desk, &w, &app_dir, &launch_args, inbox)
                 });
-                invite::listen(w.clone(), inbox)?;
-                updates::started(&app_dir)?;
+            if let Err(e) = ready {
+                could_not_start(&e);
+                std::process::exit(1);
             }
             Ok(())
         });
     let app = builder.build(context())?;
-    window_close::run(app, ending, program, profiles, window_lock);
+    window_close::run(app, program, profiles, window_lock);
+    Ok(())
+}
+
+/// The page can ask before the library is read. Commands need the desk.
+fn wait_for_desk(view: &tauri::Webview) {
+    for _ in 0..2000 {
+        if view.try_state::<Arc<Desk>>().is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// What works beside the window for as long as it is open.
+fn open_desk(
+    desk: &Arc<Desk>,
+    w: &tauri::WebviewWindow,
+    app_dir: &Path,
+    launch_args: &[String],
+    inbox: PathBuf,
+) -> anyhow::Result<()> {
+    let trial = !desk.qa.is_empty() || candidate::active();
+    let shown = w.clone();
+    let _ = desk.on_transport.set(Box::new(move |press| {
+        let _ = shown.eval(format!(
+            "window.dispatchEvent(new CustomEvent('desk-press',{{detail:{press}}}))"
+        ));
+    }));
+    report_startup_warning(desk, w);
+    desk.agent_start(launch_args)?;
+    if desk.qa.is_empty() {
+        invite::listen(w.clone(), inbox)?;
+        placement::follow(w.clone(), desk.root.clone())?;
+    }
+    if !trial {
+        tray::refresh_startup(app_dir);
+        start_agent_handoff(desk)?;
+        let closing = w.clone();
+        desk.on_quit(move || {
+            let _ = closing.close();
+        });
+        updates::started(app_dir)?;
+    }
+    desk.start_music_index()?;
+    desk.start_bp_sync()?;
+    midi::Midi::start(desk);
+    #[cfg(all(test, windows))]
+    window_thread::drive(w);
     Ok(())
 }
 /// One copy of the embedded window assets, shared with the tray.
@@ -661,6 +744,21 @@ fn rehearse_desk_stream() {
         "look".into(),
     ])
     .unwrap();
+}
+
+/// A shortcut, the Start menu or a link while the window is open. An update
+/// that waits for the next start keeps waiting.
+fn hand_over(args: &[std::ffi::OsString]) -> anyhow::Result<bool> {
+    // A link that cannot be read is reported further on.
+    let (true, Ok(target), Ok(exe)) = (
+        args.len() == 1 || args[1] == "--invite",
+        invite::argument(),
+        env::current_exe(),
+    ) else {
+        return Ok(false);
+    };
+    let root = selecta_room::version::data_dir(exe.parent().unwrap());
+    invite::handed_over(&root, target.as_ref())
 }
 
 fn main() {
@@ -687,6 +785,17 @@ fn main() {
     let args: Vec<_> = env::args_os().collect();
     let tray = tray::requested(&args);
     let lab = args.get(1).is_some_and(|a| a == "--lab");
+    match hand_over(&args) {
+        Ok(false) => {}
+        Ok(true) => return,
+        Err(error) => {
+            rfd::MessageDialog::new()
+                .set_title("Selecta")
+                .set_description(format!("{error:#}"))
+                .show();
+            return;
+        }
+    }
     if flags::release() && !tray && !lab && !check_files() {
         return;
     }
@@ -699,19 +808,24 @@ fn main() {
         std::process::exit(1);
     }
     logs::start(tray);
+    startup::mark("log");
     if let Err(e) = launch(&args) {
-        let msg = format!("Could not start Selecta. {e:#}");
-        logs::line(&msg);
-        if let Some(folder) = env::args_os()
-            .nth(2)
-            .filter(|_| env::args_os().nth(1).is_some_and(|s| s == "--lab"))
-        {
-            let _ = fs::write(PathBuf::from(folder).join("launch-error.txt"), msg);
-        } else {
-            rfd::MessageDialog::new()
-                .set_title("Selecta")
-                .set_description(msg)
-                .show();
-        }
+        could_not_start(&e);
+    }
+}
+
+fn could_not_start(e: &anyhow::Error) {
+    let msg = format!("Could not start Selecta. {e:#}");
+    logs::line(&msg);
+    if let Some(folder) = env::args_os()
+        .nth(2)
+        .filter(|_| env::args_os().nth(1).is_some_and(|s| s == "--lab"))
+    {
+        let _ = fs::write(PathBuf::from(folder).join("launch-error.txt"), msg);
+    } else {
+        rfd::MessageDialog::new()
+            .set_title("Selecta")
+            .set_description(msg)
+            .show();
     }
 }

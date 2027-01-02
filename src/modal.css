@@ -60,7 +60,7 @@ dialog:has(> .popScroll) > .popHead {
 }
 
 /* Full-screen dialogs share the top edge with the window controls. */
-dialog[data-dismissal]:has(> .settingsPage) > .popHead,
+dialog[data-dismissal]:has(> .windowPage) > .popHead,
 dialog.mapDesk[data-dismissal] .mapTitle {
   padding-inline-end: calc(var(--window-tools, 0px) + 20px);
 }

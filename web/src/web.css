@@ -541,6 +541,9 @@ main.room {
     gap: 7px;
     border-radius: 7px;
   }
+  .openInApp {
+    margin-left: auto;
+  }
   .leave:hover,
   .request:hover {
     background: #263142;

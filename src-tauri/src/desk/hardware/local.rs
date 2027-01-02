@@ -10,9 +10,23 @@ impl Desk {
     /// Whether a jump from the controller would be heard now.
     pub(crate) fn on_air(&self) -> bool {
         let mode = self.mode.lock();
-        mode.session().is_ok_and(|s| {
-            self.audio.input_live() || s.status.lock().with_djs() || !silent(&s.live.lock())
-        })
+        mode.session().is_ok_and(|s| self.sounds(s))
+    }
+    fn sounds(&self, s: &Session) -> bool {
+        self.audio.input_live() || s.status.lock().with_djs() || !silent(&s.live.lock())
+    }
+    /// Whether a new session is still silent. None until it takes moves and
+    /// a room has said who is in it.
+    pub(crate) fn starts_quiet(&self) -> Option<bool> {
+        let mode = self.mode.try_lock()?;
+        let Ok(s) = mode.session() else {
+            return Some(false);
+        };
+        let settled = {
+            let status = s.status.lock();
+            status.online && (status.role == Actor::Solo || status.group.is_some())
+        };
+        settled.then(|| !self.sounds(s))
     }
     /// An audio switch nobody confirmed must not cut sound. `strict` also
     /// protects a recording the DJ started. An automatic one carries on
@@ -70,7 +84,7 @@ impl Desk {
             }
             _ => midi::board_axis(name, i, board),
         };
-        let held = d.held_bpm.filter(|_| name == "pitch");
+        let held = d.pickup_bpm().filter(|_| name == "pitch");
         let held = held.map(|bpm| ((bpm / d.marks.bpm - 1.) * 100. / d.range + 1.) / 2.);
         target.is_none_or(|target| self.midi.take_axis(port, g, target, held))
     }

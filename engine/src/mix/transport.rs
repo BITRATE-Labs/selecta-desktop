@@ -20,6 +20,9 @@ pub struct PointerTail {
     coast: u8,
 }
 
+/// A wheel move is spread over at least 25 ms and at most 400 ms.
+pub const GLIDE: u32 = 1200;
+pub const MAX_GLIDE: u32 = 19200;
 const LEASE: u32 = 4320;
 const SPIN_STEP: u32 = 240;
 const DEFAULT_SPIN_STEPS: u8 = 80;
@@ -86,7 +89,7 @@ impl Jog {
         !self.moving() && self.ghost.is_none()
     }
     pub(super) fn validate(self, len: usize) -> bool {
-        self.frames <= 4800
+        self.frames <= MAX_GLIDE
             && self.tail.is_none_or(|t| {
                 self.pointer
                     && self.touch
@@ -183,6 +186,10 @@ impl Deck {
             }
         } else {
             self.jog.touch = false;
+            // The record is free again. The rest of a slow turn cannot hold it.
+            if self.jog.scratch && self.jog.frames > GLIDE {
+                self.glide(self.jog.velocity * f64::from(self.jog.frames), GLIDE);
+            }
             if !self.jog.scratch && !self.jog.reverse && !self.looping() {
                 self.ghost_end();
             }
@@ -197,7 +204,7 @@ impl Deck {
             "Release the jog wheel first"
         );
         if !self.jog.pointer {
-            self.wheel(Op::Touch, 1., false)?;
+            self.wheel(Op::Touch, 1., 0)?;
             self.jog.pointer = true;
         }
         self.jog.scratch = true;
@@ -228,7 +235,7 @@ impl Deck {
         } else {
             (distance / frames).clamp(-7., 7.)
         };
-        self.wheel(Op::Scrub, speed, false)?;
+        self.wheel(Op::Scrub, speed, 0)?;
         // A large move in a whole-track view auditions the destination, not
         // all the intervening minutes. In detail, travel under the finger.
         if distant {
@@ -264,7 +271,7 @@ impl Deck {
             self.jog.pointer || !self.jog.moving(),
             "Release the jog wheel first"
         );
-        self.wheel(Op::Scrub, speed, false)?;
+        self.wheel(Op::Scrub, speed, 0)?;
         self.pos = at as f64;
         self.jog.frames = SPIN_STEP;
         self.jog.tail = Some(PointerTail {
@@ -274,7 +281,17 @@ impl Deck {
         });
         Ok(())
     }
-    fn turn_wheel(&mut self, x: f64, continuous: bool) {
+    /// Cover a distance at a constant speed of at most 16.
+    fn glide(&mut self, distance: f64, frames: u32) {
+        let distance = distance.clamp(-16. * 4800., 16. * 4800.);
+        let frames = (distance.abs() / 16.).ceil().max(f64::from(frames));
+        self.jog.velocity = distance / frames;
+        self.jog.frames = frames as u32;
+    }
+    /// A slow wheel reports far less often than the sound needs. `frames` lasts
+    /// until its next report, so that the record moves on between the two. The
+    /// distance left over goes into that report, and none of it is lost.
+    fn turn_wheel(&mut self, x: f64, frames: u32) {
         let scratch = !self.playing || self.jog.touch;
         if scratch {
             self.loop_out = 0.;
@@ -286,21 +303,15 @@ impl Deck {
         };
         self.jog.scratch = scratch;
         if scratch {
-            let distance = (tail + x).clamp(-16. * 4800., 16. * 4800.);
-            // Reports can arrive 15–20 ms apart, especially in a room.
-            // Cover 25 ms, carrying the unplayed distance into each pulse.
-            // Keep the original span for recordings made before this change.
-            let span = if continuous { 1200. } else { 480. };
-            let frames = (distance.abs() / 16.).ceil().max(span);
-            self.jog.velocity = distance / frames;
-            self.jog.frames = frames as u32;
+            self.glide(tail + x, frames);
         } else {
             // Rim bend cannot reverse, change pitch settings, or move the grid.
-            self.jog.frames = 2160;
-            self.jog.velocity = ((tail + x * 0.16) / 2160.).clamp(-0.35, 0.35);
+            let frames = frames.max(2160);
+            self.jog.frames = frames;
+            self.jog.velocity = ((tail + x * 0.16) / f64::from(frames)).clamp(-0.35, 0.35);
         }
     }
-    pub(super) fn wheel(&mut self, op: Op, x: f64, continuous: bool) -> Result<()> {
+    pub(super) fn wheel(&mut self, op: Op, x: f64, glide: u32) -> Result<()> {
         let at_rest = (!self.jog.moving()).then_some(self.pos);
         match op {
             Op::Slip => {
@@ -318,7 +329,7 @@ impl Deck {
                 if self.jog.reverse {
                     return Ok(());
                 }
-                self.turn_wheel(x, continuous);
+                self.turn_wheel(x, glide);
             }
             Op::LetGo => self.cancel_motion(),
             _ => bail!("Unknown wheel gesture"),

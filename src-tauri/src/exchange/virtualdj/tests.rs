@@ -190,9 +190,10 @@ fn sorted_list_keeps_repeats_missing_edits_and_nested_folders() -> Result<()> {
     assert_eq!(ids[0], id(&b.to_string_lossy()));
     assert_eq!(ids[1], id(&a.to_string_lossy()));
     assert_eq!(ids[0], ids[4]);
-    for key in &ids[2..4] {
+    // Neither can be played, but a private list has to say which file it means.
+    for (key, path) in ids[2..4].iter().zip([&missing, &a]) {
         assert!(!index.items[key].issue.is_empty());
-        assert!(!index.items[key].fields.contains_key("Location"));
+        assert_eq!(Path::new(&index.items[key].fields["Location"]), path);
     }
     assert_eq!(index.items[&ids[2]].fields["Artist"], "Outside");
     assert_eq!(index.items[&ids[2]].fields["AverageBpm"], "129");

@@ -1,11 +1,9 @@
 //! Membership decisions belong to the clock. A name is only a display label.
-use super::*;
+use super::{asking::COOLDOWN, *};
 #[cfg(test)]
 mod tests;
 
 const VOTING: u64 = 45 * RATE as u64;
-const COOLDOWN: u64 = 60 * RATE as u64;
-const MAX_ASKS: usize = 8;
 #[derive(Default)]
 pub(super) struct Membership {
     pub admission: Cookie,
@@ -211,37 +209,6 @@ impl Clock {
         }
         Ok(())
     }
-    fn request_to_play(&mut self, who: Actor, access: Access) -> Result<()> {
-        ensure!(access == Access::Listener, "You can already play");
-        ensure!(
-            !self.participants[&who].person.name.is_empty(),
-            "Add a name to ask to play"
-        );
-        ensure!(
-            self.settings.requests,
-            "Requests to play are off in this room"
-        );
-        ensure!(
-            !self.asks.contains(&who),
-            "Your request is waiting for the host"
-        );
-        ensure!(
-            self.cooldown.get(&who).is_none_or(|t| *t <= self.now),
-            "Please wait a minute before asking again"
-        );
-        ensure!(
-            self.asks.len() < MAX_ASKS,
-            "The host has several requests already. Try again later"
-        );
-        if self.settings.auto_approve {
-            self.accept_listener(who);
-        } else {
-            self.asks.push(who);
-            self.about(who, "{} asks to play.");
-        }
-        Ok(())
-    }
-
     pub(super) fn manage(&mut self, who: Actor, action: Manage) -> Result<()> {
         self.finish_poll();
         let access = self.access(who);
@@ -562,27 +529,21 @@ impl Clock {
                 self.settings.requests = requests;
                 self.settings.reactions = reactions;
                 if !requests {
-                    self.asks.clear();
+                    self.stop_asking();
                     self.settings.auto_approve = false;
                 }
                 self.roster_changed = true;
             }
             Manage::Request => self.request_to_play(who, access)?,
-            Manage::Answer { target, accept } => {
-                ensure!(
-                    matches!(access, Access::Owner | Access::Moderator),
-                    "Only the owner or a moderator can answer"
-                );
-                ensure!(self.asks.contains(&target), "That request has ended");
-                self.asks.retain(|a| *a != target);
-                if accept {
-                    self.accept_listener(target);
-                } else {
-                    self.cooldown.insert(target, self.now + COOLDOWN);
-                    self.notice(target, "The host can’t take requests right now");
-                    self.roster_changed = true;
-                }
-            }
+            Manage::Answer {
+                target,
+                accept,
+                never,
+            } => self.answer(who, target, accept, never)?,
+            Manage::Withdraw => self.withdraw(who),
+            Manage::Handle { id } => self.handle(who, id)?,
+            Manage::Nevers { list } => self.bring_nevers(who, list)?,
+            Manage::Forgive { id } => self.forgive(who, id)?,
         }
         Ok(())
     }
@@ -601,7 +562,6 @@ impl Clock {
         );
         if self.access(target) == Access::Listener {
             ensure!(enabled, "This listener is not a DJ");
-            self.asks.retain(|a| *a != target);
             self.accept_listener(target);
         }
         let ids = &mut self.settings.deck_grants;
@@ -613,7 +573,8 @@ impl Clock {
         Ok(())
     }
 
-    fn accept_listener(&mut self, target: Actor) {
+    pub(super) fn accept_listener(&mut self, target: Actor) {
+        self.answered(target);
         self.participants.get_mut(&target).unwrap().person.access = Access::Member;
         self.about(target, "{} joined the DJs.");
     }

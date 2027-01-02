@@ -5,6 +5,7 @@ import { Icon } from "./icons";
 import { exactId } from "./rekordbox";
 import type { Stored } from "./selecta-data";
 import { Skipped, VaultOptions } from "./vault-options";
+import { VaultUsage } from "./vault-usage";
 import { chooseVault, refreshVault, useVault } from "./vault-state";
 import { transferNote, type Batch, type Skip } from "./sync-pause";
 
@@ -40,10 +41,11 @@ type Run = (fn: (signal: AbortSignal) => Promise<void>) => void;
 
 const total = (rows: { size: number }[]) =>
   rows.reduce((sum, r) => sum + r.size, 0);
+/** Decimal, as the limit and the website are. */
 export const size = (bytes: number) =>
-  bytes >= 1024 ** 3
-    ? (bytes / 1024 ** 3).toFixed(2) + " GB"
-    : (bytes / 1024 ** 2).toFixed(1) + " MB";
+  bytes >= 1e9
+    ? (bytes / 1e9).toFixed(2) + " GB"
+    : (bytes / 1e6).toFixed(1) + " MB";
 const files = (n: number) => n + (n === 1 ? " file" : " files");
 
 function reasonsFor(rows: Moves["transfers"]) {
@@ -394,6 +396,7 @@ export function VaultPanel({
     <>
       <div className="selLine selTitle">
         <h3>Vault</h3>
+        <VaultUsage />
         {openTracks && (
           <button data-id="vault-browse-tracks" onClick={openTracks}>
             <Icon name="library" /> Browse tracks

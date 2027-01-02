@@ -135,12 +135,13 @@ impl Desk {
             .spawn(move || {
                 let mut read = None;
                 let mut unsaved: Option<Instant> = None;
+                let mut found = vec![];
                 let mut kept = Instant::now();
                 while let Some(desk) = weak.upgrade() {
                     let (next, explicit) = desk.next_analysis(&mut read);
                     if unsaved.is_some_and(|t| next.is_none() || t.elapsed() > SAVE_EVERY) {
                         unsaved = None;
-                        desk.save_soon();
+                        desk.announce(&mut found);
                     }
                     let every = if next.is_none() {
                         SAVE_EVERY
@@ -156,10 +157,11 @@ impl Desk {
                         desk.grid_jobs.lock().paused = changed.is_none();
                     }
                     if changed == Some(true) {
+                        found.extend(next);
                         if explicit {
                             // The DJ is waiting for this result, even with a long backlog.
                             unsaved = None;
-                            changes::asked(|| desk.save_soon());
+                            changes::asked(|| desk.announce(&mut found));
                         } else {
                             unsaved.get_or_insert_with(Instant::now);
                         }
@@ -171,6 +173,10 @@ impl Desk {
                 }
             })?;
         Ok(())
+    }
+    pub(super) fn announce(&self, found: &mut Vec<Id>) {
+        let found = std::mem::take(found);
+        self.save_named(&self.data.lock(), Named::Tracks(found));
     }
     pub fn cancel_grids(&self) {
         self.grid_jobs.lock().cancel();

@@ -9,6 +9,7 @@ import {
   type Side,
   type Snapshot,
   type Library,
+  type Review,
   issue,
   external,
 } from "../api";
@@ -24,6 +25,7 @@ import { desktop } from "../computers";
 import { type BrowserApi } from "../library";
 import { waveLimit } from "../visible-audio";
 import { useWaveZoom } from "../wave-gesture";
+import { useStageLanes } from "../visual-room";
 
 import type { MouseEvent } from "react";
 import type { Panel, ShowPanel } from "./panels";
@@ -31,7 +33,12 @@ import type { Panel, ShowPanel } from "./panels";
 function deckCount(
   s: Snapshot | undefined,
   layout: ReturnType<typeof useLayout>["layout"],
+  meta: Review | undefined,
 ) {
+  const played =
+    s?.review && s.review.key === meta?.name
+      ? meta.passages.map((p) => p.side)
+      : [];
   const assigned = s?.review
     ? []
     : Object.values(s?.room?.group?.settings?.split_decks ?? {}).flat();
@@ -42,6 +49,7 @@ function deckCount(
           (d, i) =>
             d.id !== blank ||
             assigned.includes(i as Side) ||
+            played.includes(i as Side) ||
             (!s.review && !!s.midi_sides?.includes(i as Side)) ||
             !!s.checking?.[i] ||
             !!s.copying?.[i] ||
@@ -53,7 +61,11 @@ function deckCount(
   return shownCount;
 }
 
-export function useDeskView(s: Snapshot | undefined, lib: Library) {
+export function useDeskView(
+  s: Snapshot | undefined,
+  lib: Library,
+  meta: Review | undefined,
+) {
   const textSize = useTextSize();
   const view = useLayout(!!s?.review, textSize.scale);
   const { view: mode, layout, patch, preset, setPrefs } = view;
@@ -74,7 +86,8 @@ export function useDeskView(s: Snapshot | undefined, lib: Library) {
       }),
     [layout, mode, preset, setPrefs],
   );
-  const shownCount = deckCount(s, layout);
+  const shownCount = deckCount(s, layout, meta);
+  useStageLanes(shownCount);
   const shown = useMemo(() => sides.slice(0, shownCount), [shownCount]);
   const pairOptions = useMemo(() => deckPairs(shown), [shown]);
   const maximumZoom = waveLimit(

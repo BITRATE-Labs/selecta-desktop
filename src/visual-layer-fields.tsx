@@ -528,7 +528,8 @@ function DeckPicker({ same, patch }: Pick<Editors, "same" | "patch">) {
 
 function WaveOptions({ same, patch, option, number }: Editors) {
   const style = same("waveStyle", "standard");
-  const titles = same("titles", "audible");
+  const names = same("trackNames", "false");
+  const size = same("titleScale", trackCardDefaults.titleScale);
   const background = same(
     "waveBackground",
     style ? defaultWaveBackground(style) : "",
@@ -557,39 +558,49 @@ function WaveOptions({ same, patch, option, number }: Editors) {
         apply={(waveBackground, undo) => patch({ waveBackground }, undo)}
       />
       {style === "mix" && (
-        <>
-          <label>
-            Alignment
-            <select
-              value={same("waveAlign", "fill")}
-              onChange={(e) => patch({ waveAlign: e.target.value })}
-            >
-              {!same("waveAlign", "fill") && (
-                <option disabled value="">
-                  Mixed
-                </option>
-              )}
-              <option value="bottom">Bottom</option>
-              <option value="center">Center</option>
-              <option value="top">Top</option>
-              <option value="fill">Fill</option>
-            </select>
-          </label>
-          <Choice
-            label="Max rows"
-            value={same("waveRows", 2)}
-            options={["1", "2", "3", "4", "5", "6", "7", "8"]}
-            onPick={(v) => patch({ waveRows: Number(v) })}
-          />
-        </>
+        <label>
+          Alignment
+          <select
+            value={same("waveAlign", "center")}
+            onChange={(e) => patch({ waveAlign: e.target.value })}
+          >
+            {!same("waveAlign", "center") && (
+              <option disabled value="">
+                Mixed
+              </option>
+            )}
+            <option value="bottom">Bottom</option>
+            <option value="center">Center</option>
+            <option value="top">Top</option>
+            <option value="fill">Fill</option>
+          </select>
+        </label>
       )}
       {(style === "stream" || style === "mix") && (
-        <Choice
-          label="Track titles"
-          value={titles === "always" ? "audible" : titles}
-          options={["never", "audible"]}
-          onPick={(titles) => patch({ titles })}
-        />
+        <>
+          <label>
+            Track names
+            <input
+              type="checkbox"
+              checked={names === "true"}
+              onChange={(e) =>
+                patch({
+                  trackNames: e.currentTarget.checked,
+                  titles: undefined,
+                })
+              }
+            />
+          </label>
+          {names === "true" && (
+            <PercentSlider
+              label="Name size"
+              value={size === "" ? "" : Number(size)}
+              min={0.65}
+              max={1.5}
+              apply={(titleScale, undo) => patch({ titleScale }, undo)}
+            />
+          )}
+        </>
       )}
       {style !== "mix" && <DeckPicker same={same} patch={patch} />}
       {number("Beats", "beats", 16)}

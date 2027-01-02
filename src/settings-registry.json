@@ -177,7 +177,7 @@
     "label": "Track loading",
     "words": "live load rekordbox assisted automatic cue play during mix",
     "section": "decks",
-    "default": true,
+    "default": false,
     "page": "decks",
     "usage": true
   },
@@ -202,7 +202,7 @@
     "label": "Autoplay in Practice",
     "words": "smart load double-click start first track idle alone automatic play nothing playing autoplay",
     "section": "decks",
-    "default": true,
+    "default": false,
     "page": "decks",
     "usage": true
   },
@@ -210,7 +210,7 @@
     "label": "Start at 0:00 when no other deck is playing",
     "words": "beginning start track first zero idle silent",
     "section": "decks",
-    "default": true,
+    "default": false,
     "page": "decks",
     "usage": true
   },
@@ -360,11 +360,11 @@
   },
   "decks.padTabs": {
     "label": "Pad tabs",
-    "words": "modes pads banks pin order dropdown menu jump hot cue loop sampler pad fx keyboard key shift",
+    "words": "modes pads banks pin order dropdown menu jump hot cue memory cue loop sampler pad fx keyboard key shift",
     "section": "decks",
     "page": "decks",
     "hold": true,
-    "default": ["jump", "hot", "loop", "sampler"]
+    "default": ["jump", "hot", "memory", "loop", "sampler"]
   },
   "decks.jumpPads": {
     "label": "Beat jump pads",
@@ -508,6 +508,13 @@
     "page": "recording",
     "min": 0,
     "max": 16
+  },
+  "record.repeats": {
+    "label": "Repeated tracks in set tracklists",
+    "words": "history duplicates twice again every play share",
+    "section": "recording",
+    "page": "recording",
+    "default": false
   },
   "record.review": {
     "label": "Offer to review a finished set",
@@ -851,7 +858,7 @@
     "page": "layout.Waves",
     "usage": true,
     "min": 84,
-    "max": 360,
+    "max": 640,
     "per": "page",
     "at": {
       "stack": 144,
@@ -1471,7 +1478,7 @@
   },
   "view.quantize": {
     "label": "Quantize button",
-    "default": false,
+    "default": true,
     "page": "layout.Decks",
     "usage": true,
     "section": "general",
@@ -1650,7 +1657,7 @@
   },
   "view.transport": {
     "label": "Play and Cue",
-    "default": "snap",
+    "default": "wide",
     "page": "layout.Decks",
     "usage": true,
     "values": ["traditional", "wide", "minimal", "snap"],
@@ -2328,13 +2335,13 @@
     "label": "Library panes",
     "default": "splitX",
     "usage": true,
-    "values": ["one", "splitX", "splitY", "quad"]
+    "values": ["one", "splitX", "splitY", "quad", "fit"]
   },
   "browse.sideSplit": {
     "label": "Side library panes",
     "default": "auto",
     "usage": true,
-    "values": ["auto", "one", "splitX", "splitY", "quad"]
+    "values": ["auto", "one", "splitX", "splitY", "quad", "fit"]
   },
   "browse.columns": {
     "label": "Library columns",

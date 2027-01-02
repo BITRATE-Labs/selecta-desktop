@@ -138,7 +138,7 @@ export const useBroadcastState = () =>
 export const useBroadcastName = () =>
   useSyncExternalStore(watch, () => {
     const { report } = live;
-    if (!report) return;
+    if (!report?.profile) return;
     const output = outputsOf(report.profile)[troubled(report) ?? -1];
     return output
       ? outputName(output, report.profile)

@@ -16,9 +16,10 @@ import {
   roomPath,
   roomLink,
   pastedCode,
-  linkedRoom,
+  deskTarget,
   resolvePublic,
 } from "../../src/room-link";
+import { chooseLinks, hasApp } from "../../src/link-choice";
 import { Cursors } from "./spectator";
 import { Ear } from "./ear";
 import { invite, lookupRoom, publicRooms, type PublicRoom } from "./relay";
@@ -67,12 +68,12 @@ const problems = (rooms: PublicRoom[]) =>
 type Listed = PublicRoom & { problem: string };
 function Home({ join }: { join: (code: string, name?: string) => void }) {
   const [code, setCode] = useState("");
-  const [target, select] = useState(
-    () => roomPath(location.pathname)?.code ?? linkedRoom(location.hash),
-  );
+  const [target, select] = useState(() => roomPath(location.pathname)?.code);
   useEffect(() => {
-    const changed = () =>
-      select(roomPath(location.pathname)?.code ?? linkedRoom(location.hash));
+    // Another link pasted over this page.
+    const changed = () => {
+      if (deskTarget(location.pathname, location.hash)) location.reload();
+    };
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
@@ -423,8 +424,7 @@ function Room({
     setFeed(outside);
     shown.current = null;
     mix.current = undefined;
-    const check =
-      location.hash.startsWith("#check") && !linkedRoom(location.hash);
+    const check = location.hash.startsWith("#check");
     // The audio checks (web/check-audio.mjs, web/check-relay.mjs) collect
     // mixer digests here.
     const hook = window as {
@@ -460,12 +460,6 @@ function Room({
     l.start().catch((e) => l.stop("error", String(e?.message ?? e)));
   };
 
-  const launch = useRef(start);
-  useEffect(() => {
-    if (roomPath(location.pathname) || !linkedRoom(location.hash)) return;
-    const timer = setTimeout(() => launch.current(), 0);
-    return () => clearTimeout(timer);
-  }, []);
   // Only a request to play needs a name. Reactions stay on the current connection.
   const withName = (reason: string, then: Pending["then"]) => {
     if (feed.name) return room.current && then(room.current);
@@ -531,6 +525,18 @@ function Room({
           <img src="/selecta.svg" alt="" width={33} height={28} />
           Selecta <span>Radio</span>
         </div>
+        {hasApp(navigator) && roomPath(location.pathname) && (
+          <button
+            className="leave openInApp"
+            data-id="open-app"
+            onClick={() => {
+              chooseLinks("app");
+              location.reload();
+            }}
+          >
+            Open in Selecta
+          </button>
+        )}
         <button className="leave" onClick={leave}>
           <RadioIcon name="exit" /> Leave
         </button>

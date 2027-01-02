@@ -14,14 +14,14 @@ pub use transport::{DeckPress, Transport};
 pub mod version;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use crossbeam_channel::{Receiver, Sender, bounded};
-pub use library::Library;
 use library::{Interest, LoadJob};
+pub use library::{Library, MAX_AHEAD};
 use link::{Incoming, Pipe, Wire};
 use parking_lot::Mutex;
 pub use scheduler::LiveMutex;
 use selecta_engine::{take::Live, *};
 use serde::Serialize;
-use stage::{Seat, Wait, Waiting};
+use stage::{Early, Seat, Wait, Waiting, off_deck};
 use std::{
     net::Ipv4Addr,
     sync::{
@@ -321,6 +321,7 @@ impl Session {
             window: LeadWindow::default(),
             offset: 0,
             waits: vec![],
+            early: Early::default(),
             followed: 0,
             streaming: false,
         };
@@ -582,6 +583,7 @@ struct Coordinator {
     window: LeadWindow,
     offset: i64,
     waits: Vec<Wait>,
+    early: Early,
     /// Where the waiting places stand.
     followed: u64,
     streaming: bool,
@@ -749,6 +751,10 @@ mod polled_tests {
         }
         assert_eq!(s.wanted(), ids);
         assert!(s.planned().decks.iter().all(|d| !d.ready()));
+        for (op, x) in [(Op::Lock, 1.), (Op::Play, 0.)] {
+            s.request(s.change(0, op, x)).unwrap();
+        }
+        s.pump();
         lib.remember(Arc::new(Clip::new(ids[0], vec![[0.1; 2]; 48000])));
         s.refuse(ids[1], "Reconnect your music folder".into());
         s.pump();
@@ -756,6 +762,8 @@ mod polled_tests {
         assert!(s.wanted().is_empty());
         let b = s.planned();
         assert!(b.decks[0].ready() && b.decks[0].length == 48000);
+        // What was pressed meanwhile happened too.
+        assert!(b.decks[0].playing && b.decks[0].lock);
         assert!(!b.decks[1].ready());
         assert!(
             s.status

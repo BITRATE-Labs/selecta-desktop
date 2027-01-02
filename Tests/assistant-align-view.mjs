@@ -124,13 +124,13 @@ try {
   assert.equal(await gap(3), 0);
   assert.equal((await result()).timing.beatsLateWithinPhrase, 0);
   await shot("realigned");
-  // Deck 2 already agrees with deck 1, so naming it keeps the button's pair.
+  // Deck 2 already agrees with deck 1, so either gives the same place.
   await lay(100, 100, 99);
   const pair = { action: "smart", deck: 3, reference: 2 };
   assert.equal(await ask("smart sync 3 with 2", move(pair)), 1);
   const sent = await e("writes.at(-1).actions[0]");
   assert.equal(sent.overview_snap, undefined);
-  assert.equal(sent.align.leader, 0);
+  assert.equal(sent.align.leader, 1);
   assert.equal(await gap(3), 0);
   // It does not when deck 2 is somewhere else.
   await lay(100, 90, 99);

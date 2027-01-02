@@ -5,6 +5,8 @@ mod other;
 use other::Reader;
 pub(in crate::desk) use other::{Collection, Kind};
 use std::collections::BTreeMap;
+mod private_rows;
+pub(super) use private_rows::{PrivateRows, RowFile};
 mod resolve;
 mod spotify;
 mod waiting;
@@ -17,10 +19,20 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 enum Install<'a> {
-    Source { explicit: bool },
+    /// `same`: nothing in it differs from the last save.
+    Source {
+        explicit: bool,
+        same: bool,
+        stamps: &'a HashMap<&'a str, String>,
+    },
     Copy(&'a Value),
-    Track { for_room: bool },
-    Recover { id: Id, generation: u64 },
+    Track {
+        for_room: bool,
+    },
+    Recover {
+        id: Id,
+        generation: u64,
+    },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -39,7 +51,7 @@ pub(crate) struct Edition {
     pub references: exchange::beatport::matching::References,
     pub missing: usize,
     dropped: exchange::leftovers::Dropped,
-    pub buffer: Arc<Vec<u8>>,
+    packed: Mutex<Option<Arc<Vec<u8>>>>,
     // Query only if a download actually starts. Avoid scanning the whole
     // collection once for every missing track in a large playlist.
     known: std::sync::OnceLock<std::collections::HashMap<String, LocalCopy>>,
@@ -71,6 +83,8 @@ pub(crate) struct Source {
     pub pending: Mutex<[Option<u64>; DECKS]>,
     scans: Mutex<VecDeque<resolve::Scan>>,
     pub(super) hashes: offer::Hashes,
+    /// One connection at a time: the launch and the window both ask for it.
+    connecting: Mutex<()>,
     /// Looking up the names of Spotify tracks.
     naming: std::sync::atomic::AtomicBool,
 }
@@ -128,11 +142,25 @@ impl Source {
 }
 impl Desk {
     pub(crate) fn native_index(&self, epoch: u64) -> Result<Arc<Vec<u8>>> {
-        Ok(self.native.by_epoch(epoch)?.buffer.clone())
+        self.native.by_epoch(epoch)?.packed()
     }
 }
 
 impl Edition {
+    /// Transfer the index over the WebView bridge once per edition. A
+    /// multi-megabyte uncompressed response can delay cursor reads.
+    fn packed(&self) -> Result<Arc<Vec<u8>>> {
+        let mut packed = self.packed.lock();
+        if packed.is_none() {
+            *packed = Some(compressed(&self.index)?);
+        }
+        Ok(packed.clone().expect("packed above"))
+    }
+    /// The window asks for it next. Have it ready.
+    fn pack(self: &Arc<Self>) {
+        let edition = self.clone();
+        std::thread::spawn(move || edition.packed().map(drop));
+    }
     fn summary(&self) -> Value {
         json!({"epoch":self.epoch,"records":self.index.items.len(),"folders":self.index.folders,
             "lists":self.index.lists.len(),"missing":self.missing,"smart":self.index.smart,"skipped":self.index.skipped_refs})

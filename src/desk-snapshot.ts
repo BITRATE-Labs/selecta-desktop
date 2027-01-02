@@ -161,6 +161,8 @@ export type RoomGroup = {
     auto_approve: boolean;
   };
   requests?: Role[];
+  /** Only on the owner's desk. */
+  nevers?: import("./room-nevers").Nevers;
   reactions?: {
     id: number;
     role: Role;
@@ -234,6 +236,8 @@ export type Deck = {
   /** Off the beat by hand, tempo still matched. */
   loose?: boolean;
   held_bpm?: number;
+  /** Frames until `held_bpm` is back at the track's own tempo. */
+  returning?: number;
   /** Follows its leader at 2^doubling: -1 for 87 BPM under 174. */
   doubling?: number;
   explicit_sync?: boolean;
@@ -541,7 +545,7 @@ export type StemProgress = {
   paused: boolean;
   waiting_audio: boolean;
   /** Sections in the works. */
-  active: number[];
+  active?: number[];
   error: string | null;
 };
 export type PickupMode = "catch" | "instant";
@@ -635,6 +639,8 @@ export type Snapshot = {
     banks: DeckSlots<PadBank>;
     pages: DeckSlots<number>;
     flash: DeckSlots<number>;
+    /** Counts the choices of a mode or page, also of the same one again. */
+    chosen: DeckSlots<number>;
     quant: DeckSlots<boolean>;
     lead: Side | null;
     layer: DeckSlots<boolean>;

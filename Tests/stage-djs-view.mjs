@@ -15,7 +15,7 @@ await component(
     html: "<style>body{margin:0;overflow:hidden;background:#000}canvas{display:block;width:100vw}</style><canvas></canvas>",
     contents: `
     import {drawScene} from "./src/stage-draw";
-    import {parseLayout} from "./src/stage-layout";
+    import {parseLayout, streamDjs} from "./src/stage-layout";
     import {streamLayout, drawListenerLink} from "./src/stream-layout";
     import {stageDjsNow} from "./src/dj-board";
     import {setLogoSource} from "./src/dj-logo";
@@ -40,7 +40,7 @@ await component(
     document.createElement=(kind,...args)=>{if(kind==="canvas")made++;return create(kind,...args)};
     const plain=(color,z={})=>parseLayout({...streamLayout,zones:[
       {id:"Visual",content:"blank",color,rect:[0,0,1280,720],inset:0},
-      ...streamLayout.zones.slice(1).map(x=>x.id==="DJs"?{...x,...z}:x)]});
+      ...streamLayout.zones.slice(1),{...streamDjs,...z}]});
     let packed;
     sceneControls({...orbit,zones:orbit.zones.map(z=>["dmx","tv-front"].includes(z.id)?z:{...z,content:"blank",color:"#111827"})},
       undefined,{available:false},next=>{packed=parseLayout(next)},()=>{},()=>{}).toggle("djs",true);

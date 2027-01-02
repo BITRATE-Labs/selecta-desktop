@@ -15,6 +15,7 @@ import {
 import { useVaultProgress } from "./vault-progress";
 import { transferLabel } from "./sync-pause";
 import { vaultRows } from "./vault-rows";
+import { VaultUsage } from "./vault-usage";
 import "./vault-browser.css";
 
 export function useVaultSource(
@@ -125,6 +126,7 @@ export function VaultBar({ source }: { source: Source }) {
       >
         {status}
       </small>
+      <VaultUsage />
       {entries.length > 0 && !busy && (
         <button
           data-id="vault-get-view"

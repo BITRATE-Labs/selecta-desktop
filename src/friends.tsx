@@ -105,6 +105,7 @@ export function Friends({
                       setAvailableFor(value ? id : undefined)
                     }
                     offline={offline}
+                    close={() => show(false)}
                   />
                 ) : (
                   <SignIn />
@@ -211,6 +212,7 @@ type Props = {
   available: boolean;
   setAvailable: (on: boolean) => void;
   offline: boolean;
+  close: () => void;
 };
 function Directory({
   state,
@@ -219,6 +221,7 @@ function Directory({
   available,
   setAvailable,
   offline,
+  close,
 }: Props) {
   const { me, contacts, invites } = state;
   const [display, edit] = useState(me.name || name);
@@ -407,13 +410,12 @@ function Directory({
             {radio &&
               (native ? (
                 <button
-                  onClick={() =>
-                    void perform(() =>
-                      send("open_friends", { action: "listen", code: radio }),
-                    )
-                  }
+                  onClick={() => {
+                    close();
+                    location.hash = "join=" + radio;
+                  }}
                 >
-                  Open radio · {radio}
+                  Listen · {radio}
                 </button>
               ) : (
                 <a
@@ -421,7 +423,7 @@ function Directory({
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Listen in a new tab · {radio}
+                  Watch in a new tab · {radio}
                 </a>
               ))}
             {contacts.map((c) => {

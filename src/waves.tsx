@@ -22,7 +22,6 @@ import {
   wavePoints,
   waveNotes,
   waveSections,
-  dropStarts,
   mixHint,
   type MixMark,
   nearestNote,
@@ -35,6 +34,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Bands } from "./wave-painter";
 import { waveCache } from "./wave-cache";
 import { current } from "./motion";
+import { glide } from "./glide";
 import { waveFrame, listenWaves } from "./wave-follow";
 import { atScreen, now } from "./transport-view";
 import {
@@ -126,8 +126,6 @@ function useWaveMarkers(
     [rows, view.autoCues, view.trackPhrases, overview, d.length, beat],
   );
   const { mine, source, notes: privateNotes } = song ?? {};
-  // Compare the places, not the list. A new list alone keeps the hint open.
-  const drops = overview ? "" : dropStarts(sections).join();
   const notes = useMemo(
     () =>
       view.markers
@@ -137,11 +135,9 @@ function useWaveMarkers(
             bounds[1],
             span,
             overview,
-            undefined,
-            drops ? drops.split(",").map(Number) : [],
           )
         : [],
-    [mine, source, privateNotes, bounds, span, overview, view.markers, drops],
+    [mine, source, privateNotes, bounds, span, overview, view.markers],
   );
   // Keep the original, possibly long, text out of the animation messages.
   const tagsToPaint = useMemo(
@@ -150,7 +146,7 @@ function useWaveMarkers(
         at: n.at,
         end: n.end,
         hot: n.hot,
-        bottom: n.bottom,
+        sign: n.sign,
         place: n.place,
         art: n.art,
         name: n.name,
@@ -404,22 +400,29 @@ export function Wave({
     if (!line || !shade) return;
     const state = cursor.current;
     const wave = { side: i, length, id, rev, pos: state.pos, fixed };
+    const lineAt = glide(
+      line,
+      `translateX(${-half}px)`,
+      `translateX(${bounds[0] - half}px)`,
+    );
+    const shadeAt = glide(shade, "scaleX(0)", "scaleX(1)");
     let last = -1;
     state.paint = () => {
       wave.pos = state.pos;
       const at = atScreen(waveFrame(), wave, now()) / length;
-      // Whole screen pixels only. A playing track crosses a few a second, and
-      // each move makes the window lay out its layers again.
+      // Whole screen pixels only. A playing track crosses a few a second.
       const x = Math.round(at * bounds[0] * scale) / scale;
       if (x === last) return;
       last = x;
-      line.style.transform = "translate3d(" + (x - half) + "px,0,0)";
-      shade.style.transform = "scaleX(" + x / bounds[0] + ")";
+      lineAt.to(x / bounds[0]);
+      shadeAt.to(x / bounds[0]);
     };
     const stop = listenWaves(state.paint);
     return () => {
       stop();
       state.paint = undefined;
+      lineAt.stop();
+      shadeAt.stop();
     };
   }, [overview, length, id, rev, fixed, i, bounds, scale, half]);
   useLayoutEffect(() => {
@@ -600,11 +603,7 @@ export function Wave({
     const nearest =
       mix ??
       nearestNote(notes, x, pointer, y, bounds[1]) ??
-      nearestSection(
-        { points, sections, markers: view.markers, cue, w: box.width },
-        x,
-        pointer,
-      );
+      nearestSection({ sections, w: box.width }, x, pointer);
     describe(nearest, mix?.mark, e.clientX);
   }
 
@@ -768,11 +767,7 @@ export function Wave({
         const box = e.currentTarget.getBoundingClientRect();
         const { x, pointer, y } = pointerLocation(e, box);
         const note = nearestNote(notes, x, pointer, y, bounds[1]);
-        const section = nearestSection(
-          { points, sections, markers: view.markers, cue, w: bounds[0] },
-          x,
-          pointer,
-        );
+        const section = nearestSection({ sections, w: bounds[0] }, x, pointer);
         if (!note && !section) return;
         show(undefined);
         e.preventDefault();

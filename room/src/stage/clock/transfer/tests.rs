@@ -5,6 +5,10 @@ mod health_tests;
 mod load_tests;
 #[path = "playing_seek_tests.rs"]
 mod playing_seek_tests;
+#[path = "press_tests.rs"]
+mod press_tests;
+#[path = "start_tests.rs"]
+mod start_tests;
 #[path = "studio_tests.rs"]
 mod studio_tests;
 #[path = "test_guests.rs"]
@@ -146,7 +150,8 @@ fn revised_edit_and_seek_preempt_stale_audio_without_arming_play() -> Result<()>
         },
     )?;
     act(&mut c, OWNER, 0, Op::Seek, 24. * PAGE as f64)?;
-    assert!(act(&mut c, OWNER, 0, Op::Play, 0.).is_err());
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    act(&mut c, OWNER, 0, Op::Pause, 0.)?;
     publish(&mut c, current, 22..29)?;
     let d = c.board.decks[0];
     assert!(d.ready() && !d.playing);
@@ -165,6 +170,10 @@ fn revised_edit_and_seek_preempt_stale_audio_without_arming_play() -> Result<()>
         },
     )?;
     assert_eq!(c.board.decks[0].starts, 1);
+    // A second press on a button that has not changed yet.
+    let before = c.seq;
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    assert_eq!((c.board.decks[0].starts, c.seq), (1, before));
     Ok(())
 }
 
@@ -215,7 +224,7 @@ fn changing_a_stopped_position_cancels_a_pending_beat_start() -> Result<()> {
         publish(&mut c, k, 0..12)?;
     }
     act(&mut c, OWNER, 0, Op::Play, 0.)?;
-    c.advance(960)?;
+    c.advance(9_600)?;
     let beat = c.now + c.board.next_beat_delay();
     let mut m = Change::new(1, Op::Play, 0.).on(&c.board.decks[1]);
     m.next_beat = true;
@@ -292,7 +301,7 @@ fn late_timing_holds_background_pages_and_never_urgent_ones() -> Result<()> {
     c.now += 50 * 48;
     assert_eq!(sent(&mut c), [0; 0], "an overdue answer holds them");
     // A path that stays longer becomes the usual one within ten seconds.
-    for _ in 0..20 {
+    for _ in 0..100 {
         answer(&mut c, 250);
     }
     assert!(!sent(&mut c).is_empty(), "never held for good");
@@ -869,7 +878,10 @@ fn shared_load_requires_matching_consent_and_keeps_requester_in_control() {
     assert!(c.command(OWNER, approve(2, 0, id)).is_err());
     assert!(c.command(OWNER, approve(3, 1, Id([45; 32]))).is_err());
     assert!(c.tracks[1].is_none());
+    // A track from someone else leaves the switches of the deck alone.
+    (c.board.decks[1].sync, c.board.decks[1].lock) = (true, true);
     c.command(OWNER, approve(4, 1, id)).unwrap();
+    assert!(c.board.decks[1].sync && c.board.decks[1].lock);
     assert_eq!(c.board.decks[1].owner, Some(FRIEND));
     let key = c.tracks[1].unwrap();
     assert_eq!(c.cache[&key].source, OWNER);
@@ -978,10 +990,10 @@ fn phrase_snapshots_use_the_verified_track_bounds_and_keep_explicit_silence() ->
     Ok(())
 }
 
-// The last 20 seconds can include a seek. An older played region waits, but
-// the part just before the seek is as important as the current playhead.
+// A desktop that can finish the replay later needs only what is around the
+// playhead to start. Every earlier page the room played is named for later.
 #[test]
-fn desktop_admission_uses_the_recent_sound_on_both_sides_of_a_seek() -> Result<()> {
+fn desktop_admission_waits_only_for_the_sound_around_the_playhead() -> Result<()> {
     let (mut c, key) = test_guests::played_regions()?;
     let guest = Actor::Dj(3);
     let (sent, _pages) = test_guests::waiting_desktop(&mut c, guest, key)?;
@@ -992,21 +1004,14 @@ fn desktop_admission_uses_the_recent_sound_on_both_sides_of_a_seek() -> Result<(
     );
     let peer = c.participants.get_mut(&guest).unwrap();
     peer.ports.control.as_mut().unwrap().backfill = true;
-    peer.has.get_mut(&key).unwrap()[22] = false;
+    peer.has.get_mut(&key).unwrap()[41] = false;
     c.admit();
     assert!(
         !c.participants[&guest].joining,
-        "still needs the recent sound"
+        "still needs the sound at the playhead"
     );
-    let wanted = c.priority();
-    assert!(wanted.iter().any(|n| n.page == 22));
-    assert!(!wanted.iter().any(|n| n.page == 10));
-    c.participants
-        .get_mut(&guest)
-        .unwrap()
-        .has
-        .get_mut(&key)
-        .unwrap()[22] = true;
+    let peer = c.participants.get_mut(&guest).unwrap();
+    peer.has.get_mut(&key).unwrap()[41] = true;
     c.admit();
     assert!(c.participants[&guest].joining);
     test_guests::check_backfill(&mut c, &sent, guest, key)

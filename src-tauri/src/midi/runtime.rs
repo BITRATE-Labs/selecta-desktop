@@ -698,6 +698,22 @@ impl Midi {
         }
         self.rescan(&desk)
     }
+    pub(crate) fn new_session(&self) {
+        self.unread.store(true, Ordering::Release);
+    }
+    /// Only over silence: nothing that plays, and no mixer another DJ uses,
+    /// may jump to where this controller stands.
+    pub(crate) fn ask_again(&self, desk: &Desk) -> bool {
+        let quiet = self
+            .unread
+            .load(Ordering::Acquire)
+            .then(|| desk.starts_quiet())
+            .flatten();
+        if quiet.is_some() {
+            self.unread.store(false, Ordering::Release);
+        }
+        quiet == Some(true)
+    }
     pub(super) fn rescan(&self, desk: &Desk) -> Result<()> {
         let _g = self.guard.lock();
         let run = self.runtime.lock().clone();
@@ -768,7 +784,7 @@ impl Midi {
         let mut ports = vec![];
         let mut device = None;
         let mut active_model = None;
-        let mut fresh = false;
+        let mut fresh = self.ask_again(desk);
         {
             let mut since = self.serial.lock();
             let mut links = self.open.lock();

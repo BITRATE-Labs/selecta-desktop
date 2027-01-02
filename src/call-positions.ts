@@ -43,9 +43,13 @@ export function callPositions(
     if (at >= 0 && at < d.length) stops.add(at);
   };
   if (prefs.stop_memory !== false) {
-    for (const key of ["cue", "drop"] as const) {
-      const at = d.marks[key];
-      if (key === "drop" && !at) continue;
+    // The deck's Cue can be a called memory cue. The saved one stays a stop.
+    for (const [key, at] of [
+      ["cue", song?.marks?.cue],
+      ["cue", d.marks.cue],
+      ["drop", d.marks.drop],
+    ] as const) {
+      if (at == null || (key === "drop" && !at)) continue;
       const edits = song?.mine?.pinned;
       const pinned = edits?.includes("grid") && !edits.includes(key);
       add(

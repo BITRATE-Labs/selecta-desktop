@@ -28,6 +28,7 @@ import { here } from "./crate";
 import type { DeckState, StripProps } from "./deck-state";
 import type { gridReview } from "./grid-review";
 import { Icon } from "./icons";
+import { tempoLocked } from "./pickup-rules";
 import { withDjs } from "./room-control";
 import { displayKey, keyHint, keyboardNotes, tempo } from "./music";
 import { gridHint } from "./room-cues";
@@ -418,14 +419,6 @@ function trackDetails(state: DeckState) {
       <b {...keyHint(key, layout.camelot, shift)}>
         {displayKey(key, layout.camelot, shift) || "–"}
       </b>
-      {!d.no_tempo && (
-        <span
-          className="originalBpm"
-          data-hint="Original tempo before sync and pitch adjustments"
-        >
-          {tempo(d.marks.bpm)} BPM
-        </span>
-      )}
       {!!song?.damaged_seconds && (
         <span className="damaged">
           {Math.round(song.damaged_seconds)} s damaged
@@ -480,6 +473,46 @@ function trackInfo(state: DeckState) {
   );
 }
 
+export const resetHint = (d: Deck, on: boolean) =>
+  "Tempo reset " +
+  (on ? "on" : "off") +
+  " · Original " +
+  tempo(d.marks.bpm) +
+  " BPM";
+
+/** The original beside the tempo in use. It is the Reset button too, and lit
+ * while that is on. At 0% it keeps its place, so nothing moves. */
+function originalTempo(state: DeckState) {
+  const {
+    props: { i },
+    d,
+    known,
+    readOnly,
+    name,
+    tempoReading,
+    go,
+  } = state;
+  if (!known || d.no_tempo) return null;
+  const on = tempoLocked(d, i);
+  const shown = on || tempoReading.away;
+  return (
+    <button
+      className="bare originalBpm"
+      data-id={"tempo-reset" + i}
+      data-shown={shown || undefined}
+      disabled={readOnly || !shown}
+      aria-label={
+        "Tempo reset, original " + tempo(d.marks.bpm) + " BPM on deck " + name
+      }
+      aria-pressed={on}
+      data-hint={resetHint(d, on)}
+      onClick={() => go("tempo_lock", on ? 0 : 1)}
+    >
+      {tempo(d.marks.bpm)}
+    </button>
+  );
+}
+
 type Grid = ReturnType<typeof gridReview>;
 function tempoHint({ d, props: { song }, tempoReading, known }: DeckState) {
   if (!known) return;
@@ -513,13 +546,8 @@ function tempoAndGrid(state: DeckState, pendingGrid: Grid) {
         ) : (
           <i aria-hidden="true" />
         )}
-        {reading.delta ? (
-          <span className="tempoDelta" aria-label={reading.hint}>
-            {reading.delta}
-          </span>
-        ) : (
-          <small>BPM</small>
-        )}
+        <small>BPM</small>
+        {originalTempo(state)}
       </div>
       {(layout.parts ||
         (i < 4 && s.pads.dual[i & 1]) ||

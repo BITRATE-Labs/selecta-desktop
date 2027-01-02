@@ -19,6 +19,7 @@ type Options = {
   processorOptions: {
     module: WebAssembly.Module;
     seed: Uint8Array;
+    asker: Uint8Array;
     settings: Uint8Array;
     edits: Uint8Array;
     catalog: Uint8Array;
@@ -67,9 +68,10 @@ class Practice extends AudioWorkletProcessor {
     super();
     this.watchPreview = !!options.processorOptions.watchPreview;
     if (this.watchPreview) this.watch = new WatchClock();
-    const { module, seed, settings, edits, catalog, demos } =
+    const { module, seed, asker, settings, edits, catalog, demos } =
       options.processorOptions;
     const desk = new PracticeDesk(module, seed);
+    desk.asker(asker);
     const opened = desk.open(settings, edits, catalog, demos);
     if (opened.ok) this.desk = desk;
     this.port.postMessage({

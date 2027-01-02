@@ -1,5 +1,6 @@
 //! Private rooms. Controls and clock fences share a reliable ordered lane.
 //! Seekable, verified audio pages travel on a different socket with credits.
+mod ahead;
 mod annotations;
 mod arriving;
 pub use annotations::{Annotation, ChatLine, DeckTarget, Pinged, RoomMessage};
@@ -23,7 +24,10 @@ mod rejoin;
 pub use pointers::{Pointer, Visible};
 mod roles;
 pub use edge::{HOST, PublicRoom, lookup_listener, public_rooms};
-pub use roles::{Access, Ballot, DeckLimits, Exit, Manage, Reacted, Reaction, RoomTheme, Settings};
+pub use roles::{
+    Access, Ballot, DeckLimits, Exit, Manage, Never, Nevers, Reacted, Reaction, RoomTheme,
+    Settings, ask_as,
+};
 mod socket;
 mod studio;
 mod timing;
@@ -39,7 +43,7 @@ use std::{
     net::SocketAddrV4,
 };
 pub use studio::StudioReport;
-pub(crate) use wait::{Wait, Waiting};
+pub(crate) use wait::{Early, Wait, Waiting, off_deck};
 
 type Key = u64;
 type Cookie = [u8; 16];
@@ -52,11 +56,28 @@ pub fn sample_name(name: &str) -> String {
 }
 
 fn label(s: &str, n: usize) -> String {
-    s.trim()
+    let name: String = s
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\'))
-        .take(n)
-        .collect()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\') && !hidden(*c))
+        .collect();
+    let name: String = name.trim().chars().take(n).collect();
+    // Joiners belong inside a name. Alone they are no name.
+    if name
+        .chars()
+        .all(|c| c.is_whitespace() || JOINERS.contains(&c))
+    {
+        return String::new();
+    }
+    name.trim_end().into()
+}
+const JOINERS: [char; 3] = ['\u{200c}', '\u{200d}', '\u{fe0f}'];
+/// Characters that draw nothing, or turn the text around them.
+fn hidden(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+        | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+        | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
 }
 // A public link chosen by a DJ conveys no privileges or proof of identity.
 // Send a small reference only, never avatar bytes or an arbitrary URL.
@@ -316,6 +337,9 @@ pub struct View {
     /// Named listeners waiting for an answer to a request to play.
     #[serde(default)]
     pub requests: Vec<Actor>,
+    /// Only on the owner's desk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nevers: Option<Nevers>,
     /// The most recent reactions, oldest first.
     #[serde(default)]
     pub reactions: VecDeque<Reacted>,
@@ -557,6 +581,10 @@ enum Msg {
     },
     Leave,
     Visits(VecDeque<Visit>),
+    /// To someone who asks to play: who are they to this room's owner?
+    AskAs(Id),
+    /// To the owner alone.
+    Nevers(Nevers),
 }
 #[derive(Clone, Copy)]
 struct Route {

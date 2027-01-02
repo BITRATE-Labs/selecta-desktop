@@ -17,6 +17,7 @@ import {
   withProgress,
 } from "./stage-live";
 import { anchor, now, type Anchor } from "./transport-view";
+import { laneCount } from "./stage-lanes";
 import { stageTracks, type Packet } from "./stage-tracks";
 import { beatFrames, demoPacket } from "./stage-demo";
 import { parseLayout, type Layout, type Zone } from "./stage-layout";
@@ -548,8 +549,6 @@ function spoutFrameFor(scene: Layout) {
 }
 
 function frameState(t: number, scene: Layout, windowFrame?: ImageBitmap) {
-  const { w } = scene;
-  const { width } = canvas;
   const p = packet;
   if (p && !monitor) tracks.rank(p, t);
   const deck = tracks.deckViews(p, t, frame);
@@ -565,12 +564,12 @@ function frameState(t: number, scene: Layout, windowFrame?: ImageBitmap) {
   return {
     clear,
     performance: preview,
-    monitorScale: embedded ? Math.min(1, width / w) : undefined,
     windowFrame,
     spoutFrame: spoutFrameFor(scene),
     frame,
     t,
     count: p?.count ?? 0,
+    lanes: p && laneCount(p.lanes, p.decks),
     lastTrack: p && tracks.lastTrack,
     deck,
     test,

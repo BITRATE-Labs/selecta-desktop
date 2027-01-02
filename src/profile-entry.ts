@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { installProfileStorage, installTrackStorage } from "./profile-storage";
 import { localStorage } from "./window-storage";
+import { askEarly } from "./early";
 
 type Setup = { prefs: Record<string, string>; tracks: Record<string, string> };
 
@@ -18,6 +19,7 @@ async function restore() {
 
 async function open() {
   if ("__SELECTA_WINDOW_SETUP__" in window) await restore();
+  askEarly();
   await import("./main");
 }
 void open().catch((error: unknown) => {

@@ -1,3 +1,4 @@
+import { creditOf } from "./display-credits";
 import { CheckRelease } from "./check-release";
 import { chooseVault, dismissShare } from "./vault-state";
 import { borrowedCopy } from "./room-copies";
@@ -40,7 +41,7 @@ import {
 } from "./api";
 import { browserMusic } from "./browser-music";
 import { tracksFor } from "./library-tracks";
-import { openStore, OpenBeatport, info } from "./beatport";
+import { downloadable, openStore, OpenBeatport, info } from "./beatport";
 import { savedChoice, suggestedId } from "./beatport-choice";
 import type { Point } from "./crate";
 import { saveAddition } from "./track-drag";
@@ -234,7 +235,7 @@ function sharedActions(actions: TrackActions, remote: RoomSource) {
   return (
     <Flyout at={at} label="Shared track actions" close={close}>
       <div className="trackOptions">
-        <strong>{song.title}</strong>
+        <strong>{creditOf(song).title}</strong>
         <small>
           {remote.title} · {remote.name}
         </small>
@@ -312,7 +313,7 @@ function computerActions(actions: TrackActions, removeRow: ReactNode) {
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
         {actions.lead}
-        <strong>{song.title}</strong>
+        <strong>{creditOf(song).title}</strong>
         {actions.deckAction}
         {issue && <small>{issue}</small>}
         <TrackVisibility {...actions} />
@@ -694,6 +695,7 @@ function trackDetails(actions: TrackActions, removeRow: ReactNode) {
           {song.unavailable ? "Find a local copy…" : "Beatport source…"}
         </button>
       )}
+      {downloadable(song) && loadButtons(actions)}
       {song.unavailable ? (
         <p role="status">{song.unavailable}</p>
       ) : (
@@ -709,7 +711,7 @@ function hiddenActions(actions: TrackActions) {
   return (
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
-        <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        <strong>{bulk ? bulk.length + " tracks" : creditOf(song).title}</strong>
         <TrackVisibility {...actions} />
       </div>
     </Flyout>
@@ -744,7 +746,7 @@ function vaultActions(actions: TrackActions, downloads: string[]) {
     <Flyout at={at} label="Vault track actions" close={close}>
       <div className="trackOptions">
         {actions.lead}
-        <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        <strong>{bulk ? bulk.length + " tracks" : creditOf(song).title}</strong>
         {actions.deckAction}
         <TrackVisibility {...actions} />
         {!bulk && loadButtons(actions)}
@@ -821,7 +823,7 @@ export function TrackOptions(props: TrackProps) {
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
         {actions.lead}
-        <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        <strong>{bulk ? bulk.length + " tracks" : creditOf(song).title}</strong>
         {actions.deckAction}
         {sharedPlaylistPicker(actions)}
         {trackTools(actions)}

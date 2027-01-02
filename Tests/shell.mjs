@@ -2,7 +2,6 @@ import { roomPresence } from "../src/room-presence.ts";
 import assert from "node:assert/strict";
 import {
   updateButton,
-  restartWarning,
   djName,
   nameLimit,
   readRoom,
@@ -40,19 +39,6 @@ const staged = updateButton(state("auto", true), false);
 assert.equal(staged.label, "Update ready");
 assert.equal(staged.ready, true);
 assert.equal(updateButton(state("auto", true), true).label, "Restarting…");
-
-assert.equal(
-  restartWarning(true),
-  "This will end your session, stop playback and restart Selecta.",
-);
-assert.equal(
-  restartWarning(false, "background"),
-  "This will end your session, save your background recording and restart Selecta.",
-);
-assert.equal(
-  restartWarning(true, "manual"),
-  "This will end your session, stop playback, save your recording, and restart Selecta.",
-);
 
 assert.equal(djName("  DJ   Shadow \n"), "DJ Shadow");
 assert.equal(djName("\u0007Bell\u202eevil"), "Bellevil");
@@ -129,8 +115,33 @@ assert.equal(r.feed.queued, true);
 assert.deepEqual(
   readRoom(outside, room("dj-1", [host, named], { requests: ["dj-3"] })).feed
     .incoming,
-  [{ role: "dj-3", name: "Ana" }],
+  [{ role: "dj-3", name: "Ana", person: named }],
 );
+const mine = readRoom(
+  { ...r.feed, ask: "idle", withdrawn: true },
+  room("dj-3", [host, named], { requests: ["dj-3"] }),
+);
+assert.equal(mine.feed.ask, "idle", "the list is behind our own Cancel");
+assert.equal(
+  readRoom(mine.feed, room("dj-3", [host, named])).feed.ask,
+  "idle",
+  "taking it back is no answer",
+);
+for (const [access, leader, may] of [
+  ["owner", null, true],
+  ["moderator", null, true],
+  ["member", null, false],
+  ["member", "dj-1", true],
+  ["listener", "dj-1", false],
+])
+  assert.equal(
+    readRoom(
+      outside,
+      room("dj-1", [{ ...host, access }], { timing: { leader } }),
+    ).feed.host,
+    may,
+    access + " " + leader,
+  );
 const declined = readRoom(r.feed, room("dj-3", [host, named]));
 assert.equal(declined.feed.ask, "declined");
 const accepted = readRoom(

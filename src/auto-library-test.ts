@@ -29,7 +29,9 @@ export async function automaticLibrary(
   };
   const find = (q: string) => document.querySelector<HTMLElement>(q);
   const close = async () => {
-    find('dialog[open] button[aria-label="Close"]')!.click();
+    find(
+      'dialog[open] :is([data-id="editor-back"], button[aria-label="Close"])',
+    )!.click();
     await wait(() => !find("dialog[open]"), "close dialog");
   };
   const rows = (pane: string) =>
@@ -247,12 +249,15 @@ export async function automaticLibrary(
     await until("cue frame", (s) => s.view.board.decks[0].pos === 6 * 48000);
     await click("edit0");
     await click("points0");
+    await click("new-marker");
+    await wait(() => find('[data-id="marker-name"]'), "name");
     input(
-      document.querySelector<HTMLInputElement>('input[aria-label="Cue name"]')!,
+      document.querySelector<HTMLInputElement>('[data-id="marker-name"]')!,
       "My cue",
     );
     await click("store-cue");
-    await wait(() => find('[data-cue^="mine-"]'), "own cue");
+    (await wait(() => find('[data-cue^="mine-"]'), "own cue"))!.click();
+    await click("type-hot");
     await click("assign-0");
     await wait(
       () => find('[data-id="assign-0"][aria-pressed="true"]'),

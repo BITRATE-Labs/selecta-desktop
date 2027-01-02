@@ -1,6 +1,7 @@
 use super::*;
 use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};
+use std::time::SystemTime;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 fn hash(data: &[u8]) -> String {
@@ -72,7 +73,9 @@ impl Fixture {
         let receipt = sign(&self.key, r);
         let checked = self
             .store
-            .stage(&receipt, &Build::default(), |w| Ok(w.write_all(zip)?))?;
+            .stage(&receipt, &Build::default(), &|_| {}, |w| {
+                Ok(w.write_all(zip)?)
+            })?;
         self.store.schedule(&receipt)?;
         Ok(checked)
     }
@@ -248,7 +251,13 @@ fn failed_boot_recovers_and_active_release_is_verified_on_every_start() {
     assert!(f.prepare(&first, &a).is_err());
     fs::write(two.join("more.dll"), b"extra").unwrap();
     assert_eq!(f.store.next(&base, false), Some(one.clone()));
+    assert!(f.store.installed(&two, &next.release).is_err());
     fs::remove_file(two.join("more.dll")).unwrap();
+    assert!(f.store.installed(&two, &next.release).is_ok());
+    let license = fs::read(two.join("LICENSE")).unwrap();
+    fs::remove_file(two.join("LICENSE")).unwrap();
+    assert!(f.store.installed(&two, &next.release).is_err());
+    fs::write(two.join("LICENSE"), license).unwrap();
     fs::write(two.join("Selecta.exe"), b"damaged").unwrap();
     assert_eq!(f.store.next(&base, false), Some(one.clone()));
     fs::write(one.join("LICENSE"), b"wrong").unwrap();
@@ -257,6 +266,147 @@ fn failed_boot_recovers_and_active_release_is_verified_on_every_start() {
         fs::read(f.dir.path().join("Selecta.exe")).unwrap(),
         b"original"
     );
+}
+/// Windows keeps a file that is open this way, such as a running program.
+fn hold(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    fs::OpenOptions::new().read(true).share_mode(1).open(path)
+}
+#[test]
+fn earlier_versions_go_once_the_new_one_has_started() -> Result<()> {
+    let f = Fixture::new();
+    let top = &f.store.top;
+    let base = Version::parse(&Build::default().app)?;
+    let moment = || {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        SystemTime::now()
+    };
+    let update = |app: &str| -> Result<(PathBuf, Build)> {
+        moment();
+        let (release, zip) = f.report(app, None);
+        f.prepare(&release, &zip)?;
+        let dir = f.store.next(&base, false).context("No update")?;
+        Ok((dir, release.release))
+    };
+    let (one, first) = update("39.0.1")?;
+    f.store.started(&one, &first)?;
+    let (two, second) = update("40.0.1")?;
+    // The new version has no window yet, so the next start opens the first.
+    f.store.tidy(&two, moment());
+    f.store.tidy(f.dir.path(), moment());
+    f.store.tidy(&one, moment());
+    assert!(two.exists());
+    assert_eq!(f.store.next(&base, false), Some(one.clone()));
+
+    f.store.started(&two, &second)?;
+    let foreign = top.join("f".repeat(64));
+    let [stopped, running] = ["check-1", "check-2"].map(|name| top.join(name));
+    for (dir, file) in [(&foreign, "Notes.txt"), (&stopped, "download.zip")] {
+        fs::create_dir(dir)?;
+        fs::write(dir.join(file), b"x")?;
+    }
+    let start = moment();
+    moment();
+    fs::create_dir(&running)?;
+    fs::write(running.join("download.zip"), b"x")?;
+    // Downloaded, but the DJ has not chosen it yet.
+    let (offer, zip) = f.report("41.0.1", None);
+    f.prepare(&offer, &zip)?;
+    f.store.cancel()?;
+    let held = hold(&one.join("Selecta.exe"))?;
+    f.store.tidy(&two, start);
+    assert!(!one.join("LICENSE").exists() && one.join("SHA256SUMS.txt").exists());
+    drop(held);
+    f.store.tidy(&two, start);
+    assert!(!one.exists() && !stopped.exists());
+    assert!(two.exists() && foreign.exists() && running.exists());
+    assert!(top.join(&offer.archive).exists());
+    assert_eq!(f.store.next(&base, false), Some(two));
+    Ok(())
+}
+#[test]
+fn only_marked_folders_without_links_or_data_go() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let programs = dir.path();
+    let base = programs.join("Selecta");
+    let music = programs.join("Music");
+    fs::create_dir(&music)?;
+    fs::write(music.join("Track.wav"), b"x")?;
+    for (name, inside) in [
+        ("Selecta", "docs"),
+        ("Selecta.before-0.8.9", "docs"),
+        ("Selecta.next-0.8.9-77", "docs"),
+        ("Selecta.before-data", "Versions/a/data"),
+        ("Selecta.before-link", "docs"),
+        ("Selecta.before-unknown", "docs"),
+        ("Selecta-other", "docs"),
+    ] {
+        let folder = programs.join(name);
+        fs::create_dir_all(folder.join(inside))?;
+        fs::write(folder.join(inside).join("file"), [0; 1025])?;
+        if name != "Selecta.before-unknown" {
+            fs::write(folder.join("Selecta.install"), b"")?;
+        }
+    }
+    let junction = |link: &Path| {
+        std::process::Command::new("cmd.exe")
+            .args(["/C", "mklink", "/J"])
+            .args([link, &music])
+            .output()
+    };
+    fs::write(music.join("Selecta.install"), b"")?;
+    assert!(
+        junction(
+            &programs
+                .join("Selecta.before-link")
+                .join("docs")
+                .join("link")
+        )?
+        .status
+        .success()
+    );
+    assert!(
+        junction(&programs.join("Selecta.before-junction"))?
+            .status
+            .success()
+    );
+    cleanup::beside(&base);
+    let mut left: Vec<_> = fs::read_dir(programs)?
+        .map(|e| Ok(e?.file_name().into_string().unwrap()))
+        .collect::<Result<_>>()?;
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            "Music",
+            "Selecta",
+            "Selecta-other",
+            "Selecta.before-data",
+            "Selecta.before-junction",
+            "Selecta.before-link",
+            "Selecta.before-unknown"
+        ]
+    );
+    assert!(music.join("Track.wav").exists());
+
+    // Windows' list of apps follows only the copy it names.
+    let key = format!(r"Software\Selecta-test-{:016x}", rand::random::<u64>());
+    let user = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    let entry = user.create_subkey(&key)?.0;
+    entry.set_value("InstallLocation", &base.as_os_str())?;
+    entry.set_value("DisplayVersion", &"0.8.8")?;
+    let other = cleanup::register(&key, &programs.join("Selecta-other"), "9.9.9");
+    let version = entry.get_value::<String, _>("DisplayVersion");
+    let own = cleanup::register(&key, &base, "0.8.9");
+    let updated = entry.get_value::<String, _>("DisplayVersion");
+    let size = entry.get_value::<u32, _>("EstimatedSize");
+    user.delete_subkey(&key)?;
+    assert!(other.is_err() && own.is_ok());
+    assert_eq!(
+        (version?, updated?, size?),
+        ("0.8.8".into(), "0.8.9".into(), 2)
+    );
+    Ok(())
 }
 #[test]
 fn a_damaged_choice_file_is_not_off() {
@@ -376,11 +526,8 @@ fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
 }
 
 #[test]
-fn local_update_stages_during_a_take_and_only_saves_the_confirmed_session() -> Result<()> {
-    use selecta_engine::{
-        Actor, BLOCK, Output,
-        take::{History, Recorder},
-    };
+fn a_requested_update_stages_during_a_take_and_leaves_it_running() -> Result<()> {
+    use selecta_engine::{Actor, BLOCK, Output, take::Recorder};
     use std::sync::Arc;
 
     for automatic in [true, false] {
@@ -418,40 +565,11 @@ fn local_update_stages_during_a_take_and_only_saves_the_confirmed_session() -> R
         assert!(live.lock().recorder.is_some());
         assert!(!desk.updates.restarting());
 
-        let mut restart =
-            json!({"cmd":"updates","action":"restart","digest":digest,"whenIdle":false});
-        assert!(desk.dispatch(restart.clone()).is_err());
-        let decks = live
-            .lock()
-            .mix
-            .board
-            .decks
-            .map(|d| (d.id, d.rev, d.starts, d.playing));
-        restart["endSession"] = json!({"decks":decks,"recording":[key,!automatic]});
-        assert!(
-            desk.dispatch(restart.clone()).is_err(),
-            "different kind of take"
-        );
-        restart["endSession"]["recording"] = json!(["take-1001-bbbb", automatic]);
-        assert!(desk.dispatch(restart.clone()).is_err(), "different take");
+        let restart = json!({"cmd":"updates","action":"restart","digest":digest});
+        assert!(desk.dispatch(restart).is_err());
         assert!(!desk.updates.restarting());
-        restart["endSession"]["recording"] = json!([key, automatic]);
-        desk.dispatch(restart.clone())?;
-        let intent = desk.updates.restart_request().unwrap();
-        live.lock().mix.board.decks[1].starts += 1;
-        assert!(
-            desk.finish_update_session(&intent).is_err(),
-            "late controller action"
-        );
-        desk.updates.keep_running();
         assert!(live.lock().recorder.is_some());
         assert!(!folder.join("take.json").exists());
-        restart["endSession"]["decks"][1][2] = json!(live.lock().mix.board.decks[1].starts);
-        desk.dispatch(restart)?;
-        desk.finish_update_session(&desk.updates.restart_request().unwrap())?;
-        assert!(live.lock().recorder.is_none());
-        assert!(folder.join("take.json").is_file());
-        History::open(&folder)?;
     }
     Ok(())
 }
@@ -515,7 +633,8 @@ fn policy_change_failure_and_cancel_stop_the_queued_download() {
         .unwrap();
     u.handle(&startup, idle).unwrap();
     fs::write(dir.join("Fixtures/Selecta-win-x64.zip"), b"incomplete").unwrap();
-    assert!(u.handle(&download, idle).is_err());
+    let error = format!("{:#}", u.handle(&download, idle).unwrap_err());
+    assert_eq!(error, "Download failed: The connection broke off");
     assert_eq!(u.settings()["deferred"], false, "don't loop on errors");
     assert!(u.settings()["progress"].is_null());
     assert!(f.store.pending().is_none());
@@ -554,7 +673,7 @@ fn a_set_starting_during_verification_blocks_selection_even_with_cached_files() 
         .unwrap();
     u.handle(&json!({"action":"startup"}), idle).unwrap();
     f.store
-        .stage(&sign(&f.key, &release), &u.current, |out| {
+        .stage(&sign(&f.key, &release), &u.current, &|_| {}, |out| {
             Ok(out.write_all(&bytes)?)
         })
         .unwrap();
@@ -598,4 +717,57 @@ fn cancel_during_transfer_blocks_selection_and_checks_cannot_overlap() {
     assert!(u.settings()["progress"].is_null());
     assert_eq!(u.settings()["deferred"], false);
     assert!(f.store.pending().is_none());
+}
+
+#[test]
+fn a_cancel_after_the_download_keeps_the_files_for_the_next_press() {
+    let f = Fixture::new();
+    let (u, release, _) = f.transfer_case();
+    let idle = || true;
+    u.handle(&json!({"action":"check"}), idle).unwrap();
+    let prepare = json!({"action":"prepare","digest":release.selection()});
+    let steps = std::cell::RefCell::new(vec![]);
+    let result = u.handle(&prepare, || {
+        let step = u.settings()["step"].clone();
+        if step == "install" {
+            u.handle(&json!({"action":"cancel"}), idle).unwrap();
+        }
+        steps.borrow_mut().push(step);
+        true
+    });
+    assert!(result.is_err());
+    assert!(steps.borrow().contains(&json!("download")));
+    let state = u.settings();
+    assert_eq!(
+        (&state["pending"], &state["step"]),
+        (&json!(false), &Value::Null)
+    );
+    assert_eq!(state["downloaded"], true);
+    fs::remove_file(f.dir.path().join("Fixtures/Selecta-win-x64.zip")).unwrap();
+    assert_eq!(u.handle(&prepare, idle).unwrap()["pending"], true);
+}
+
+#[test]
+fn a_failed_update_names_its_step_and_can_be_tried_again() {
+    let f = Fixture::new();
+    let (u, release, bytes) = f.transfer_case();
+    let idle = || true;
+    let package = f.dir.path().join("Fixtures/Selecta-win-x64.zip");
+    u.handle(&json!({"action":"check"}), idle).unwrap();
+    let prepare = json!({"action":"prepare","digest":release.selection()});
+    let failure = || format!("{:#}", u.handle(&prepare, idle).unwrap_err());
+    fs::remove_file(&package).unwrap();
+    assert!(failure().starts_with("Download failed: "));
+    let mut damaged = bytes.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(&package, damaged).unwrap();
+    assert_eq!(failure(), "Check failed: A file is damaged");
+    let state = u.settings();
+    assert_eq!(
+        (&state["pending"], &state["step"]),
+        (&json!(false), &Value::Null)
+    );
+    assert!(f.store.pending().is_none());
+    fs::write(&package, bytes).unwrap();
+    assert_eq!(u.handle(&prepare, idle).unwrap()["pending"], true);
 }

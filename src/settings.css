@@ -1,4 +1,4 @@
-dialog:has(> .settingsPage) {
+dialog:has(> .windowPage) {
   top: 0;
   width: 100vw;
   height: 100dvh;
@@ -10,18 +10,18 @@ dialog:has(> .settingsPage) {
   background: #131820;
   overflow: hidden;
 }
-dialog[open]:has(> .settingsPage) {
+dialog[open]:has(> .windowPage) {
   display: flex;
   flex-direction: column;
 }
-dialog:has(> .settingsPage) > .popHead {
+dialog:has(> .windowPage) > .popHead {
   padding-block: 12px;
   padding-inline-start: 20px;
   margin: 0;
   border-bottom: 1px solid var(--line);
   background: #10141a;
 }
-dialog:has(> .settingsPage) .popHead button:first-child {
+dialog:has(> .windowPage) .popHead .bare:first-child {
   font-size: 1.4rem;
   color: var(--accent);
 }
@@ -362,7 +362,7 @@ button.resetSetting {
   align-items: center;
   gap: 10px;
 }
-.settingRow:has(> .resetSetting) > :first-child {
+.settingRow > :first-child {
   flex: 1;
   min-width: 0;
 }

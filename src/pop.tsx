@@ -54,7 +54,7 @@ export function Pop({
         {!page && <DialogClose id={closeId} close={close} policy={dismissal} />}
       </div>
       {scrollBody ? <div className="popScroll">{children}</div> : children}
-      <WindowTools />
+      <WindowTools leave={page ? close : undefined} />
     </dialog>
   );
 }

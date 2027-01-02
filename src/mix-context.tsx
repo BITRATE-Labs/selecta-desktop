@@ -204,10 +204,10 @@ export function MixProvider({
     artist = song?.artist ?? "";
   const localSong = song?.remote ? undefined : song;
   const genre = localSong?.meta?.Genre ?? "";
-  const styles = useMemo(
-    () => localSong?.tagGroups?.map((t) => t.name) ?? [],
-    [localSong?.tagGroups],
+  const styleKey = JSON.stringify(
+    localSong?.tagGroups?.map((t) => t.name) ?? [],
   );
+  const styles = useMemo(() => JSON.parse(styleKey) as string[], [styleKey]);
   const energy = localSong?.energy;
   const delayKey = useMemo(
     () =>

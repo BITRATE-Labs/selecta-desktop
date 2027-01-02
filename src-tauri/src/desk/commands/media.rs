@@ -41,19 +41,18 @@ impl Desk {
     }
 
     pub(super) fn library_view(self: &Arc<Self>, v: &Value) -> Result<Value> {
-        if let Some(delta) = v["since"]
-            .as_u64()
-            .and_then(|since| self.playlist_delta(since))
-        {
-            return Ok(delta);
-        }
-        if let Some(known) = v["known"]
-            .as_u64()
-            .and_then(|known| self.known_collection(known))
-        {
-            return Ok(known);
-        }
-        Ok(self.collection())
+        Ok(self.library_part(v).unwrap_or_else(|| self.collection()))
+    }
+    /// The answer to `library` as text for the window.
+    pub(crate) fn library_text(&self, v: &Value) -> Result<String> {
+        self.library_part(v)
+            .map_or_else(|| self.collection_text(), |part| Ok(part.to_string()))
+    }
+    fn library_part(&self, v: &Value) -> Option<Value> {
+        let part =
+            |name: &str, read: &dyn Fn(u64) -> Option<Value>| v[name].as_u64().and_then(read);
+        part("since", &|since| self.small_answer(since))
+            .or_else(|| part("known", &|known| self.known_collection(known)))
     }
 
     #[cfg(windows)]

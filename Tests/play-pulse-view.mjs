@@ -106,10 +106,9 @@ try {
     window.changeDeck=o=>{Object.assign(snap.view.board.decks[0],o);snap.token++;};
     // Points on the outline of the button, from the middle of the top on.
     window.rim=(inset)=>{
-      const b=face().getBoundingClientRect(), w=b.width-2*inset, h=b.height-2*inset, r=Math.min(w,h)/2;
+      const b=face().getBoundingClientRect(), w=b.width-2*inset, h=b.height-2*inset;
       const path=document.createElementNS("http://www.w3.org/2000/svg","path");
-      const arc=(x,y)=>"A"+r+" "+r+" 0 0 1 "+x+" "+y;
-      path.setAttribute("d","M"+w/2+" 0H"+(w-r)+arc(w,r)+"V"+(h-r)+arc(w-r,h)+"H"+r+arc(0,h-r)+"V"+r+arc(r,0)+"Z");
+      path.setAttribute("d","M"+w/2+" 0H"+w+"V"+h+"H0V0Z");
       const length=path.getTotalLength();
       return (share)=>path.getPointAtLength((share+1)%1*length);
     };
@@ -123,7 +122,7 @@ try {
         fixed: Math.abs(r.width - face().querySelector(".playPulse").getBoundingClientRect().width) < 1 &&
           Math.abs(r.height - face().querySelector(".playPulse").getBoundingClientRect().height) < 1,
         corners: getComputedStyle(face()).borderRadius===getComputedStyle(face().querySelector(".playPulse")).borderRadius &&
-          Math.abs(parseFloat(getComputedStyle(face()).borderRadius) - Math.min(r.width,r.height)/2) < 1.5};
+          getComputedStyle(face()).borderRadius==="4px"};
     };
   `,
   );
@@ -159,9 +158,7 @@ try {
     [201, 95],
     [70, 70],
   ]) {
-    await e(
-      `face().style.cssText="width:${width}px;height:${height}px;--round:${Math.min(width, height) / 2}px"`,
-    );
+    await e(`face().style.cssText="width:${width}px;height:${height}px"`);
     await delay(80);
     await checkTravel();
   }

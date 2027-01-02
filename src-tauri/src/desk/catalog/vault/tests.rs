@@ -1,3 +1,4 @@
+mod full;
 mod queue;
 mod website;
 use super::*;
@@ -627,7 +628,6 @@ fn an_update_waits_only_for_an_upload_that_would_be_lost() -> Result<()> {
         "auto-vault-guard".into(),
         true,
     )?;
-    let update = crate::updates::Restart::Idle;
     for alone in [false, true] {
         {
             let mut q = desk.vault.lock();
@@ -636,9 +636,9 @@ fn an_update_waits_only_for_an_upload_that_would_be_lost() -> Result<()> {
             q.add("Tone.wav".into(), 1, What::Keep { id, alone }, false);
         }
         assert!(desk.check_profile_switch().is_err());
-        assert_eq!(desk.restart_mode(Some(&update)).is_err(), alone);
+        assert_eq!(desk.restart_mode(true).is_err(), alone);
         desk.vault.lock().stop();
-        desk.restart_mode(Some(&update)).map(drop)?;
+        desk.restart_mode(true).map(drop)?;
     }
     Ok(())
 }

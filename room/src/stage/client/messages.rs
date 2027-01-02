@@ -74,8 +74,8 @@ impl Client {
             && copy.through > self.buffer_at
         {
             let mut live = self.live.lock();
-            let seq = live.mix.accepted_sequence();
-            let heard = live.mix.heard_through();
+            let seq = self.ahead.sequence(&live);
+            let heard = self.ahead.heard_through(&live);
             let clock = live.clock.as_mut().unwrap();
             if clock.running
                 && copy.through <= heard
@@ -114,6 +114,10 @@ impl Client {
                 requests,
             } => self.roster(people, voting, timing, first_seq, settings, requests),
             Msg::Ping(t) => return link.control.send(&Msg::Pong(t)),
+            Msg::AskAs(scope) => {
+                let id = roles::handle(scope);
+                return link.control.send(&Msg::Manage(Manage::Handle { id }));
+            }
             Msg::Pulse(t) => return self.pulse(link, t),
             Msg::Commit(m) => return self.commit_event(*m),
             Msg::First(_)
@@ -220,6 +224,12 @@ impl Client {
                 .retain(|entry| entry.seen_ms.is_some() && dj(entry.role));
             g.chat.clear();
         }
+        if !people
+            .iter()
+            .any(|p| p.role == self.role && p.access == Access::Owner)
+        {
+            g.nevers = None;
+        }
         g.people = people;
         g.timing = timing;
         g.settings = settings;
@@ -278,6 +288,7 @@ impl Client {
                     group.receive_pointers(self.now(), self.role, frame);
                 }
             }
+            Msg::Nevers(list) => self.status.lock().group.as_mut().unwrap().nevers = Some(list),
             Msg::Notice(text) => self.notice(text),
             Msg::Ballot(b) => self.status.lock().group.as_mut().unwrap().ballot = Some(b),
             Msg::Update(text) => {
@@ -485,6 +496,7 @@ impl Client {
             self.forgotten(key, clip);
         }
         self.live.lock().mix.keep_samples(&[]);
+        self.ahead.forget_samples();
         self.sources.remove(&key);
         self.streams.remove(&key);
         self.authorized.remove(&key);
@@ -547,12 +559,7 @@ impl Client {
             }
         } else {
             let mut l = self.live.lock();
-            ensure!(
-                l.mix.accepted_sequence() + 1 == p.event.seq && p.event.at >= l.mix.frame,
-                InterruptionKind::ControlOrder
-            );
-            rejoin::bind(&mut l.mix, &p.event.board.sampler, &self.clips)?;
-            l.mix.queue(p)?;
+            self.ahead.commit(&mut l, p, &self.clips)?;
             drop(l);
             self.status.lock().deltas += 1;
         }

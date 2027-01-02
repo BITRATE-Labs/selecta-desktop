@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 #[path = "tempo/gestures.rs"]
 mod gestures;
+#[path = "tempo/reset.rs"]
+mod reset;
 
 #[test]
 fn live_load_opener_is_ready_at_zero_without_moving_the_saved_cue() {

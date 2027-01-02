@@ -32,7 +32,22 @@ function duetControls(me: 0 | 1, flx: boolean, notes: Report) {
     [0xb0 + me, n, v >> 7],
     [0xb0 + me, n + 32, v & 127],
   ];
-  const playButton = () => (flx ? midi(...button(11)) : click("play" + me));
+  // A press of the mouse. Without one the start counts as an assistant's.
+  const press = async () => {
+    const play = await wait(
+      () => document.querySelector(selector("play" + me) + ":enabled"),
+      "Play",
+    );
+    play.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        pointerType: "mouse",
+        isPrimary: true,
+        bubbles: true,
+      }),
+    );
+    await sleep(120);
+  };
+  const playButton = () => (flx ? midi(...button(11)) : press());
   return { midi, button, fader, playButton, flx };
 }
 type Controls = ReturnType<typeof duetControls>;
@@ -107,25 +122,16 @@ async function prepareDuet(
   return { list, selected, loaded };
 }
 
-async function enableSnap(me: 0 | 1) {
-  await click("viewPrefs");
-  await click("pref-quantize");
-  await click("doneView");
-  await click("quant" + me);
-  check(
+async function setSnap(me: 0 | 1, on: boolean) {
+  const lit = () =>
     document
       .querySelector(selector("quant" + me))
-      ?.getAttribute("aria-pressed") === "true",
-    "quantize off",
-  );
+      ?.getAttribute("aria-pressed") === String(on);
+  if (!lit()) await click("quant" + me);
+  await wait(lit, "quantize button");
 }
 
-function barClock(
-  host: boolean,
-  snapButtons: boolean,
-  loaded: Snapshot,
-  notes: Report,
-) {
+function barClock(host: boolean, loaded: Snapshot, notes: Report) {
   // No shared epoch, injected sample targets or scheduled requests.
   // Estimate lead from the live room display, then issue ordinary controls.
   const timings: number[][] = [];
@@ -148,13 +154,10 @@ function barClock(
       previous = received;
       check(s.room?.online, "connection interrupted");
       const p = s.view.board.decks[0].pos;
-      const lead =
-        (snapButtons ? s.room.lead_ms / 2 + 5 : s.room.lead_ms) +
-        (host ? 0 : 0.5 * s.room.rtt_ms);
-      // Use the same manual tap window as the countdown. Press in
-      // the preceding beat when the optional grid button is lit.
+      const lead = s.room.lead_ms + (host ? 0 : 0.5 * s.room.rtt_ms);
+      // Use the same manual tap window as the countdown.
       const readback = (received - sent) / 2;
-      const left = (goal - p) / 48 - lead - readback - (snapButtons ? 215 : 0);
+      const left = (goal - p) / 48 - lead - readback;
       if (left <= 0) {
         probes.push({
           bar: n,
@@ -181,10 +184,8 @@ async function bringInB(
   { playButton, midi, fader, flx }: Controls,
 ) {
   if (flx) await midi(...fader(19, 16383), ...fader(15, 8192));
-  else {
-    key("m");
-    key("x");
-  }
+  // The other DJ's X swaps the bass of both decks.
+  else key("m");
   await bar(40);
   if (flx) await midi(...fader(19, 0));
   else key("m");
@@ -233,7 +234,7 @@ export async function duet(name: string, notes: Report) {
     controls,
     notes,
   );
-  if (snapButtons) await enableSnap(me);
+  await setSnap(me, snapButtons);
   const early = firstRecorder === (host ? "host" : "friend");
   if (!early) await sleep(700);
   const take = await send<string>("start", { replay: true, wav: true });
@@ -242,7 +243,7 @@ export async function duet(name: string, notes: Report) {
   await sleep(early ? 1900 : 1200);
   if (host) await controls.playButton();
   await until("A on air", (s) => s.view.board.decks[0].playing);
-  await playDuet(host, barClock(host, snapButtons, loaded, notes), controls);
+  await playDuet(host, barClock(host, loaded, notes), controls);
   const done = await until("both paused", (s) =>
     s.view.board.decks.every((d) => !d.playing),
   );

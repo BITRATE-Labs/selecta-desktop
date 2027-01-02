@@ -52,6 +52,7 @@ fn metadata(root: &Path, mut fields: Fields, checked: &mut HashSet<PathBuf>) -> 
         ..Default::default()
     };
     if item.fields.remove("Streaming").is_some() {
+        item.fields.insert("Kind".into(), "Streaming".into());
         item.issue = "Engine DJ streaming track requires a local audio file".into();
     } else if let Some(path) = path.filter(|p| snapshot::safe_audio(p) && virtualdj::local_path(p))
     {

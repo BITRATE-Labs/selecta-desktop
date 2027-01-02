@@ -1,4 +1,4 @@
-import { Empty } from "./empty";
+import { Empty, Failed } from "./empty";
 import { PaneDestination } from "./track-placement";
 import { PlaylistMatch } from "./playlist-target";
 import { AbsentTracks } from "./track-visibility";
@@ -208,6 +208,13 @@ function playlistStatus(
     );
 }
 
+function friendStatus({ source: { friend } }: PaneView) {
+  if (friend?.problem)
+    return <Failed problem={friend.problem} retry={() => friend.again?.()} />;
+  if (friend?.reading) return <Empty state="busy" name="Loading tracks…" />;
+  return friend?.tracks.length ? <NoMatches /> : undefined;
+}
+
 function emptyHidden(view: PaneView) {
   return (
     <Empty
@@ -259,6 +266,7 @@ function emptyMessage(view: PaneView, syncButton: ReactNode) {
       />
     );
   if (view.source.vault) return <VaultEmpty />;
+  if (view.source.friend) return friendStatus(view);
   if (source === "hidden" && !sourceRows.length) return emptyHidden(view);
   if (source === "favorites" && !sourceRows.length)
     return (
@@ -292,7 +300,7 @@ function trackRows(view: PaneView, syncButton: ReactNode, reset: ReactNode) {
     dropMatches,
     sorting,
     rows,
-    matching,
+    all,
     missing,
   } = view.tracks;
   const { index } = view;
@@ -316,7 +324,7 @@ function trackRows(view: PaneView, syncButton: ReactNode, reset: ReactNode) {
       }
       afterRows={reset}
       rows={rows}
-      all={matching}
+      all={all}
       missing={missing.length}
       index={index}
       select={select}
@@ -521,7 +529,7 @@ export const WindowPane = memo(function WindowPane(props: PanelProps) {
   const syncButton = syncPlaylists(view);
   const filters = usePaneFilters(view, syncButton);
   const { treePixels, width } = useTreeWidth(view);
-  const { active, focus, activate, number } = props;
+  const { active, focus, activate, number, wide } = props;
   const { sorting } = view.tracks;
   const { remote } = view.source;
   return (
@@ -529,6 +537,7 @@ export const WindowPane = memo(function WindowPane(props: PanelProps) {
       className={
         "shelf " +
         (active ? "current" : "") +
+        (wide ? " wide" : "") +
         (focus === "panes" ? " controllerPane" : "")
       }
       aria-busy={sorting}

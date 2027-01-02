@@ -24,6 +24,11 @@ fn doubling(ratio: f64) -> Option<i8> {
     (n.abs() <= 2. && (ratio / 2_f64.powi(n as i32) - 1.).abs() <= 0.1).then_some(n as i8)
 }
 
+/// A deck that plays goes back to its own tempo in 300 ms, 10 ms at a time.
+/// A step at once is heard as a jump, above all with Key Lock off.
+pub(super) const RETURN: u32 = 14_400;
+const RETURN_STEP: u32 = 480;
+
 // A grid crossing between output samples belongs to this frame.
 fn phase_wait(offset: f64, step: f64, speed: f64) -> Result<u64> {
     if speed <= 0. || (0.0..=speed + 1e-6).contains(&offset) {
@@ -34,7 +39,7 @@ fn phase_wait(offset: f64, step: f64, speed: f64) -> Result<u64> {
     let wait = (frames - 1e-6).ceil() as u64;
     ensure!(
         wait <= 4 * u64::from(RATE),
-        "The beat is over four seconds away. Raise the tempo or turn off Sync"
+        "The beat is over four seconds away. Raise the tempo"
     );
     Ok(wait)
 }
@@ -131,8 +136,30 @@ impl Deck {
         self.sync = false;
         self.explicit_sync = false;
     }
+    /// Whether this press keeps the beat, also without Sync.
+    pub fn keeps_beat(&self, m: &Change) -> bool {
+        m.keep_beat && !self.no_tempo && self.has_grid != Some(false)
+    }
     pub fn follows(&self, side: usize) -> bool {
         self.sync && self.leader != side
+    }
+    /// The tempo a controller's fader has to come past before it moves this
+    /// deck. On the way back to the own tempo that is already zero.
+    pub fn pickup_bpm(&self) -> Option<f64> {
+        if self.returning != 0 {
+            return Some(self.marks.bpm);
+        }
+        self.held_bpm
+    }
+    /// Tempo reset is on: this deck plays at its own tempo until a DJ turns it
+    /// off, presses Sync or loads the next track.
+    pub fn tempo_locked(&self, side: usize) -> bool {
+        self.ready() && self.tempo_lock && !self.follows(side)
+    }
+    /// In earlier takes the lock stayed on through Sync and a load, and held
+    /// no tempo.
+    pub(super) fn old_tempo_lock(&self) -> bool {
+        self.tempo_lock && self.held_bpm.is_none()
     }
     pub(super) fn effective_pitch(&self) -> f64 {
         self.held_bpm
@@ -144,6 +171,7 @@ impl Deck {
     fn hold(&mut self, bpm: f64) {
         // Releasing sync or promoting a follower must never change the mix.
         self.doubling = 0;
+        self.returning = 0;
         // The most a recording or a room accepts.
         let bpm = bpm.min(720.);
         // A non-native tempo can no longer truthfully show a locked zero.
@@ -160,6 +188,10 @@ impl Deck {
             return;
         }
         let next = value.clamp(-self.range, self.range);
+        // A hand on the fader ends the way back to zero.
+        if std::mem::take(&mut self.returning) != 0 {
+            self.held_bpm = Some(self.marks.bpm);
+        }
         let target = self.effective_pitch();
         // Retain the accepted tempo across a handoff until the physical fader
         // catches up. A deliberate reset always returns to the original tempo.
@@ -378,6 +410,51 @@ impl Board {
             }
         }
     }
+    /// Back to the track's own tempo. A follower leaves Sync, so the decks it
+    /// played with stay as they are. The decks on a source follow it back.
+    /// The fader is held at zero until a controller's own comes past it.
+    pub(super) fn reset_tempo(&mut self, i: usize, lock: bool) {
+        let tempo = self.bpm(i);
+        // A stopped source can still carry decks that play.
+        let playing = self.mask(|j, d| d.playing && (j == i || d.follows(j) && d.leader == i)) != 0;
+        let d = &mut self.decks[i];
+        let own = d.marks.bpm;
+        let changed = (tempo - own).abs() > 1e-8;
+        if d.follows(i) && (changed || lock) {
+            d.release_sync(tempo);
+        }
+        if lock {
+            // Also a source, or the next Master would take it along.
+            d.sync = false;
+            d.explicit_sync = false;
+        }
+        d.pitch = 0.;
+        let glides = changed && playing;
+        d.held_bpm = Some(if glides { tempo } else { own });
+        d.returning = if glides { RETURN } else { 0 };
+        d.tempo_lock |= lock;
+    }
+    pub(super) fn glide_tempo(&mut self, frames: u64) {
+        for (i, d) in self.decks.iter_mut().enumerate() {
+            if d.returning == 0 {
+                continue;
+            }
+            // `motion_span` ends at every step.
+            d.returning = d.returning.saturating_sub(frames as u32);
+            if d.follows(i) {
+                d.returning = 0;
+            }
+            let own = d.marks.bpm;
+            let steps = f64::from(d.returning / RETURN_STEP);
+            if d.returning == 0 {
+                d.held_bpm = Some(own);
+            } else if d.returning % RETURN_STEP == 0
+                && let Some(bpm) = &mut d.held_bpm
+            {
+                *bpm = own + (*bpm - own) * steps / (steps + 1.);
+            }
+        }
+    }
     pub(super) fn choose_master(&mut self, i: usize, on: bool) -> Result<()> {
         if on {
             ensure!(!self.decks[i].no_tempo, "Deck {} has no BPM yet", i + 1);
@@ -443,6 +520,7 @@ impl Board {
         // Choose half or double time before moving the playhead. A correction
         // in the old count can leave the deck a whole beat away.
         let d = &mut self.decks[i];
+        d.tempo_lock = d.old_tempo_lock();
         d.sync = true;
         d.leader = source;
         d.explicit_sync = self.tempo_master != Some(source);
@@ -520,8 +598,8 @@ impl Board {
         }
         self.decks[i].release_sync(tempo);
     }
-    /// A pad recalls the cue on the running clock. A stopped deck can park
-    /// exactly at a cue, and an independent deck still jumps immediately.
+    /// A pad recalls the cue on the running clock, without Sync on the deck's
+    /// own if the press asks for it. A stopped deck can park exactly at a cue.
     pub(super) fn pad_clock(&self, m: &Change) -> Option<Deck> {
         if !m.hot_cue || !matches!(m.op, Op::Seek | Op::CueLoop) {
             return None;
@@ -536,35 +614,130 @@ impl Board {
         } else if self.solid(i) != 0 {
             // Moving the clock must not yank the other decks to a new beat.
             self.beat(i)
+        } else if d.keeps_beat(m) {
+            d.on_beat()
         } else {
             None
         }
     }
 
-    /// A synced deck at the first sample cannot move earlier to meet the beat.
-    /// Schedule the press instead of seeking forward by almost a whole beat.
-    pub fn press_delay(&self, m: &Change) -> Result<u64> {
-        if m.op == Op::Play
-            && m.place.is_none()
-            && let Some(d) = self.decks.get(m.side)
-            && d.ready()
-            && !d.playing
+    /// A marker so close to the start of a synced deck that no beat of the
+    /// others fits before it. A jump right there would end Sync.
+    pub(super) fn crowded(&self, m: &Change) -> bool {
+        let d = Deck {
+            loop_out: 0.,
+            ..self.decks[m.side]
+        };
+        d.running()
             && d.follows(m.side)
             && !d.loose
-            && !d.looping()
-            && d.pos < d.length as f64
-            && let Some(source) = self.beat(d.leader)
-        {
-            let (offset, step) = d.phase_correction(d.pos, &source);
-            if d.pos == 0. || d.pos + offset < 0. {
-                return phase_wait(offset, step, self.base_speed(m.side));
-            }
-        }
-        if m.next_beat {
+            && self.marker_seek(m)
+            && self
+                .beat(d.leader)
+                .is_some_and(|beat| d.matched_position(m.value, &beat, true).is_none())
+    }
+
+    /// How long a press waits for its beat.
+    pub fn press_delay(&self, m: &Change) -> Result<u64> {
+        let m = &m.resolve(self);
+        if m.op == Op::Play && m.place.is_none() {
+            let start = self.start(m.side, m.next_beat)?;
+            Ok(start.map_or(0, |(wait, _)| wait))
+        } else if m.next_beat {
             self.button_delay()
         } else {
             self.hot_cue_delay(m)
         }
+    }
+
+    /// The beat Sync places a start of this deck on.
+    fn sync_beat(&self, i: usize) -> Option<Deck> {
+        let d = &self.decks[i];
+        (d.follows(i) && !d.loose)
+            .then(|| self.beat(d.leader))
+            .flatten()
+    }
+
+    /// A start has to ask for the beat. With Sync it is there already, and an
+    /// older room would wait for the next one. A leader nobody hears gives its
+    /// clock to the deck that starts, and with it the beat.
+    pub fn asks_beat(&self, i: usize) -> bool {
+        self.sync_beat(i).is_none() || !self.live_tempo(self.decks[i].leader)
+    }
+
+    /// Frames a stopped deck waits before its start, and the place it starts
+    /// from to meet the beat that plays. It waits only where the track has no
+    /// room, or where a late press would skip most of its very first sound.
+    pub fn start(&self, i: usize, quantize: bool) -> Result<Option<(u64, f64)>> {
+        let Some(mut d) = self.decks.get(i).copied() else {
+            return Ok(None);
+        };
+        let speed = self.base_speed(i);
+        if !d.ready() || d.playing || speed <= 0. {
+            return Ok(None);
+        }
+        if d.pos >= d.length as f64 {
+            d.pos = 0.;
+        }
+        let room =
+            |offset: f64, beat: f64| d.pos + offset >= 0. && (d.pos > 0. || offset < beat / 4.);
+        if let Some(source) = self.sync_beat(i) {
+            if d.looping() {
+                return Ok(None);
+            }
+            let (offset, step) = d.phase_correction(d.pos, &source);
+            return Ok(Some(if room(offset, step) {
+                (0, d.pos + offset)
+            } else {
+                (phase_wait(offset, step, speed)?, d.pos)
+            }));
+        }
+        let Some(source) = self
+            .clock_deck()
+            .filter(|_| quantize)
+            .and_then(|j| self.beat(j))
+        else {
+            return Ok(None);
+        };
+        let own = beat(self.bpm(i));
+        let clock = beat(self.bpm_of(&source));
+        let mut period = clock;
+        if d.no_tempo
+            || [&d, &source].iter().any(|d| d.has_grid == Some(false))
+            || period > 4. * f64::from(RATE)
+        {
+            return Ok(None);
+        }
+        if let Some(n @ 1..) = doubling(period / own) {
+            period /= 2_f64.powi(n.into());
+        }
+        // Without Sync the tempos may differ, so this counts time, not phase:
+        // one beat of each meets and both go on at their own tempo.
+        let until = |d: &Deck, beat_now: f64| (d.marks.grid - d.pos) / beat(d.marks.bpm) * beat_now;
+        // The next beat, or the one just heard up to a quarter of a beat after.
+        let near = |until: f64, period: f64| until - ((until / period + 0.25).floor() * period);
+        let mut next = near(until(&source, clock), period);
+        if next >= own {
+            next -= period;
+        }
+        let offset = (until(&d, own) - next) / own;
+        let offset = (offset - (offset + 0.5).floor()) * beat(d.marks.bpm);
+        if !room(offset, beat(d.marks.bpm)) {
+            // The first beat heard meets one, wherever the grid is counted from.
+            let gap = near(until(&d, own), own) - next;
+            return Ok(Some((phase_wait(gap, period, 1.)?, d.pos)));
+        }
+        let pos = d.pos + offset;
+        Ok(Some((
+            0,
+            if d.looping() {
+                d.loop_in + (pos - d.loop_in).rem_euclid(d.loop_out - d.loop_in)
+            } else if pos < d.length as f64 {
+                pos
+            } else {
+                d.pos
+            },
+        )))
     }
 
     /// Near the file start there may be no room to lead into the cue. A
@@ -810,6 +983,9 @@ impl Board {
             }
             if let Some(left) = d.jog.hold_left() {
                 span = span.min(left);
+            }
+            if d.returning != 0 {
+                span = span.min(u64::from((d.returning - 1) % RETURN_STEP + 1));
             }
             if d.playing && !d.jog.moving() && !d.looping() && self.base_speed(i) > 0. {
                 span = span.min(

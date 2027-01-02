@@ -66,6 +66,7 @@ try {
   await size(1366, 768);
   await navigate("library=40&playing");
   await until('!!document.querySelector(".roomPen")');
+  await until(`!!document.querySelector('.song[data-position="3"]')`);
   const play = await middle('[data-midi="a.play"]');
   const fader = await middle('[data-midi="a.fader"]');
   const wave = await middle(".wideWave");

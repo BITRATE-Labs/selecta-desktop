@@ -698,6 +698,10 @@ fn loopback_reconnects_with_fresh_headers_and_a_keyframe_while_audio_keeps_going
     assert_eq!(stream.first().state, "stopped");
 }
 
+/// How far a picture can be ahead of the last sound packet, in milliseconds:
+/// the time a late callback is waited for, and four AAC frames in the encoder.
+const LATE: u32 = TAP_BLOCKS as u32 * 10 + 4 * 1024 / 48;
+
 #[test]
 fn the_sound_goes_on_with_a_still_picture_until_another_page_draws() {
     let server = listener();
@@ -728,7 +732,7 @@ fn the_sound_goes_on_with_a_still_picture_until_another_page_draws() {
             let at = peer.reader.at;
             if kind == 9 {
                 let heard = sound.unwrap_or(at);
-                assert!(at.abs_diff(heard) < 150, "picture {at}, sound {heard}");
+                assert!(at.abs_diff(heard) <= LATE, "picture {at}, sound {heard}");
                 return (at, data);
             }
             assert_eq!((kind, data[0]), (8, 0xaf));

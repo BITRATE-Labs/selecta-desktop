@@ -12,12 +12,14 @@ import {
   cloneBlocked,
   cloneBusy,
   ejectWays,
+  resetHint,
 } from "./deck-header";
 import { useRoomView } from "./deck-presentation";
 import { deckState, type DeckState, type StripProps } from "./deck-state";
 import { Icon } from "./icons";
 import { Flyout } from "./library-menus";
 import { PingRow } from "./ping";
+import { tempoLocked } from "./pickup-rules";
 import { sendCut, sendReaction, useRoomFeed } from "./public-rooms";
 import { ReactionBar } from "./reaction-picker";
 import type { Song } from "./api";
@@ -94,6 +96,7 @@ export function DeckMenu({
   const { live, settings, access } = useRoomFeed();
   const density = useRoomView();
   const sides = useVisibleSides();
+  const locked = tempoLocked(d, i);
   const free = sides.some((j) => j !== i && !cloneBlocked(state, j));
   // Never act on a track that took the place of the one picked.
   const loaded = d.id + "/" + d.rev;
@@ -140,6 +143,16 @@ export function DeckMenu({
             <span>Clone to</span>
             <CloneButtons state={state} sides={sides} done={close} />
           </div>
+        )}
+        {!readOnly && !empty && !d.no_tempo && (
+          <Row
+            id="menu-tempo-reset"
+            icon={locked ? "check" : "reset"}
+            hint={resetHint(d, locked)}
+            run={then(() => state.go("tempo_lock", locked ? 0 : 1))}
+          >
+            Tempo reset
+          </Row>
         )}
         {!readOnly && !song?.remote && (
           <Row id="menu-grid" icon="mark" run={then(edit)}>

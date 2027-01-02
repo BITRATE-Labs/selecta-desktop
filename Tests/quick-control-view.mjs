@@ -100,7 +100,7 @@ async function checkTransport(id, action) {
     const a=top.getBoundingClientRect(), b=play.getBoundingClientRect();
     return [
       radius(top)===radius(actual.querySelector("${action}")),
-      play.matches(".running") || radius(play)===radius(actual.querySelector(".playRing.play")),
+      radius(play)===radius(actual.querySelector(".playRing.play")),
       a.width===b.width && a.width>a.height && b.height>a.height && a.bottom<b.top
     ];
   })()`);
@@ -152,7 +152,7 @@ async function setupEntry() {
     await e(
       "[...document.querySelectorAll('.setupPresets strong')].map(el=>el.innerText)",
     ),
-    ["Selecta", "Rekordbox-style"],
+    ["Rekordbox", "Selecta"],
   );
 }
 async function customize(scale = 100) {
@@ -168,7 +168,7 @@ async function express(id, preferred) {
   await customize();
   await click("[data-id=setup-" + id + "]");
   await until(
-    `!document.querySelector('dialog[open]') && byId('autoplay').disabled===${!preferred}`,
+    `!document.querySelector('dialog[open]') && (byId('autoplay').ariaPressed==='true')===${preferred}`,
   );
   assert.deepEqual(
     await e(`[snap.deck_settings.smart_load, !!snap.deck_settings.snap_cue, !!snap.deck_settings.solo_fader, !!snap.deck_settings.phrase_call,
@@ -183,6 +183,25 @@ async function express(id, preferred) {
     ],
   );
   assert.equal(await e("sent.length"), 0);
+}
+// Nothing starts or jumps before Play until a style with Live load is chosen.
+async function skipped() {
+  await customize();
+  await e("jump('Skip setup')");
+  await until("!document.querySelector('dialog[open]')");
+  assert.deepEqual(
+    await e(`[choices,sent,snap.deck_settings.smart_load,byId('autoplay').ariaPressed,
+      document.querySelector(".deck .transport").dataset.transport,
+      JSON.parse(localStorage["test.settings"]).values["load.mode"] ?? "default"]`),
+    [[], [], false, "false", "wide", "default"],
+  );
+  // Autoplay needs Smart deck loading and turns it on.
+  await click("[data-id=autoplay]");
+  await until("byId('autoplay').ariaPressed==='true'");
+  assert.deepEqual(await e("choices"), [["smart_load", true]]);
+  await click("[data-id=autoplay]");
+  await until("byId('autoplay').ariaPressed==='false'");
+  assert.equal(await e("snap.deck_settings.smart_load"), true);
 }
 async function checkLargeText() {
   await size(1100, 720);
@@ -250,18 +269,17 @@ async function deckButtons() {
 async function loading() {
   await e("jump('Continue')");
   await setupPage(2);
-  await shot("setup-loading");
-  await press("Tab", "Tab", 9);
-  await until("document.activeElement?.matches('.setupLiveLoad button')");
-  await press(" ", "Space", 32);
   await until(
     "document.querySelector('.setupLiveLoad button').ariaPressed==='false' && !!document.querySelector('[aria-label=\"Track loading\"]')",
   );
   await shot("setup-paused");
+  await press("Tab", "Tab", 9);
+  await until("document.activeElement?.matches('.setupLiveLoad button')");
   await press(" ", "Space", 32);
   await until(
     "document.querySelector('.setupLiveLoad button').ariaPressed==='true'",
   );
+  await shot("setup-loading");
   await e(`(()=>{
     const select=document.querySelector('[aria-label="Track start point"]');
     select.value='drop';
@@ -284,17 +302,18 @@ async function firstTrack() {
   await e("jump('Continue')");
   await setupPage(3);
   await shot("setup-first-track");
-  await click("[data-id=setup-smart-load]");
   await until(
     "byId('setup-autoplay').disabled && !byId('setup-smart-load').checked",
   );
   await click("[data-id=setup-smart-load]");
   await until(
-    "byId('setup-autoplay').checked && !byId('setup-autoplay').disabled",
+    "!byId('setup-autoplay').checked && !byId('setup-autoplay').disabled",
   );
+  await click("[data-id=setup-autoplay]");
+  await until("byId('setup-autoplay').checked");
   await click("[data-id=setup-zero]");
   await click("[data-id=setup-fader]");
-  await until("!byId('setup-zero').checked && !!snap.deck_settings.solo_fader");
+  await until("byId('setup-zero').checked && !!snap.deck_settings.solo_fader");
 }
 async function controller() {
   await e("jump('Continue')");
@@ -333,7 +352,7 @@ async function backThroughWizard() {
     if (n === 3)
       assert.deepEqual(
         await e("[byId('setup-zero').checked,byId('setup-fader').checked]"),
-        [false, true],
+        [true, true],
       );
   }
   assert.equal(await e("byId('setup-deck-snap').ariaPressed"), "true");
@@ -346,6 +365,7 @@ async function backThroughWizard() {
 }
 try {
   await install(code);
+  await skipped();
   await express("classic", false);
   await express("selecta", true);
   await customize();

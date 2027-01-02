@@ -2,7 +2,7 @@
 mod selecta;
 #[cfg(test)]
 pub(crate) use selecta::fake;
-pub(crate) use selecta::{Listing, Partial, Refusal, STAYS, Stored, Transit};
+pub(crate) use selecta::{Listing, Partial, Refusal, STAYS, Stored, Transit, Usage};
 mod vrdex;
 use anyhow::{Context, Result, bail, ensure};
 use selecta_room::stage::Profile;
@@ -94,7 +94,7 @@ impl Services {
     pub fn selecta_ready(&self) -> bool {
         self.selecta.active()
     }
-    pub fn friend_audio(&self, target: &Value) -> Result<(String, Vec<u8>)> {
+    pub fn friend_audio(&self, target: &Value) -> Result<selecta::borrowed::Borrowed> {
         ensure!(
             matches!(self.mode, Mode::Online),
             "Test profiles stay offline"

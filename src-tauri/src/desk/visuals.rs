@@ -23,6 +23,8 @@ pub(super) struct Store {
     lighting: lighting::Link,
     // Present only while the desk requests DJ credits. Never save this in a layout.
     solo_dj: Mutex<String>,
+    /// Decks the DJ has in view, or 0 until the desk says. Never saved.
+    lanes: std::sync::atomic::AtomicU8,
     /// Who is on stage, as the desk last said. Never saved.
     djs: Mutex<Vec<StageDj>>,
     // A single confirmed public listing. Never store the grant in Program.
@@ -192,6 +194,7 @@ impl Store {
             black: Mutex::default(),
             lighting: lighting::Link::default(),
             solo_dj: Mutex::default(),
+            lanes: std::sync::atomic::AtomicU8::new(0),
             djs: Mutex::default(),
             listener: Mutex::default(),
             published: read(root, PROGRAM)
@@ -245,6 +248,12 @@ impl Store {
             .map(|name| name.clone())
             .unwrap_or_default()
     }
+    pub(super) fn write_lanes(&self, state: &mut Value) {
+        let lanes = self.lanes.load(Ordering::Relaxed);
+        if lanes > 0 {
+            state["lanes"] = json!(lanes);
+        }
+    }
     /// A replay shows nobody. A busy lock keeps the last frame's tiles.
     pub(super) fn write_djs(&self, state: &mut Value) {
         if !state["review"].is_null() {
@@ -282,6 +291,12 @@ impl Store {
                 "Invalid DJ name"
             );
             *self.solo_dj.lock() = name.to_owned();
+            return Ok(Value::Null);
+        }
+        if v["action"] == "lanes" {
+            let count: u8 = field(v, "count")?;
+            ensure!((1..=16).contains(&count), "Invalid deck count");
+            self.lanes.store(count, Ordering::Relaxed);
             return Ok(Value::Null);
         }
         if v["action"] == "djs" {
