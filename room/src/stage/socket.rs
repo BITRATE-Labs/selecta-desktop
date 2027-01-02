@@ -725,9 +725,8 @@ mod tests {
             key: edge::listen_key(host.admission),
             ..host
         };
-        let dialing = thread::spawn(move || {
-            dial(guest, [1; 16], "", None, bounded(4).0, Duration::ZERO).map(drop)
-        });
+        let dialing =
+            thread::spawn(move || dial(guest, [1; 16], "", None, bounded(4).0, Duration::ZERO));
         let (tx, rx) = bounded(4);
         let mut lanes = vec![];
         for bulk in [false, true] {
@@ -739,7 +738,9 @@ mod tests {
             assert!(port.bulk == bulk && port.listener && port.backfill);
             lanes.push(port);
         }
-        dialing.join().unwrap()
+        // The guest hangs up only now. Before, its first lane could end while
+        // the second was still opening.
+        dialing.join().unwrap().map(drop)
     }
 
     #[test]
