@@ -559,7 +559,7 @@ impl Clock {
                 }
             }
             // Also the place it is at already.
-            if matches!(m.op, Op::Seek | Op::CueLoop) && !self.board.decks[m.side].playing {
+            if matches!(m.op, Op::Seek | Op::CueLoop) {
                 self.cancel_start(m.side);
             }
             // A chosen place is shown and fetched while the track loads.

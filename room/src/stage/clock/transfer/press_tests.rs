@@ -439,6 +439,27 @@ fn a_quantized_hot_cue_keeps_the_beat_of_its_deck() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn another_pad_takes_the_place_of_one_that_waits_for_its_beat() -> Result<()> {
+    for hot in [true, false] {
+        let (mut c, key) = stopped()?;
+        act(&mut c, OWNER, 0, Op::Play, 0.)?;
+        c.advance(c.now + 1000)?;
+        has(&mut c, key, true);
+        let mut first = on(&c, 0, Op::Seek, 0.);
+        (first.hot_cue, first.keep_beat) = (true, true);
+        assert!(c.board.press_delay(&first)? > 0);
+        send(&mut c, first)?;
+        let at = 20. * PAGE as f64;
+        let mut next = on(&c, 0, Op::Seek, at);
+        (next.hot_cue, next.keep_beat) = (hot, hot);
+        send(&mut c, next)?;
+        c.advance(c.now + 48_000)?;
+        assert!((c.board.decks[0].pos - at - 48_000.).abs() < 24_000.);
+    }
+    Ok(())
+}
+
 /// The audio of a track, at the friend's computer or not.
 fn heard(c: &mut Clock, key: Key, yes: bool) {
     let friend = c.participants.get_mut(&FRIEND).unwrap();
