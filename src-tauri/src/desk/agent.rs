@@ -14,7 +14,7 @@ mod routes;
 mod watch;
 use controls::{controls, flash_target, readback, row};
 use http::{Link, Shared};
-use permissions::{named, never, not_for_agents};
+use permissions::{named, never, not_for_agents, only_reads};
 #[cfg(test)]
 use {controls::OPS, http::Bucket, permissions::deletes};
 mod room;
@@ -368,7 +368,7 @@ impl Agent {
         if !NOTED.contains(&cmd)
             || (cmd == "updates" && matches!(v["action"].as_str(), None | Some("status")))
             || (cmd == "sharing" && !matches!(v["action"].as_str(), Some("save" | "room_share")))
-            || (cmd == "room" && v["startupCheck"] == true)
+            || (cmd == "room" && (v["startupCheck"] == true || v["decksBack"] == true))
             || (cmd == "agent" && v.get("level").is_none() && v["stop"] != true)
         {
             return;

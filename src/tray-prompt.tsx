@@ -31,8 +31,8 @@ export function TrayPrompt() {
           <p role="alert">Active now: {active.join(", ")}.</p>
         )}
         <p>
-          Closing the window will stop audio, recording and output to OBS.
-          Selecta will also clear the decks and leave any room you’re in.
+          Closing the window will stop audio, recording and output to OBS, and
+          leave any room you’re in.
         </p>
         {!active.length && (
           <label className="check">

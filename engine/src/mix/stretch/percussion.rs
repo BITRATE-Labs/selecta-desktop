@@ -6,6 +6,7 @@ use super::*;
 /// Consecutive transforms usually share seven eighths of their source.
 /// Reuse those exact split samples, never a mixture across a new edit
 /// or a change in which prepared regions are audible.
+#[derive(Clone)]
 pub(super) struct PartWindow {
     previous: Option<(Id, Option<detail::Span>, usize)>,
     data: Vec<parts::Estimate>,

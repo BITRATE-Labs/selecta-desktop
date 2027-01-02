@@ -54,8 +54,8 @@ impl Listener {
         if self.playout == Playout::Internet
             && let Some(ms) = rtt.filter(|ms| *ms > 0 || !self.route.remote())
         {
+            let target = self.reserve(self.playout.transit(ms.into()));
             let clock = self.live.clock.as_mut().unwrap();
-            let target = self.playout.frames() - self.playout.transit(ms.into());
             clock.target = (3 * clock.target + target) / 4;
         }
     }

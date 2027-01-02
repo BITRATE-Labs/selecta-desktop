@@ -747,24 +747,69 @@ impl Desk {
     /// What the signed-in account sees of a collection that is otherwise the
     /// one the window already has.
     pub(super) fn known_collection(&self, known: u64) -> Option<Value> {
-        let mut account = {
+        let account = {
             let data = self.data.lock();
             if self.generation.load(Ordering::Acquire) != known {
                 return None;
             }
-            let catalog = json!({
-                "selecta_links": data.catalog.selecta_links,
-                "selecta_owner": data.catalog.selecta_owner,
-                "selecta_files": data.catalog.selecta_files,
-                "selecta_vault": data.catalog.selecta_vault,
-            });
-            catalog
+            self.account_part(&data.catalog)
         };
-        self.account_view(account.as_object_mut()?);
         Some(json!({"generation": known, "account": account}))
     }
+    fn account_part(&self, catalog: &Catalog) -> serde_json::Map<String, Value> {
+        let mut account = json!({
+            "selecta_links": catalog.selecta_links,
+            "selecta_owner": catalog.selecta_owner,
+            "selecta_files": catalog.selecta_files,
+            "selecta_vault": catalog.selecta_vault,
+        });
+        let account = account.as_object_mut().expect("account fields");
+        self.account_view(account);
+        std::mem::take(account)
+    }
+    /// The catalog without what is internal to the desk: file copies, the
+    /// exchange cursors and what another account left here.
+    fn shown_catalog(&self, catalog: &mut Catalog) -> Result<String> {
+        #[derive(Serialize)]
+        struct Shown<'a> {
+            #[serde(flatten)]
+            catalog: &'a Catalog,
+            #[serde(flatten)]
+            account: serde_json::Map<String, Value>,
+        }
+        use std::mem::take;
+        let mut account = self.account_part(catalog);
+        let mine = account.remove("selecta_links").context("No list links")?;
+        let mine = serde_json::from_value(mine)?;
+        account.retain(|_, part| *part != json!([]) && *part != json!({}));
+        // Empty parts are left out of the text. The caller holds the catalog.
+        let copies = take(&mut catalog.copies);
+        let heard = take(&mut catalog.heard);
+        let eras = take(&mut catalog.eras);
+        let links = std::mem::replace(&mut catalog.selecta_links, mine);
+        let owner = take(&mut catalog.selecta_owner);
+        let files = take(&mut catalog.selecta_files);
+        let vault = take(&mut catalog.selecta_vault);
+        let text = serde_json::to_string(&Shown { catalog, account });
+        catalog.copies = copies;
+        catalog.heard = heard;
+        catalog.eras = eras;
+        catalog.selecta_links = links;
+        catalog.selecta_owner = owner;
+        catalog.selecta_files = files;
+        catalog.selecta_vault = vault;
+        Ok(text?)
+    }
     pub(super) fn collection(&self) -> Value {
-        let (mut view, mut songs) = {
+        let text = self
+            .collection_text()
+            .expect("a library that can be written");
+        serde_json::from_str(&text).expect("a library in one piece")
+    }
+    /// The whole library, written straight to the text the window reads. Tens
+    /// of megabytes: building values first takes three times as long.
+    pub(super) fn collection_text(&self) -> Result<String> {
+        let (catalog, generation, mut songs) = {
             // An older editor may have written the last copy. The first
             // view needs row keys too, before there has been another save.
             let files = self.files.try_lock();
@@ -780,46 +825,43 @@ impl Desk {
                 self.save_soon();
             }
             drop(files);
-            let catalog = &data.catalog;
             let mut songs = self.lib.list();
-            let inactive = catalog.inactive_edits();
+            let inactive = data.catalog.inactive_edits();
             if !inactive.is_empty() {
                 songs.retain(|row| !inactive.contains(&row.id.to_string()));
             }
-            let view =
-                json!({"catalog":catalog,"generation":self.generation.load(Ordering::Relaxed)});
-            (view, songs)
+            let generation = self.generation.load(Ordering::Relaxed);
+            (self.shown_catalog(&mut data.catalog)?, generation, songs)
         };
-        // File copies and the exchange cursors are internal to the desk.
-        if let Some(catalog) = view["catalog"].as_object_mut() {
-            self.account_view(catalog);
-            catalog.remove("copies");
-            catalog.remove("heard");
-            catalog.remove("eras");
-        }
         if self.discovery.personal {
             // An older install may already have saved a practice take.
             // Keep those edits available to its replay, outside the browser.
             songs.retain(|e| !selecta_room::version::bundled(&self.app_dir, &e.path));
         }
+        let mut view = json!({
+            "generation": generation,
+            "native": self.native.summary(),
+            "collections": self.native.other_summary(),
+            "demos": self.demo_ids,
+            "practice": self.practice_ids,
+            "root": self.root,
+            "qa": self.qa,
+            "totals": self.plays.totals(),
+            "discovery": self.discovery,
+            "changed": self.data.lock().catalog.linked.as_ref().is_some_and(
+                |s| !s.native && exchange::stamp(&s.file).map_or(true, |t| t != s.stamp)
+            ),
+        });
         let matches = self.recording_matches(&songs);
         if !matches.is_empty() {
             view["recording_matches"] = json!(matches);
         }
-        view["songs"] = json!(songs);
-        view["native"] = self.native.summary();
-        view["collections"] = self.native.other_summary();
-        view["demos"] = json!(self.demo_ids);
-        view["practice"] = json!(self.practice_ids);
-        view["root"] = json!(self.root);
-        view["qa"] = json!(self.qa);
-        view["totals"] = json!(self.plays.totals());
-        view["discovery"] = json!(self.discovery);
-        view["changed"] =
-            json!(self.data.lock().catalog.linked.as_ref().is_some_and(
-                |s| !s.native && exchange::stamp(&s.file).map_or(true, |t| t != s.stamp)
-            ));
-        view
+        let view = view.to_string();
+        Ok(format!(
+            r#"{{"catalog":{catalog},"songs":{},{}"#,
+            serde_json::to_string(&songs)?,
+            &view[1..]
+        ))
     }
     /// A hot cue pad: jump to its cue, or save one at the playhead.
     pub(super) fn hot_pad(

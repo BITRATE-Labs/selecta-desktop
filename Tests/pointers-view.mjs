@@ -11,6 +11,7 @@ import { mock } from "./fake-desk.mjs";
 import { measureGaps, checkGaps } from "./pointer-gaps.mjs";
 const STEP = 40;
 const suite = viewFixture("pointers", process.argv[2]);
+// The pictures in Visuals are windows too, without a page.
 const lab = `
 {const {mode,...page}=JSON.parse(ask.get("page"));
 localStorage.setItem("selecta-desktop.desk.2",JSON.stringify({mode,pages:{[mode]:page}}));}
@@ -66,7 +67,7 @@ const start = async (name, width, height, query, page) => {
   const edge = await suite.open(name);
   edges.push(edge);
   const { call, evaluate, shot } = edge.page;
-  await installDesk(call, mock + lab, width, height);
+  await installDesk(call, mock + `if(ask.has("page")){${lab}}`, width, height);
   // The cursor stands still at once.
   await call("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }],

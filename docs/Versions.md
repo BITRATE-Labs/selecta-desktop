@@ -78,7 +78,7 @@ For 0.8.0 and later, open **Help → What’s new** in Selecta. It shows every u
 ## What's new in 0.7.0
 
 - Download Selecta and its updates from the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases). Each release is signed, and the app checks that signature before it installs anything.
-- When an update is ready, a button in the title bar shows it. **Restart to update** closes Selecta and opens the new version. If the new version fails to start, opening Selecta again returns to the previous one.
+- When an update is ready, a button in the title bar shows it. **Update and restart** there closes Selecta and opens the new version. If the new version fails to start, opening Selecta again returns to the previous one.
 - Selecta keeps a log file and saves a crash report in **Data/Logs**. **Help → Open logs folder** shows them, and the next launch tells you when a report was saved.
 - Release builds hide features that are not yet confirmed: the Pioneer DDJ-FLX4, FLX6 and FLX10 profiles, ASIO output, the SteamVR headset display and Beatport sign-in. MIDI Learn and WASAPI output work as before.
 - **B2B** opens a welcome page. Enter your DJ name once, then start a set or join a friend's.
@@ -112,9 +112,17 @@ The app checks the code, both connections, reconnects and leadership changes. A 
 
 ## How do updates work?
 
-Selecta checks for updates when it opens and every 30 minutes while it runs. If the launch check finds a new version, a window opens as soon as the decks are available. **Update** restarts Selecta when the download is ready. **Not now** closes the window and lets an automatic download finish. **Don’t ask again** hides the window on future launches. You can untick it in the same window later.
+Selecta checks for updates when it opens and every 30 minutes while it runs. If the launch check finds a new version, a window opens as soon as the decks are available. **Not now** closes it and lets an automatic download finish. **Don’t ask again** hides the window on future launches. You can untick it in the same window later.
 
-An update found later appears only in the top right. The same goes for a first run, starting a room, playing music or recording. The button shows the version, download progress and when the update is ready. It always opens the update window. Press **Restart** there to use a ready update now.
+An update found later appears only in the top right. The same goes for a first run, starting a room, playing music or recording. The button shows the version, download progress and when the update is ready. It always opens the update window.
+
+**Update and restart** goes all the way to the new version. The window shows the download with its size, the check and the install, then counts down from 5 and restarts. **Restart now** skips the rest of the countdown. **Cancel** ends it at any step and keeps a finished download for the next time. You can close the window meanwhile; it comes back for the countdown.
+
+Selecta never restarts while a deck plays, a stream is live, sound goes to OBS, a recording runs or somebody else is in your room. The window then says what it waits for, such as **Restarts when the music stops**, and the countdown starts when that ends. It stops again if something starts. While a stream is live or others are in your room the download waits too. A recording in the background ends five minutes after the music.
+
+If a step fails, the window names it and offers **Try again**. The version you have keeps running.
+
+The new version opens in the same place, with [the same decks](manual.md#after-a-crash-or-a-restart). If you start a room when Selecta opens, that room opens first. **Updated to** and the version stay in the title bar until you open **What’s new**.
 
 Choose your policy in **Help → About Selecta**.
 
@@ -122,7 +130,7 @@ Choose your policy in **Help → About Selecta**.
 - **Notify me** checks for updates and leaves the download to you.
 - **Off** cancels the pending update and leaves checks to you.
 
-To update from **About Selecta**, choose **Update and restart**. The window stays open until Selecta restarts. **Update on next launch** downloads the update without restarting, and **Restart** appears once it’s ready. Playing or recording asks you to confirm first. Cloud transfers continue after the restart.
+To update from **About Selecta**, choose **Update and restart**. **Update on next launch** downloads the update without restarting, and **Restart** appears once it’s ready. Cloud transfers continue after the restart.
 
 Use **Cancel update** to keep the current version on your next launch.
 
