@@ -50,6 +50,25 @@ impl Saved {
         self.values.insert("output".into(), json!(old));
     }
 
+    /// A strip that still has every value of the defaults of 0.8.8, EQ aside,
+    /// was saved with the EQ or by a reset: nobody set its dynamics by hand.
+    /// Move it to today's defaults, once. True if there is something to save.
+    pub(super) fn steady_master(&mut self) -> bool {
+        let Some(about) = &mut self.about else {
+            return false;
+        };
+        if !about.done.insert("master-steady-v1".into()) {
+            return false;
+        }
+        let old = self.section::<Settings>("").output;
+        let with = |bus| MasterBus { eq: old.eq, ..bus };
+        if old == with(MasterBus::banded()) {
+            let now = with(MasterBus::performance());
+            self.values.insert("output".into(), json!(now));
+        }
+        true
+    }
+
     pub(super) fn choose_master(
         &mut self,
         choice: &Value,
@@ -71,7 +90,10 @@ impl Saved {
             choice == "use",
             "Choose whether to keep your master settings"
         );
-        let output = current.with_gentle_lift();
+        let output = MasterBus {
+            eq: current.eq,
+            ..MasterBus::performance()
+        };
         self.set("output", &json!(output), false);
         install(mode, current, output)?;
         Ok(output)

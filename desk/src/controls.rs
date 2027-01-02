@@ -228,8 +228,16 @@ impl Core {
             output: self.preferences.get().output,
             ..Default::default()
         };
-        personal.apply(Actor::Solo, m)?;
-        s.request(m)?;
+        let rest = MasterBus::RESET.map(|(op, value)| Change { op, value, ..m });
+        let rest = if m.op == Op::ResetOutput {
+            &rest[..]
+        } else {
+            &[]
+        };
+        for &m in [m].iter().chain(rest) {
+            personal.apply(Actor::Solo, m)?;
+            s.request(m)?;
+        }
         if remember {
             self.preferences.output(personal.output);
         }

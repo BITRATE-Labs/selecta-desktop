@@ -50,7 +50,7 @@ Use `$app = ./Scripts/lab-app.ps1` for desktop tests that need music. This copie
 
 [Recording comparisons](../Tests/recording-variants.py) use eight-second clips from three practice tracks and a single isolated desktop launch. Run this when the decoder or timing changes. Pass a fresh directory under **work** and the folder containing the development executable and its crate.
 
-The sound defaults of a new profile (headroom, compressor, limiter, soft clip and Auto gain) were chosen as a set on real tracks: each alone, then up to four synced with Key Lock at ±6%, a breakdown and its return. Change one only with the same cases. `cargo run --release -p selecta-engine --example master-lab -- <tracks.json> try='{"lift_threshold":-26}'` compares settings on your own tracks, alone, in their breakdowns and in two-track blends, and prints only numbers. `--render <folder>` writes generated music instead. The list holds library entries.
+The sound defaults of a new profile (headroom, compressor, limiter, soft clip and Auto gain) were chosen as a set on real tracks: each alone, then up to four synced with Key Lock at ±6%, a breakdown and its return. Change one only with the same cases. `cargo run --release -p selecta-engine --example master-lab -- <tracks.json> try='{"lift_threshold":-26}'` compares settings on your own tracks, alone, in their breakdowns and in two-track blends, and prints only numbers. The list holds library entries, or is the word `generated` for made-up music. The second table shows what is left of the groove: how far the gain moves inside one beat in each band, the kick's attack against its body, the balance of bass and mids, and the drift over eight bars. `--render <folder> <tracks.json>` writes equally loud WAVs to compare by ear.
 
 [Same recording](../Tests/same-recording/README.md) judges any method that says which files hold the same recording. Run it before a change to how tracks are linked without asking.
 
@@ -73,6 +73,22 @@ node Tests/bench.mjs play pause load --compare work/before.json
 Run it without a name for the list of scenarios. `all` runs every one, `--runs N` sets the number of presses and `--dist folder` measures another build. A new scenario is a few lines in `scenarios`: the page, the state before each run, one press and its milestones, each a condition in the page. [live-desk.mjs](../Tests/live-desk.mjs) holds the delays of the fake desk. Its numbers compare two builds. They leave out the sound card, a real graphics card and the time Windows takes.
 
 For the native half of a load, `cargo run --release -p selecta-engine --example track-load -- <audio file>` times the file check, decode, grid and waveform. In real use every load writes one line to the log: `load: 330 s of sound after 412 ms, 0 ms of them queued`.
+
+## Measure a start
+
+[Tests/startup.py](../Tests/startup.py) starts the real program with a made-up library of 10,000 tracks and a linked Rekordbox index, and reports each step as median and worst. It needs Python with psutil and websockets, and Pillow for pictures.
+
+~~~powershell
+npm run build
+cargo build --release --locked -p selecta-desktop --bin selecta-desktop
+python Tests/startup.py target/release/selecta-desktop.exe work/start-1 --json work/before.json
+# change something and build again, then
+python Tests/startup.py target/release/selecta-desktop.exe work/start-2 --compare work/before.json
+~~~
+
+`--case` picks one: `cold` starts with nothing running, `tray` opens from the tray icon, `again` starts a second time with the window minimized, and `crash` ends Selecta while a deck plays and checks that the decks and the window come back. `back` is the time until the decks are loaded again. To compare two builds on a busy PC, run them in turn. `--frames` saves the window every 100 ms instead. Each run has its own portable copy, library and window lock, opens on a desktop nobody sees and leaves the speakers alone. A copy marked with `Data/.isolated` never opens a controller, and with `SELECTA_SILENT=1` no sound device.
+
+In real use every start writes one line to the log, counted in milliseconds from when Windows created the program: `startup: … window 566, … decks 981, tracks 1204, linked 2010 ms`. `tracks` is the library on screen. `linked` is the same after the linked libraries have opened.
 
 ## Leave nothing running
 
@@ -100,6 +116,20 @@ From the project root after building, use a new name for each trial.
 **Stage through Spout.** `python -B Tests/spout-output.py <desktop test program> <folder with SpoutDX.lib and SpoutDX.dll>` sends the built Stage page to a receiver in another process, linked to the [released Spout library](https://github.com/leadedge/Spout2/releases/tag/2.007.018). It measures rate, delay, colour and a clear background, then breaks the page, the browser, the graphics process and the device in turn. It draws on the graphics card and needs 12 GB of its memory free. Add `steady`, `pair` or `stirred` for a run of about three minutes that watches memory, handles and missed pictures. `python -B Tests/spout-app.py <selecta-desktop.exe> <the same folder>` runs Selecta itself from **Visuals** to a picture in another program, against a made-up OBS. Build the page with `npm run build` and the program with `cargo test -p selecta-desktop --bin selecta-desktop --no-run` first.
 
 **Upgrades.** Use `python -B Tests/profile-upgrade.py work/check-profiles <old-app-folder> <new-app-folder>` with two different packaged versions. The older executable creates disposable profiles. The newer one reopens them, checks preferences, controller routes and layout, and verifies original recordings by hash. For the signed updater, run `python -B Tests/updates.py work/check-updater <app-folder>` against an extracted package beside its ZIP. This uses a disposable signing key, runs offline and leaves the installed profile alone.
+
+**One update from start to finish.** [Tests/update-path.py](../Tests/update-path.py) runs an old and a new program with a feed on this computer, a throwaway key and the isolated copy of `Tests/startup.py`. It cuts, stalls and damages the download, closes and ends Selecta in the middle, then presses once and waits for the new version with the same library and decks. Only testing builds accept such a feed. It also needs Python's cryptography.
+
+~~~powershell
+# test.key is a new Ed25519 key in PEM, and the second value its public key in hex.
+$env:SELECTA_DESKTOP_UPDATE_FEED = 'http://127.0.0.1:48917/channel.json'
+$env:SELECTA_DESKTOP_UPDATE_KEY = '<public key>'
+npm run build
+cargo build --release --offline --workspace --bin selecta-desktop --bin selecta-tool --bin selecta-clock
+# Copy the three programs to work/old. Raise the version in package.json,
+# Cargo.toml and src-tauri/tauri.conf.json, build both again, copy them to
+# work/new and undo it.
+python -B Tests/update-path.py work/old work/new work/test.key work/update-path
+~~~
 
 **Release channel.** Every build checks the public feed and key in `src-tauri/update-channel.json`: the `channel.json` and `Selecta-win-x64.zip` assets of the latest GitHub release. To test against another HTTPS feed, set `SELECTA_DESKTOP_UPDATE_FEED` and `SELECTA_DESKTOP_UPDATE_KEY` before building. `node Scripts/check-feed.mjs [folder-or-url]` verifies a feed's signature and archive the way the app does. Without an argument it checks the published release.
 

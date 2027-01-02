@@ -87,8 +87,8 @@ impl Shutdown {
         if !self.desk.qa.is_empty() {
             return true;
         }
-        if let Some(intent) = self.desk.updates.restart_request()
-            && let Err(error) = self.desk.finish_update_session(&intent)
+        if self.desk.updates.restarting()
+            && let Err(error) = self.desk.check_update_restart()
         {
             self.desk.updates.keep_running();
             self.desk.warn(error.to_string());
@@ -102,6 +102,7 @@ impl Shutdown {
     }
 
     fn stop(&mut self, app: &tauri::AppHandle) {
+        crate::invite::leaving();
         self.stay &= !tray::shutting_down();
         if self.stay {
             self.tray_lock = tray::hold(&self.profiles.base).ok();
@@ -116,6 +117,9 @@ impl Shutdown {
         desk.leave_selecta();
         self.saved = profiles::finish(desk, self.profiles.restarting());
         if let Some(w) = app.get_webview_window("main") {
+            if desk.qa.is_empty() {
+                crate::placement::keep(&w, &desk.root);
+            }
             let _ = w.hide();
         }
     }
@@ -151,32 +155,39 @@ impl Shutdown {
 
 pub(crate) fn run(
     app: tauri::App,
-    desk: Arc<Desk>,
     program: PathBuf,
     profiles: Arc<profiles::Profiles>,
     window_lock: Option<fs::File>,
 ) {
-    let mut closing = Shutdown {
-        desk,
-        profiles,
-        window_lock,
-        tray_lock: None,
-        stay: false,
-        saved: false,
-        shown: vec![],
-    };
-    app.run(move |app, event| match event {
-        tauri::RunEvent::WindowEvent {
-            label,
-            event: tauri::WindowEvent::CloseRequested { api, .. },
-            ..
-        } if label == "main" => {
-            if !closing.allow_close(app) {
-                api.prevent_close();
+    let mut held = Some((profiles, window_lock));
+    let mut closing = None;
+    app.run(move |app, event| {
+        // The first event comes once the window and its desk are there.
+        let closing = closing.get_or_insert_with(|| {
+            let (profiles, window_lock) = held.take().expect("one shutdown");
+            Shutdown {
+                desk: app.state::<Arc<Desk>>().inner().clone(),
+                profiles,
+                window_lock,
+                tray_lock: None,
+                stay: false,
+                saved: false,
+                shown: vec![],
             }
+        });
+        match event {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } if label == "main" => {
+                if !closing.allow_close(app) {
+                    api.prevent_close();
+                }
+            }
+            tauri::RunEvent::ExitRequested { .. } => closing.stop(app),
+            tauri::RunEvent::Exit => closing.finish(&program),
+            _ => {}
         }
-        tauri::RunEvent::ExitRequested { .. } => closing.stop(app),
-        tauri::RunEvent::Exit => closing.finish(&program),
-        _ => {}
     });
 }

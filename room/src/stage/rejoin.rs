@@ -56,7 +56,7 @@ fn check(p: &Prepared) -> Result<()> {
     Ok(())
 }
 
-/// Audio a join at "now" mixes before it goes live (`Warm::skip`). The
+/// Audio a desktop that has it all mixes before it goes live (`Warm::skip`). The
 /// master bus rider waits 3 s to measure, then lifts at most 6 dB at 0.5
 /// dB/s, so a shorter preroll goes live quieter than the room for up to
 /// 15 s. A held cut or a lift above the default can still differ longer.

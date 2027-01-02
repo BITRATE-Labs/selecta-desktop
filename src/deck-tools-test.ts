@@ -455,9 +455,9 @@ export async function deckTools(
   );
   await wait(
     () =>
-      (document
-        .querySelector<SVGPathElement>(".spectrumCurve path[stroke]")
-        ?.getBBox().y ?? 100) < 95,
+      !!document.querySelector(
+        '.spectrumCurve i[data-hint]:not([data-hint*="−∞"])',
+      ),
     "live spectrum",
   );
   for (const [control, value] of Object.entries({
