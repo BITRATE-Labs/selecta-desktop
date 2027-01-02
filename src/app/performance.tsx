@@ -194,7 +194,7 @@ function subscribeWidth(onChange: () => void) {
 
 export function Workspace({
   s,
-  view: { view: mode, layout, patch },
+  view: { view: mode, layout, patch, selected },
   tracks,
   dropFiles,
   stacked,
@@ -260,6 +260,7 @@ export function Workspace({
         selectBus={show}
         s={s}
         layout={layout}
+        volumeButtons={selected === "keyboard"}
         cue={cue}
         phone={phone}
         bass={bass}

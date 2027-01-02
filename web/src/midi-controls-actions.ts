@@ -61,12 +61,11 @@ export function bindControl(
     d = b.decks[side];
   if (!d) return;
   const identity = { side, id: d.id, rev: d.rev };
-  const request = (op: string, value = 0, next_beat = false) => ({
+  const request = (op: string, value = 0) => ({
     cmd: "control",
-    change: { ...identity, op, value, next_beat, input: "midi" },
+    change: { ...identity, op, value, input: "midi" },
   });
-  const go = (op: string, value = 0, next = false) =>
-    send(request(op, value, next));
+  const go = (op: string, value = 0) => send(request(op, value));
   const center = bipolar(x, fine);
   return {
     s,
@@ -91,13 +90,8 @@ export function bindControl(
 export type Control = NonNullable<ReturnType<typeof bindControl>>;
 type Action = (control: Control) => void;
 
-function play({ d, s, side, go }: Control) {
-  if (d.length)
-    go(
-      d.playing && !d.holding ? "pause" : "play",
-      0,
-      !d.holding && s.pads.quant[side],
-    );
+function play({ d, go }: Control) {
+  if (d.length) go(d.playing && !d.holding ? "pause" : "play");
 }
 
 function copyDeck({ side, b, d, send, other: mapped }: Control) {

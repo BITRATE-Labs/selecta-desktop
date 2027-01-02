@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { roles, stackEdges, stackMarks, whole } from "../src/indicators.ts";
+import {
+  paintStacks,
+  roles,
+  stackEdges,
+  stackMarks,
+  whole,
+} from "../src/indicators.ts";
 
 const at = 48000;
 const mark = (role, more) => ({ at, role, ...more });
@@ -26,11 +32,11 @@ test("marks on one pixel share a stack, and what matters more comes last", () =>
     [
       [105, ["phrase"]],
       [90, ["bold"]],
-      [100, ["bold", "drop", "cue", "next"]],
+      [100, ["drop", "bold", "cue", "next"]],
     ],
   );
   assert.equal(
-    stacks[2].marks[0].ink,
+    stacks[2].marks[1].ink,
     "#49e5a8",
     "the saved point that matters more stands for the others",
   );
@@ -87,4 +93,39 @@ test("a mark under the needle shows beside the needle and its dark edge", () => 
     assert.equal(needle - edge - a, edge);
     assert.equal(b - (needle + core + edge), edge);
   }
+});
+
+test("saved points own the top edge, and what was found is broken and ends below it", () => {
+  for (const scale of scales)
+    for (const [h, overview] of [
+      [110, false],
+      [42, false],
+      [24, true],
+    ]) {
+      const painted = [];
+      const ctx = new Proxy(
+        { fillRect: (...box) => painted.push([ctx.fillStyle, ...box]) },
+        { get: (target, key) => target[key] ?? (() => {}) },
+      );
+      const column = (marks) => {
+        painted.length = 0;
+        const place = { w: 100, h, scale, overview };
+        paintStacks(ctx, stackMarks(marks, scale / 960), 0, place);
+        return marks.map(({ role, ink = roles[role].ink }) =>
+          painted.filter(([style]) => style === ink),
+        );
+      };
+      for (const role of ["phrase", "inside", "end", "drop"]) {
+        const found = mark(role, { turn: role === "end" ? -1 : 1 });
+        const red = mark("thin", { ink: "#ff586a", head: "memory" });
+        const [dashes, lines] = column([found, red]);
+        // The cue keeps its whole line with the phrase showing beside it.
+        assert.deepEqual(
+          lines.map(([, , y, , height]) => [y, height]),
+          [[0, h]],
+        );
+        assert.ok(dashes.every(([, , y]) => y >= Math.min(12, h / 4) - 0.01));
+        assert.ok(dashes.length > 2, role + " is not one solid line");
+      }
+    }
 });

@@ -16,7 +16,7 @@ const scene =
   window.captionEvents=[];
   const invoke=window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke=async (cmd,args)=>{
-    if (cmd==="caption" && ["menu","contextMenu","drag","toggle"].includes(args.action)) {
+    if (cmd==="caption" && ["maximized","drag","toggle"].includes(args.action)) {
       captionEvents.push(args.action);
       return false;
     }
@@ -36,7 +36,7 @@ const scene =
       ctx.fillRect(0,0,1,1);
       return "#"+Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3),v=>v.toString(16).padStart(2,"0")).join("");
     }
-    return [".song.loaded .trackCell",".chHeading b",".deckNo",".quickParts button[aria-pressed=true]:enabled",".waveId",".liveLoadToggle span",".djAvatar"].flatMap(selector=>
+    return [".song.loaded .trackCell",".chHeading b",".deckNo",".quickParts button[aria-pressed=true]:enabled",".waveId",".waveName strong",".liveLoadToggle span",".djAvatar"].flatMap(selector=>
       [...document.querySelectorAll(selector)].filter(el=>el.clientWidth&&el.clientHeight).map(el=>{
         let bg=paint("#000");
         const layers=[];
@@ -134,6 +134,7 @@ try {
       Array(3).fill("rgba(0, 0, 0, 0)"),
       "the entire desktop brand shares one highlight",
     );
+    await e("void captionEvents.splice(0)");
     for (const dx of [1, 12, 60]) {
       await mouse("mousePressed", 0, 1);
       await mouse("mouseMoved", dx, 1);
@@ -145,7 +146,7 @@ try {
     await mouse("mousePressed", edge - x, 1);
     await mouse("mouseReleased", edge - x, 0);
     assert.deepEqual(await e("captionEvents.splice(0)"), [
-      "menu",
+      "maximized",
       "drag",
       "drag",
       "drag",

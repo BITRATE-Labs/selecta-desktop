@@ -47,6 +47,8 @@ function membership(room: Snapshot["room"]) {
         sent: 0,
         buffer_ms: 0,
         correction: 0,
+        // RoomPointers moves them by itself.
+        pointers: undefined,
         people: group.people.map((p) => ({ ...p, rtt_ms: 0 })),
         decks: group.decks.map(still),
       },

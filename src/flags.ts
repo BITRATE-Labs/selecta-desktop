@@ -1,4 +1,5 @@
 import { send, complain, onSettingsChanged } from "./api";
+import { takeEarly } from "./early";
 
 // The table lives in src-tauri/src/flags.rs. See docs/Feature-flags.md.
 export type Flag =
@@ -20,7 +21,10 @@ export const developmentBuild = () =>
   candidateBuild() || features.kind === "testing" || !!features.development;
 export const installation = () => features.installation;
 export const loadFeatures = () =>
-  send<Features>("features").then((f) => void (features = f), complain);
+  (takeEarly<Features>("features") ?? send<Features>("features")).then(
+    (f) => void (features = f),
+    complain,
+  );
 // An agent may change an override: read the list again.
 if (typeof window !== "undefined") onSettingsChanged(() => void loadFeatures());
 

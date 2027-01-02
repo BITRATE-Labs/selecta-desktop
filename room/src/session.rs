@@ -129,6 +129,15 @@ impl Coordinator {
                     self.role == Actor::Solo,
                     "Only the room clock can move decks together"
                 );
+                let stops = matches!(press.action, Transport::Stop { .. } | Transport::Unload);
+                if stops {
+                    let board = self.planned();
+                    for &edit in &press.decks {
+                        if press.action.eligible(&board, self.role, edit) {
+                            self.take_back(edit.0)?;
+                        }
+                    }
+                }
                 let timed = matches!(
                     press.action,
                     Transport::SwapBass {
@@ -141,7 +150,11 @@ impl Coordinator {
                     m.next_beat = true;
                     m
                 });
-                return self.seated(timed.as_ref(), None, |seat| seat.transport(&press))?;
+                let first = stops
+                    || press.action.paired()
+                        && (press.changes(&self.planned(), self.role))
+                            .is_ok_and(|moves| self.goes_first(self.role, &moves));
+                return self.seated(timed.as_ref(), None, first, |seat| seat.move_decks(&press))?;
             }
         };
         if m.op == Op::Select {
@@ -176,15 +189,28 @@ impl Coordinator {
             self.faults.scripted || target.is_none(),
             "Scheduling disabled"
         );
-        let m = m.resolve(&self.planned());
+        let board = self.planned();
+        let now = self.live.lock().mix.frame;
+        let m = m.resolve(&self.early.ahead(&self.waits, board, m.side, now));
+        if who == Actor::Solo {
+            self.leave_beat(&m)?;
+            let board = self.planned();
+            if m.op == Op::Seek && self.coming(m.side).is_some() {
+                self.early.place(&m);
+            } else if self.early.keep(&board, who, m, now) {
+                return Ok(());
+            }
+        }
         ensure!(
             !m.next_beat
                 || target.is_none() && matches!(m.op, Op::Play | Op::Pause | Op::Fader | Op::Low),
             "Only transport and mixer buttons can snap to the beat"
         );
-        let timed =
-            (target.is_none() && (m.next_beat || m.hot_cue || m.op == Op::Play)).then_some(&m);
-        self.seated(timed, target, |seat| {
+        let timed = (target.is_none()
+            && (m.next_beat || m.hot_cue || matches!(m.op, Op::Play | Op::Seek)))
+        .then_some(&m);
+        let first = self.goes_first(who, &[m]);
+        self.seated(timed, target, first, |seat| {
             if seat.desk.role == Actor::Solo && who != Actor::System {
                 seat.press(who, m)
             } else {
@@ -192,16 +218,120 @@ impl Coordinator {
             }
         })?
     }
+    /// Whether these moves need not queue behind what waits for its beat: they
+    /// leave the decks alone whose beat or place that depends on.
+    fn goes_first(&self, who: Actor, moves: &[Change]) -> bool {
+        if self.role != Actor::Solo || self.faults.scripted {
+            return false;
+        }
+        let at_once = |m: &Change| {
+            matches!(m.op, Op::Pause | Op::ReturnCue | Op::CueOn | Op::CueOff)
+                || continuous(m) && m.op != Op::Pitch
+        };
+        if moves.iter().all(|m| at_once(m) && !m.next_beat) {
+            return true;
+        }
+        let mix = &self.live.lock().mix;
+        let (due, waiting): (Vec<_>, Vec<_>) = mix.pending().partition(|e| e.at <= mix.frame);
+        if waiting.is_empty() {
+            return true;
+        }
+        let now = due.last().map_or(mix.board, |e| e.board);
+        let mut kept = [false; DECKS];
+        for e in waiting {
+            let m = e.change;
+            if m.op == Op::Play
+                || m.next_beat
+                || m.partner.is_some()
+                || now.decks[m.side].follows(m.side)
+            {
+                // It meets the beat of other decks.
+                kept = [true; DECKS];
+            }
+            kept[m.side] = true;
+        }
+        let place = |b: &Board, i: usize| {
+            let d = &b.decks[i];
+            (
+                (d.id, d.rev, d.playing, d.holding, d.jog),
+                (d.pos, d.loop_in, d.loop_out, d.marks.grid, d.marks.bpm),
+                (b.base_speed(i), d.sync, d.leader, d.loose),
+            )
+        };
+        // After what waits as well: an exit from the loop that comes.
+        [now, mix.forecast().2].iter().all(|board| {
+            let mut next = *board;
+            moves.iter().all(|m| next.apply(who, *m).is_ok())
+                && (0..DECKS).all(|i| !kept[i] || place(board, i) == place(&next, i))
+        })
+    }
+    /// As in a room, a deck that is stopped or sent elsewhere does not start or
+    /// jump on a later beat.
+    fn leave_beat(&mut self, m: &Change) -> Result<()> {
+        use Op::*;
+        let stops = matches!(m.op, Pause | ReturnCue);
+        let always = stops || matches!(m.op, CueOn | Seek | CueLoop);
+        let stopped = matches!(m.op, Jump | BeatJump | Scrub | ScrubTo | Select)
+            || m.op == Keyboard && m.value > 0.;
+        if !always && !stopped {
+            return Ok(());
+        }
+        let partner = m.partner.map(|p| (m.partner_side(), p.id, p.rev));
+        for (side, id, rev) in std::iter::once((m.side, m.id, m.rev)).chain(partner) {
+            let (d, playing) = {
+                let mix = &self.live.lock().mix;
+                (mix.forecast().2.decks[side], mix.board.decks[side].playing)
+            };
+            if m.op != Select && (id, rev) != (d.id, d.rev) || playing && !always {
+                continue;
+            }
+            if stops {
+                self.take_back(side)?;
+            } else {
+                self.cancel_start(side)?;
+            }
+        }
+        Ok(())
+    }
+    /// Whatever would still start this deck does not.
+    fn take_back(&mut self, side: usize) -> Result<()> {
+        self.early.stop(side);
+        self.cancel_start(side)?;
+        if !self.planned().decks[side].playing {
+            self.waits.retain_mut(|w| !w.plays(side) || w.leave(side));
+        }
+        Ok(())
+    }
+    /// A start or a pad that waits for its beat on this deck does not come.
+    fn cancel_start(&mut self, side: usize) -> Result<()> {
+        if self.role != Actor::Solo || self.faults.scripted {
+            return Ok(());
+        }
+        let mix = &mut self.live.lock().mix;
+        let later = mix.take_future().into_iter().filter_map(|mut p| {
+            p.event.change = off_deck(p.event.change, side)?;
+            Some(p)
+        });
+        let (at, _, board, _) = mix.forecast();
+        transport::requeue(mix, later, at, board).map(|_| ())
+    }
     /// The decks now, or at the next beat. No sound goes on meanwhile.
     pub(super) fn seated<T>(
         &mut self,
         timed: Option<&Change>,
         target: Option<u64>,
+        first: bool,
         act: impl FnOnce(&mut Seat) -> T,
     ) -> Result<T> {
         let shared = self.live.clone();
         let mut live = shared.lock();
         let mix = &mut live.mix;
+        // What waits for its beat steps aside, and keeps its own time.
+        let mut later = if first {
+            mix.take_future()
+        } else {
+            Default::default()
+        };
         let (base, _, mut board, _) = mix.forecast();
         let lead = if self.role == Actor::Solo || self.faults.scripted {
             0
@@ -221,7 +351,8 @@ impl Coordinator {
             base.saturating_sub(at)
         );
         board.advance(at - base);
-        let since = std::mem::replace(&mut self.followed, at);
+        let since = self.followed;
+        self.followed = since.max(at);
         let mut seat = Seat {
             desk: self,
             mix,
@@ -231,18 +362,23 @@ impl Coordinator {
         };
         seat.follow(at);
         seat.at = at;
-        if let Some(m) = timed {
-            let wait = seat.board.press_delay(m)?;
-            seat.at += wait;
-            seat.board.advance(wait);
-        }
-        let result = act(&mut seat);
+        let wait = timed.map_or(Ok(0), |m| seat.delay(m));
+        let due = at + wait.as_ref().unwrap_or(&0);
+        let after = later.split_off(later.partition_point(|p| p.event.at <= due));
+        let before = seat.requeue(later);
+        let result = wait.map(|_| {
+            seat.board.advance(due - seat.at);
+            seat.at = due;
+            act(&mut seat)
+        });
+        let restored = before.and(seat.requeue(after));
         let done = seat.done;
         drop(live);
         for (event, before) in done {
             self.happened(event, &before)?;
         }
-        Ok(result)
+        restored?;
+        result
     }
     fn happened(&mut self, event: Event, before: &Board) -> Result<()> {
         let (m, board) = (event.change, event.board);
@@ -388,6 +524,15 @@ impl Coordinator {
             ready.marks = d.first_grid(self.lib.first_grid(d.id));
             ready.match_gain = self.lib.match_gain(c);
             self.commit(Actor::System, ready, None)?;
+            let now = self.live.lock().mix.frame;
+            for (who, m, until) in self.early.due(&self.planned(), now) {
+                if self.seated(None, None, false, |seat| seat.too_late(&m, until))? {
+                    continue;
+                }
+                if let Err(e) = self.commit(who, m, None) {
+                    self.notice(e.to_string());
+                }
+            }
         }
         Ok(())
     }

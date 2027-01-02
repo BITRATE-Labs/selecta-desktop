@@ -84,12 +84,15 @@ async function sample(clip) {
       if(r>75 && g>75 && b>75 && Math.abs(r-b)<30)white.push(x+.5);
     }
     // The arrow and the deck's number lie over the phrase further down.
-    const above=ctx.getImageData(0,Math.floor(img.height*.25),img.width,1).data;
-    for(let x=0;x<img.width;x++){
-      const [r,g,b]=above.subarray(x*4,x*4+3);
-      // Ignore the partially covered outer pixel at fractional display scales.
-      if(b-r>10 && r-g>12 && b-g>25 && r>145)purple.push(x);
-    }
+    // It is a dashed line, so look along one dash and one gap.
+    const tall=Math.ceil(img.width/${clip.width}*6);
+    const above=ctx.getImageData(0,Math.floor(img.height*.25),img.width,tall).data;
+    for(let x=0;x<img.width;x++)
+      for(let y=0;y<tall;y++){
+        const at=(y*img.width+x)*4,[r,g,b]=above.subarray(at,at+3);
+        // Ignore the partially covered outer pixel at fractional display scales.
+        if(b-r>10 && r-g>12 && b-g>25 && r>145){purple.push(x);break;}
+      }
     const back=middle(backs),next=middle(nexts);
     if(ask.has("packed")){
       const scale=img.width/1280;

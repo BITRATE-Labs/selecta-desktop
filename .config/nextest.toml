@@ -18,7 +18,7 @@ path = "junit.xml"
 [[profile.ci.overrides]]
 filter = '''
 (package(selecta-room) and test(/^stage::(listen::host|client::own|computers)::/))
-or (package(selecta-desktop) and test(/^(desk::(agent|computers|sharing|catalog::tests::live_mapping)::|desk::hardware::a_smart_double_click|midi::pickup::)/))
+or (package(selecta-desktop) and test(/^(desk::(agent|computers|sharing|catalog::tests::live_mapping)::|desk::hardware::(a_smart_double_click|start_tests::.*_in_a_room)|midi::pickup::|window_thread::the_desk)/))
 '''
 threads-required = "num-test-threads"
 retries = 2

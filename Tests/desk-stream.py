@@ -88,8 +88,11 @@ Worker.prototype.postMessage=function(...args){
   counts.waves++;
   return post.apply(this,args);
 };
-new MutationObserver(items=>{if(items.some(i=>i.target.closest(".spectrumCurve")))counts.reads++})
-.observe(document.body,{subtree:true,attributes:true,attributeFilter:["d"]});
+const clear=CanvasRenderingContext2D.prototype.clearRect;
+CanvasRenderingContext2D.prototype.clearRect=function(...a){
+  if(this.canvas.closest?.(".spectrumCurve"))counts.reads++;
+  return clear.apply(this,a);
+};
 window.begin=()=>{
   window.counts={preview:0,reads:0,waves:0};
   const frame=(now)=>{

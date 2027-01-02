@@ -1,5 +1,6 @@
 //! Private rooms. Controls and clock fences share a reliable ordered lane.
 //! Seekable, verified audio pages travel on a different socket with credits.
+mod ahead;
 mod annotations;
 mod arriving;
 pub use annotations::{Annotation, ChatLine, DeckTarget, Pinged, RoomMessage};
@@ -34,6 +35,7 @@ mod wait;
 use super::*;
 use crate::link::{private, random};
 use crate::version::{Build, Mismatch, Network, ROOM};
+pub(crate) use client::continuous;
 pub use client::{Action, PolledRoom};
 pub use clock::{Relay, keeping_time_for_others};
 use serde::Deserialize;
@@ -42,7 +44,7 @@ use std::{
     net::SocketAddrV4,
 };
 pub use studio::StudioReport;
-pub(crate) use wait::{Wait, Waiting};
+pub(crate) use wait::{Early, Wait, Waiting, off_deck};
 
 type Key = u64;
 type Cookie = [u8; 16];
