@@ -357,14 +357,16 @@ export function TimingTools({
             <button
               disabled={props.disabled}
               aria-label={"Quantize " + name}
-              className={"beatSnap" + (quant ? " on" : "")}
+              className={"lockSwitch beatSnap" + (quant ? " lit" : "")}
               data-midi={"abcdefgh"[i] + ".quantize"}
               data-id={"quant" + i}
               data-hint="Quantize"
               aria-pressed={quant}
               onClick={setQuant}
             >
-              <Icon name="snap" size={15} />
+              <span>
+                Q<i>uantize</i>
+              </span>
             </button>
           )}
         </div>

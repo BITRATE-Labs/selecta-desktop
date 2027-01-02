@@ -1,11 +1,18 @@
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { issue, letter, type Side, type Song } from "./api";
 import { useHotPads } from "./deck-cue-menu";
 import type { DeckState } from "./deck-state";
 import { useTextScale } from "./display";
 import { Icon } from "./icons";
-import { padPayload, type PadBank } from "./music";
-import { extraBanks, padNames } from "./pad-banks";
+import {
+  callMemory,
+  MemoryQuick,
+  useMemoryList,
+  useMemoryTab,
+} from "./memory-pads";
+import type { Marker } from "./markers";
+import { padPayload } from "./music";
+import { extraBanks, padNames, type PadTab } from "./pad-banks";
 import { shortcutFace } from "./pad-face";
 import { usePadTabs } from "./pad-tabs";
 import { useJumpHints } from "./navigation-hints";
@@ -14,7 +21,7 @@ import "./wide-pads.css";
 const units = { hot: "", jump: "beats", loop: "beats", key: "semitones" };
 type Props = {
   i: Side;
-  main: PadBank;
+  main: PadTab;
   page: number;
   disabled: boolean;
   shifted: boolean;
@@ -26,6 +33,10 @@ type Props = {
   start: number;
   end: number;
   pitch?: number;
+  playing: boolean;
+  cues: Marker[];
+  reached: number;
+  call: (m: Marker) => void;
 };
 
 // Keep the pads out of the transport clock. Only changes to a pad face,
@@ -45,6 +56,10 @@ const Shortcuts = memo(function Shortcuts(props: Props) {
     start,
     end,
     pitch,
+    playing,
+    cues,
+    reached,
+    call,
   } = props;
   const host = useRef<HTMLDivElement>(null);
   const padProps = useHotPads(i, song, rev, disabled);
@@ -79,76 +94,91 @@ const Shortcuts = memo(function Shortcuts(props: Props) {
   };
   return (
     <div className="widePads" ref={host}>
-      {order.slice(0, count).map((bank) => (
-        <div
-          key={bank}
-          className={"quickBank " + bank}
-          data-pointer-group={"quick-" + bank}
-          role="group"
-          aria-label={padNames[bank] + " on deck " + letter(i)}
-        >
-          <div className="bankCaption">
-            {padNames[bank]}
-            <small>{units[bank]}</small>
+      {order.slice(0, count).map((bank) =>
+        bank === "memory" ? (
+          <MemoryQuick
+            key={bank}
+            i={i}
+            d={{ id, rev, loop_in: start, loop_out: end, playing }}
+            song={song}
+            cues={cues}
+            reached={reached}
+            locked={disabled}
+            call={call}
+          />
+        ) : (
+          <div
+            key={bank}
+            className={"quickBank " + bank}
+            data-pointer-group={"quick-" + bank}
+            role="group"
+            aria-label={padNames[bank] + " on deck " + letter(i)}
+          >
+            <div className="bankCaption">
+              {padNames[bank]}
+              <small>{units[bank]}</small>
+            </div>
+            <div className="bankKeys">
+              {jumps.map((value, index) => {
+                const { selected, hot, short, hint } = shortcutFace(
+                  bank,
+                  d,
+                  song,
+                  value,
+                  index,
+                  page,
+                  shifted,
+                );
+                const art = hot?.look;
+                const pad = padProps(hot);
+                const press = (shift: boolean) => {
+                  if (!disabled)
+                    issue("pad", {
+                      ...padPayload(i, d, bank, index, page),
+                      shortcut: true,
+                      shift: shift || shifted,
+                    });
+                };
+                return (
+                  <button
+                    key={index}
+                    type="button"
+                    className={hot || selected ? "assigned" : ""}
+                    {...pad}
+                    aria-label={"Deck " + letter(i) + " · " + hint}
+                    aria-pressed={
+                      bank === "loop" || bank === "key" ? selected : undefined
+                    }
+                    data-hint={hint}
+                    data-id={"quick-" + bank + "-" + i + "-" + index}
+                    disabled={disabled}
+                    onPointerDown={(e) => {
+                      if (e.button === 0 && e.isPrimary) press(e.shiftKey);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.repeat && (e.key === "Enter" || e.key === " "))
+                        e.preventDefault();
+                    }}
+                    onClick={(e) => {
+                      if (!e.detail) press(e.shiftKey);
+                    }}
+                  >
+                    {bank === "hot" && <small>{index + page * 8 + 1}</small>}
+                    {art && art.icon !== "mark" && (
+                      <Icon name={art.icon} size={13} />
+                    )}
+                    {short === "+" ? (
+                      <Icon name="plus" size={11} />
+                    ) : (
+                      <span>{short}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="bankKeys">
-            {jumps.map((value, index) => {
-              const { selected, hot, short, hint } = shortcutFace(
-                bank,
-                d,
-                song,
-                value,
-                index,
-                page,
-                shifted,
-              );
-              const art = hot?.look;
-              const pad = padProps(hot);
-              const press = (shift: boolean) => {
-                if (!disabled)
-                  issue("pad", {
-                    ...padPayload(i, d, bank, index, page),
-                    shortcut: true,
-                    shift: shift || shifted,
-                  });
-              };
-              return (
-                <button
-                  key={index}
-                  type="button"
-                  className={hot || selected ? "assigned" : ""}
-                  {...pad}
-                  aria-label={"Deck " + letter(i) + " · " + hint}
-                  aria-pressed={
-                    bank === "loop" || bank === "key" ? selected : undefined
-                  }
-                  data-hint={hint}
-                  data-id={"quick-" + bank + "-" + i + "-" + index}
-                  disabled={disabled}
-                  onPointerDown={(e) => {
-                    if (e.button === 0 && e.isPrimary) press(e.shiftKey);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.repeat && (e.key === "Enter" || e.key === " "))
-                      e.preventDefault();
-                  }}
-                  onClick={(e) => {
-                    if (!e.detail) press(e.shiftKey);
-                  }}
-                >
-                  {bank === "hot" && <small>{index + page * 8 + 1}</small>}
-                  {art && <Icon name={art.icon} size={13} />}
-                  {short === "+" ? (
-                    <Icon name="plus" size={11} />
-                  ) : (
-                    <span>{short}</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ))}
+        ),
+      )}
     </div>
   );
 });
@@ -159,10 +189,19 @@ export function WidePads({ state }: { state: DeckState }) {
     readOnly,
     d,
   } = state;
+  const memory = useMemoryTab(i);
+  const latest = useRef({ s, song });
+  useLayoutEffect(() => {
+    latest.current = { s, song };
+  });
+  const call = useCallback(
+    (m: Marker) => void callMemory(latest.current.s, i, latest.current.song, m),
+    [i],
+  );
   return (
     <Shortcuts
       i={i}
-      main={s.pads.banks[i]}
+      main={memory ? "memory" : s.pads.banks[i]}
       page={s.pads.pages[i]}
       disabled={readOnly}
       shifted={s.pads.shift[i]}
@@ -174,6 +213,9 @@ export function WidePads({ state }: { state: DeckState }) {
       end={d.loop_out}
       pitch={d.key_shift}
       bpm={d.marks.bpm}
+      playing={d.playing}
+      {...useMemoryList(song, d)}
+      call={call}
     />
   );
 }

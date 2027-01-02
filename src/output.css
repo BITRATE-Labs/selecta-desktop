@@ -195,7 +195,7 @@ dialog:has(.outputNav) .outputNav {
   border-radius: 4px;
   overflow: hidden;
 }
-.spectrumCurve svg {
+.spectrumCurve canvas {
   position: absolute;
   inset: 0;
   width: 100%;

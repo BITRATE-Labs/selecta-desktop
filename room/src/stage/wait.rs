@@ -153,8 +153,24 @@ pub(crate) trait Waiting {
         }
         late
     }
+    /// The button still showed a stopped deck. Who may pause it may ask.
+    fn plays_already(&self, who: Actor, m: Change) -> bool {
+        let board = *self.board();
+        let d = &board.decks[m.side];
+        m.op == Op::Play
+            && m.partner.is_none()
+            && d.playing
+            && !d.holding
+            && self
+                .try_on(board, who, Change { op: Op::Pause, ..m })
+                .is_ok()
+    }
     /// A press happens now if its audio is here, else as soon as it comes.
-    fn press(&mut self, who: Actor, mut m: Change) -> Result<()> {
+    fn press(&mut self, who: Actor, m: Change) -> Result<()> {
+        let mut m = m.resolve(self.board());
+        if self.plays_already(who, m) {
+            return Ok(());
+        }
         let i = m.side;
         m.place = None;
         // A preview let go while it waited stays silent, at its cue.
@@ -169,6 +185,17 @@ pub(crate) trait Waiting {
         for k in sides.clone() {
             if let Some(w) = self.waiting(k) {
                 chained |= w.chain(k, &mut from.decks[k], &m, now);
+            }
+        }
+        // Sync finds the beat by itself, except for a track played to its end.
+        for k in sides.clone().filter(|_| m.op == Op::Play) {
+            let d = from.decks[k];
+            let ended = d.pos >= d.length as f64;
+            if (ended || m.next_beat)
+                && let Some((_, at)) = from.start(k, m.next_beat)?
+            {
+                from.decks[k].pos = at;
+                chained = true;
             }
         }
         // The beat can be chosen while the track is still on its way.

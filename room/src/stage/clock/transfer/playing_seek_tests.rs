@@ -443,16 +443,16 @@ fn a_quantized_play_survives_the_arrival_and_keeps_its_beat() -> Result<()> {
     has(&mut c, other, 20, false);
     act(&mut c, OWNER, 1, Op::Seek, (28 * PAGE) as f64)?;
     c.advance(4800)?;
-    let beat = c.now + c.board.next_beat_delay();
     let mut play = Change::new(1, Op::Play, 0.).on(&c.board.decks[1]);
     play.next_beat = true;
     send(&mut c, play)?;
     c.advance(c.now + 4800)?;
+    assert!(!c.board.decks[1].playing);
     arrive(&mut c, key);
     arrive(&mut c, other);
-    assert!(!c.board.decks[1].playing);
-    c.advance(beat + 4800)?;
-    assert_eq!(c.board.decks[1].pos, (28 * PAGE + 4800) as f64);
+    // It starts with the audio, where the press would have taken it by now.
+    c.advance(c.now + 4800)?;
+    assert_eq!(c.board.decks[1].pos, 28. * PAGE as f64 + c.now as f64);
     Ok(())
 }
 

@@ -47,6 +47,7 @@ impl Tables {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Reader {
     tables: &'static Tables,
     rate: f64,

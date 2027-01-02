@@ -4,7 +4,7 @@ The white line marks the sound playing now. Read the next beats to its right. Us
 
 The deck area keeps its size when you resize the window. A larger window gives the library more rows. A shorter one takes rows from the library first, then shortens the waveforms. The pad mode tabs read **Jump**, **Cue** and **Loop** at every size. A few secondary labels, such as the remaining time, still give way on a narrow deck.
 
-Thin lines mark every beat and brighter, wider lines with larger end marks every bar. Cue, memory, drop and loop marks run the full height with a triangle at each edge. The small full-track overview always rises from the bottom edge. Under **Layout → Waves**, **Upper half only** draws the moving waveform up from the bottom edge.
+Thin lines mark every beat and brighter, wider lines every bar. What you saved is a solid line with its head at the top edge: a triangle for a memory cue, a numbered flag for a hot cue. What Selecta found, such as phrases and drops, is a dashed line with a foot and its name at the bottom edge. The small full-track overview always rises from the bottom edge. Under **Layout → Waves**, **Upper half only** draws the moving waveform up from the bottom edge.
 
 The title bar shows the version you are running. When an update is available, an **Update** button with its version appears beside the window controls. Press it to download the update and restart.
 

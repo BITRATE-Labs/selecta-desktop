@@ -186,7 +186,7 @@ fn lift_defaults_and_range_preserve_old_profiles_and_reject_bad_values() {
     opt.lift_threshold = 0.1;
     assert!(!opt.valid());
     opt.set(Op::ResetOutput, 0.).unwrap();
-    assert_eq!(opt, MasterBus::performance());
+    assert_eq!(opt, MasterBus::banded());
 }
 
 #[test]

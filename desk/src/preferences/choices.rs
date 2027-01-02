@@ -47,6 +47,12 @@ pub struct Saved {
     values: Values,
 }
 
+impl Saved {
+    pub(super) fn value(&self, key: &str) -> Value {
+        self.values.get(key).cloned().unwrap_or_default()
+    }
+}
+
 fn base(key: &str) -> &str {
     key.split_once('@').map_or(key, |(k, _)| k)
 }
@@ -67,7 +73,7 @@ fn window_key(key: &str) -> Result<&'static Value> {
         (Some("preset"), Some(p)) => preset(p),
         (Some("page"), Some(p)) => p
             .split_once('.')
-            .is_some_and(|(p, v)| preset(p) && matches!(v, "stack" | "mix" | "browse")),
+            .is_some_and(|(p, v)| preset(p) && VIEWS.contains(&v)),
         (Some("venue"), Some("simple" | "orbit"))
         | (Some("model"), Some("FLX2" | "FLX4" | "FLX6" | "FLX10" | "GRV6" | "400" | "1000")) => {
             true
@@ -83,8 +89,10 @@ fn window_key(key: &str) -> Result<&'static Value> {
     ensure!(valid, "Choose where to apply the setting");
     Ok(row)
 }
+const PRESETS: [&str; 4] = ["keyboard", "controller", "practice", "review"];
+const VIEWS: [&str; 3] = ["stack", "mix", "browse"];
 fn preset(p: &str) -> bool {
-    matches!(p, "keyboard" | "controller" | "practice" | "review")
+    PRESETS.contains(&p)
 }
 
 fn can_start_room(v: &Value) -> bool {
@@ -171,10 +179,12 @@ fn accepts(key: &str, v: &Value, row: &Value) -> bool {
         "decks.padTabs" => {
             return v.as_array().is_some_and(|tabs| {
                 let mut seen = BTreeSet::new();
-                tabs.len() <= crate::Bank::MODES.len()
+                // Memory cues are a tab on screen, not a mode of the pads.
+                tabs.len() <= crate::Bank::MODES.len() + 1
                     && tabs.iter().all(|tab| {
                         tab.as_str().is_some_and(|name| seen.insert(name))
-                            && serde_json::from_value::<crate::Bank>(tab.clone()).is_ok()
+                            && (tab == "memory"
+                                || serde_json::from_value::<crate::Bank>(tab.clone()).is_ok())
                     })
             });
         }
@@ -424,7 +434,7 @@ impl Saved {
             }
             let mut hit = false;
             let mut old = Values::new();
-            for key in self.matching_keys(group) {
+            for key in self.matching_keys(group, row) {
                 hit |= self.change_key(key, id, row, &mut old);
             }
             if hit && row["tell"] == true {
@@ -437,7 +447,14 @@ impl Saved {
         }
     }
 
-    fn matching_keys(&self, group: &str) -> Vec<String> {
+    fn matching_keys(&self, group: &str, row: &Value) -> Vec<String> {
+        // A value for every page also reaches the pages without a choice.
+        if row.get("value").is_some() && REGISTRY[group]["per"] == "page" {
+            return PRESETS
+                .iter()
+                .flat_map(|p| VIEWS.map(|v| format!("{group}@{p}.{v}")))
+                .collect();
+        }
         let mut keys: Vec<_> = self
             .values
             .keys()
@@ -609,17 +626,20 @@ impl State {
                     .contains(r["id"].as_str().unwrap())
             })
         {
+            // Older Selecta presets paired Smart Snap with live loading. Ask
+            // before the change list writes the old defaults as values.
+            // Leave a custom CUE mapping alone and honor an explicit opt-out.
+            if !saved.values.contains_key("phrase_call")
+                && ["snap_cue", "load.mode"]
+                    .iter()
+                    .all(|k| saved.values.get(*k) == Some(&Value::Bool(true)))
+            {
+                saved.set("phrase_call", &Value::Bool(true), true);
+            }
             saved.settle(&CHANGES);
             store.changed(&saved);
         }
-        // Existing Selecta presets paired Smart Snap with live loading.
-        // Leave a custom CUE mapping alone and honor an explicit opt-out.
-        if !saved.values.contains_key("phrase_call")
-            && ["snap_cue", "load.mode"]
-                .iter()
-                .all(|k| saved.values.get(*k) == Some(&Value::Bool(true)))
-        {
-            saved.set("phrase_call", &Value::Bool(true), true);
+        if saved.steady_master() {
             store.changed(&saved);
         }
         let settings = saved.section::<Settings>("").repaired();
@@ -644,7 +664,7 @@ impl Profile {
         let values = &state.saved.values;
         state.settings.smart_load
             && values.get("record.performance") != Some(&Value::Bool(true))
-            && values.get("load.practicePlay") != Some(&Value::Bool(false))
+            && values.get("load.practicePlay") == Some(&Value::Bool(true))
     }
     pub fn section<T: Serialize + Default + DeserializeOwned>(&self, prefix: &str) -> T {
         let mut now = self.current.lock();

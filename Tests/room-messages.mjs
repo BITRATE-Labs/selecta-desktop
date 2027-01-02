@@ -11,6 +11,15 @@ const { e, call, key, size, navigate, install, until, shot, edge, dispose } =
 const { click } = controls(edge.page);
 const press = async (id) => {
   await until("!!el(" + JSON.stringify(id) + ")?.offsetWidth");
+  // Its neighbours may still move it.
+  const at = () =>
+    e(
+      `Object.values(el(${JSON.stringify(id)}).getBoundingClientRect().toJSON()).join()`,
+    );
+  for (let was, now = await at(); was !== now; now = await at()) {
+    was = now;
+    await delay(60);
+  }
   await click('[data-id="' + id + '"]');
 };
 const open = async () => {
@@ -671,6 +680,7 @@ try {
   await e(
     'Object.assign(g.settings,{annotations:true});g.people[0].access="owner";refresh()',
   );
+  await until('!!el("voice-join")');
   await open();
   await press("chat-options");
   await press("chat-activity");
