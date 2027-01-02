@@ -171,6 +171,17 @@ try {
   await wait(400);
   assert.equal(await read('sent.some(r=>r.change.op==="align_point")'), false);
 
+  // A called memory cue moves the deck and its Cue together.
+  await open("empty&lead&early");
+  await read(
+    `${row}.dispatchEvent(new MouseEvent("dblclick",{bubbles:true,cancelable:true}))`,
+  );
+  await until('notices.includes("Deck 2 starts in 2 s.")');
+  await read(
+    "void (Object.assign(b.decks[1], {pos:96000, marks:{...b.decks[1].marks, cue:96000}}), snap.token++)",
+  );
+  await until('notices.includes("Deck 2 stays paused.")');
+
   // Replacing the only deck people hear goes on with the new track.
   for (const [query, plays] of [
     ["lead&sole", 1],

@@ -41,8 +41,9 @@ impl Transport {
     fn ready(self, d: &Deck, who: Actor) -> bool {
         match self {
             Self::Play => d.ready() && !d.offered && !d.playing && !d.holding && !d.jog.moving(),
-            Self::Stop { .. } | Self::SwapBass { .. } => d.ready(),
-            Self::Unload => true,
+            Self::SwapBass { .. } => d.ready(),
+            // A deck that still loads can have a start to take back.
+            Self::Stop { .. } | Self::Unload => true,
             Self::Fade { .. } => who == Actor::Solo && d.ready() && !d.holding && !d.jog.moving(),
         }
     }
@@ -163,10 +164,17 @@ impl DeckPress {
     }
 }
 
-fn after_stop(board: &Board, previous: u64, e: &Event, stopped: &[bool; DECKS]) -> Option<Board> {
-    let m = e.change;
-    if m.op == Op::Play && (stopped[m.side] || m.partner.is_some() && stopped[m.partner_side()]) {
-        return None;
+fn after_stop(
+    board: &Board,
+    previous: u64,
+    e: &Event,
+    stopped: &[bool; DECKS],
+) -> Option<(Change, Board)> {
+    let mut m = e.change;
+    for side in (0..DECKS).filter(|&i| stopped[i] && e.change.op == Op::Play) {
+        if side == m.side || m.partner.is_some() && side == m.partner_side() {
+            m = m.without(side)?;
+        }
     }
     let mut next = *board;
     next.advance(e.at - previous);
@@ -180,24 +188,28 @@ fn after_stop(board: &Board, previous: u64, e: &Event, stopped: &[bool; DECKS]) 
     {
         return None;
     }
-    Some(next)
+    Some((m, next))
 }
 
 impl Seat<'_> {
     pub(super) fn transport(&mut self, press: &DeckPress) -> Result<()> {
-        if !matches!(press.action, Transport::Stop { .. } | Transport::Unload)
-            || self.desk.faults.scripted
-            || self.at <= self.mix.frame
-        {
-            return self.move_decks(press);
+        if matches!(press.action, Transport::Stop { .. } | Transport::Unload) {
+            self.ahead(|seat| seat.move_decks(press))
+        } else {
+            self.move_decks(press)
         }
+    }
 
-        // A quantized move may already be in the solo render queue. Make
-        // room for Stop at this sample without changing the EQ's beat.
+    /// A quantized move may already be in the solo render queue. Make room at
+    /// this sample without changing its beat.
+    pub(super) fn ahead(&mut self, act: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        if self.desk.faults.scripted || self.at <= self.mix.frame {
+            return act(self);
+        }
         let later = self.mix.take_future();
         self.at = self.mix.frame;
         self.board = self.mix.forecast().2;
-        let result = self.move_decks(press);
+        let result = act(self);
         let mut stopped = [false; DECKS];
         for (e, _) in &self.done {
             if matches!(e.change.op, Op::Pause | Op::Unload) {
@@ -222,7 +234,7 @@ impl Seat<'_> {
         let mut seq = self.mix.accepted_sequence();
         for mut p in later {
             let e = &mut p.event;
-            let Some(next) = after_stop(&board, previous, e, stopped) else {
+            let Some((m, next)) = after_stop(&board, previous, e, stopped) else {
                 continue;
             };
             for (clip, d) in p.clips.iter_mut().zip(&next.decks) {
@@ -231,6 +243,7 @@ impl Seat<'_> {
                 }
             }
             e.seq = seq + 1;
+            e.change = m;
             e.board = next;
             let at = e.at;
             if let Err(err) = self.mix.queue(p) {

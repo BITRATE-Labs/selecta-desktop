@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  onePerTrack,
   setEntries,
   selectedEntries,
   sustainedMix,
+  trackKey,
 } from "../src/set-entries.ts";
 import { SessionLoads } from "../src/session-loads.ts";
 import {
@@ -77,6 +79,41 @@ test("Two seconds between cuts is allowed but never counts as music", () => {
   assert.equal(rows[0].frames, 2 * hz);
   assert.deepEqual(ids(selectedEntries(rows, 1)), ["one", "two", "one", "one"]);
   assert.deepEqual(ids(selectedEntries(rows, 1, [1, 3])), ["two", "one"]);
+});
+
+test("A set lists a track once, where it was first really played", () => {
+  const rows = setEntries(
+    [
+      span("tease", 0, 0.5),
+      span("a", 10, 60, 1),
+      span("tease", 70, 120),
+      span("a", 130, 180, 1),
+      span("copy", 190, 240, 2),
+    ],
+    full,
+  );
+  const names = { copy: { artist: "Nova ", title: "TIDE" } };
+  names.a = { artist: "nova", title: "Tide" };
+  const counted = new Set(selectedEntries(rows, 1));
+  const tracks = onePerTrack(
+    rows,
+    (id) => trackKey(id, names[id]),
+    (row) => counted.has(row),
+  );
+  assert.deepEqual(
+    tracks.map(({ first, plays }) => [
+      first.id,
+      first.start / hz,
+      plays.length,
+    ]),
+    [
+      ["a", 10, 3],
+      ["tease", 70, 2],
+    ],
+  );
+  const hidden = { title: "Private track", artist: "Someone", masked: true };
+  assert.equal(trackKey("x", hidden), "x");
+  assert.equal(trackKey("y", { title: "Untagged", artist: " " }), "y");
 });
 
 test("Only sustained mixes are suggested without inflating duration for overlaps or gaps", () => {

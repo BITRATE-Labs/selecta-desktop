@@ -121,7 +121,8 @@ fn desktop_calls_one_beat_but_edits_the_original_import() -> Result<()> {
     }))?;
     let mut req = json!({"side":0,"id":d.id,"rev":d.rev,"action":"go","key":cue.key});
     desk.library_request("cues", &req)?;
-    assert_eq!(wait_for_midi(&desk, 1).decks[0].pos, at as f64);
+    let deck = wait_for_midi(&desk, 2).decks[0];
+    assert_eq!((deck.pos, deck.marks.cue), (at as f64, at as f64));
     desk.remember_beat(0, d.id, d.rev)?;
     assert!(desk.data.lock().catalog.local[&d.id].cues.is_empty());
     assert!(desk.adjacent_cue(0, true, false).is_err());
@@ -155,10 +156,85 @@ fn desktop_go_checks_the_loaded_revision_and_leaves_the_marker_unchanged() -> Re
     assert!(desk.library_request("cues", &go).is_err());
     go["rev"] = json!(d.rev);
     desk.library_request("cues", &go)?;
-    let deck = wait_for_midi(&desk, 1).decks[0];
-    assert_eq!(deck.pos, 12345.);
+    let deck = wait_for_midi(&desk, 2).decks[0];
+    assert_eq!((deck.pos, deck.marks.cue), (12345., 12345.));
     assert!(!deck.playing);
     assert_eq!(json!(desk.data.lock().catalog.local), before);
+    Ok(())
+}
+
+/// The library keeps the saved start of a track through every edit made while
+/// a called memory cue is the deck's Cue.
+#[test]
+fn a_called_cue_stays_on_its_deck() -> Result<()> {
+    let desk = flx_decks(48000)?;
+    let d = desk.prepared(0)?;
+    let saved = Marks {
+        cue: 2000.,
+        ..d.marks
+    };
+    let entry = Entry {
+        id: d.id,
+        marks: saved,
+        ..drums(&desk.root.join("source.wav"))
+    };
+    desk.lib.entries.write().insert(d.id, entry);
+    for side in 0..4 {
+        let mode = desk.mode.lock();
+        mode.session()?.live.lock().mix.board.decks[side].marks = saved;
+    }
+    let row = || desk.lib.lookup(d.id).unwrap().marks;
+    shared::add_cue(
+        &mut desk.data.lock().catalog.local,
+        d.id,
+        12345,
+        None,
+        String::new(),
+    )?;
+    desk.adjacent_cue(0, false, false)?;
+    assert_eq!(wait_for_midi(&desk, 2).decks[0].marks.cue, 12345.);
+    assert_eq!(row(), saved);
+
+    // The editor sends the marks of the track.
+    let mut edit = json!({"side":0,"id":d.id,"rev":d.rev,"gridSet":true,
+        "marks":{"bpm":170.,"grid":400.,"cue":2000.,"drop":0.}});
+    desk.edit(&edit)?;
+    let now = wait_for_midi(&desk, 3).decks[0];
+    assert_eq!((now.pos, now.marks.cue), (12345., 12345.));
+    assert_eq!((now.marks.grid, row().grid, row().cue), (400., 400., 2000.));
+
+    // So does a grid that was still being measured.
+    let measured = json!({"bpm":171.,"grid":410.,"cue":2000.,"drop":0.});
+    desk.edit(&json!({"side":0,"id":d.id,"rev":d.rev,"automatic":true,
+        "from":edit["marks"],"marks":measured,"gridSet":true}))?;
+    let now = wait_for_midi(&desk, 4).decks[0];
+    assert_eq!((now.pos, now.marks.cue), (12345., 12345.));
+    assert_eq!((now.marks.bpm, row().bpm, row().cue), (171., 171., 2000.));
+
+    let press = |note: u8| {
+        let hit = vec![[0x90, note, 127], [0x90, note, 0]];
+        desk.midi.test_message(&desk, "lab-flx", hit)
+    };
+    press(66)?;
+    let now = wait_for_midi(&desk, 5).decks[0];
+    assert_eq!((now.marks.cue, now.marks.drop), (12345., 12345.));
+    assert_eq!((row().cue, row().drop), (2000., 12345.));
+
+    // The saved start stays a stop of the arrows, and is Cue again.
+    desk.adjacent_cue(0, false, false)?;
+    let now = wait_for_midi(&desk, 7).decks[0];
+    assert_eq!((now.pos, now.marks.cue), (2000., 2000.));
+    desk.adjacent_cue(0, true, false)?;
+    assert_eq!(wait_for_midi(&desk, 9).decks[0].marks.cue, 12345.);
+
+    // Only a DJ who sets the start here saves it.
+    press(73)?;
+    assert_eq!(wait_for_midi(&desk, 10).decks[0].marks.cue, 12345.);
+    assert_eq!(row().cue, 12345.);
+    edit["cueSet"] = json!(true);
+    desk.edit(&edit)?;
+    let now = wait_for_midi(&desk, 11).decks[0];
+    assert_eq!((now.marks.cue, row().cue), (2000., 2000.));
     Ok(())
 }
 

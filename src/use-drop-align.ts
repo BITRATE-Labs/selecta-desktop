@@ -53,6 +53,7 @@ type Request = {
   sources: { id: string; rev: number; starts: number; playing: boolean }[];
   expires: number;
   ready?: number;
+  marks?: Deck["marks"];
   sync?: "pending" | "accepted";
 };
 function dropMode(s: Snapshot, side: Side, smartMute: boolean) {
@@ -83,7 +84,16 @@ function leaderStillApplies(
 
 function untouchedDeck(s: Snapshot, side: Side, r: Request) {
   const b = s.view.board.decks[side];
+  const old = r.marks ?? b.marks;
+  r.marks = b.marks;
+  // A measured grid can move the start cue with it. Alone it moves only when
+  // the DJ calls a memory cue.
+  const called =
+    old.cue !== b.marks.cue &&
+    old.grid === b.marks.grid &&
+    old.bpm === b.marks.bpm;
   return (
+    !called &&
     b.id === r.id &&
     !b.playing &&
     !b.starts &&

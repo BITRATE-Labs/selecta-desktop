@@ -6,6 +6,8 @@ mod holds;
 mod local;
 mod pads;
 mod panel;
+#[cfg(test)]
+mod start_tests;
 use std::time::{Duration, Instant};
 const PREVIEW: u8 = 1;
 const TOUCH: u8 = 2;
@@ -103,8 +105,30 @@ fn talk_is_let_go_while_the_desk_is_busy() {
 }
 
 #[test]
+fn the_controller_button_turns_quantize_off_and_on_with_its_light() {
+    let (_root, desk) = super::agent::tests::desk("quantize");
+    for on in [false, true] {
+        let g = Gesture {
+            other: None,
+            target: "b.quantize".into(),
+            value: 1.,
+            down: true,
+            bank: None,
+            fine: false,
+        };
+        desk.midi_gesture("lab-flx", g).unwrap();
+        let mut want = [true; DECKS];
+        want[1] = on;
+        let shown = desk.feedback_panel().unwrap().quant;
+        assert_eq!((shown, desk.preferences.get().quantize()), (want, want));
+    }
+}
+
+#[test]
 fn a_silent_start_waits_until_the_controller_fader_reaches_zero() {
     let (_root, desk) = super::agent::tests::desk("catch");
+    desk.dispatch(json!({"cmd":"deck_setting","setting":"smart_load","on":true}))
+        .unwrap();
     desk.midi.test_ports();
     let ids: Vec<Id> = desk.lib.entries.read().keys().copied().collect();
     let deck = || desk.mode.lock().session().unwrap().planned().decks[0];
@@ -390,6 +414,16 @@ fn a_listeners_press_waits_for_the_window_and_a_knob_does_not() {
         assert_eq!(midi(name, value, true), Value::Null, "{name}");
     }
     assert!(!deck().playing && !deck().holding);
+    // Slip reverse on a stopped deck: nothing to do, and no complaint.
+    room(Access::Owner, true);
+    midi("reverse", 1., true);
+    midi("reverse", 0., false);
+    let trim = json!({"op":"trim","side":0,"id":id,"rev":deck().rev,"value":0.5});
+    desk.dispatch(json!({"cmd":"control","change":trim}))
+        .unwrap();
+    until("the trim did not land", &|| deck().trim == 0.5);
+    assert_eq!(status.lock().notice, 0);
+    room(Access::Listener, false);
     // Asking to join gives no right to a deck that another DJ holds.
     owner(Some(Actor::Dj(2)));
     assert_eq!(midi("play", 1., true), Value::Null);
@@ -684,8 +718,8 @@ impl Desk {
                 return Ok(());
             }
             "quantize" => {
-                let mut p = self.pads.lock();
-                p.quant[i] = !p.quant[i];
+                let on = !self.pads.lock().quant[i];
+                self.quantize(i, on);
                 return Ok(());
             }
             "input" | "line" | "michigh" | "miclow" | "mic" | "booth" => {
@@ -747,6 +781,8 @@ impl Desk {
                     "Check the selected edit before setting a mark"
                 );
                 let mut marks = d.marks;
+                // The deck's Cue can be a called memory cue.
+                marks.cue = self.lib.lookup(d.id)?.marks.cue;
                 let pos = shown.pos.min(shown.length.saturating_sub(1) as f64).max(0.);
                 if name == "markcue" {
                     marks.cue = pos
@@ -754,10 +790,10 @@ impl Desk {
                     marks.drop = pos
                 }
                 return self
-                    .mark_soon(&serde_json::json!({"side":i,"id":d.id,"rev":d.rev,"marks":marks}));
+                    .mark_soon(&serde_json::json!({"side":i,"id":d.id,"rev":d.rev,"marks":marks,"cueSet":name == "markcue"}));
             }
             "play" => (
-                if d.playing && !d.holding {
+                if d.playing && !d.holding || self.starting(i, &d) {
                     Op::Pause
                 } else {
                     Op::Play
@@ -824,6 +860,8 @@ impl Desk {
             ),
             "beatwheel" => (Op::BeatJump, x),
             "slip" => (Op::Slip, if d.jog.slip { 0. } else { 1. }),
+            // Nothing turns around on a stopped or held record.
+            "reverse" if g.down && (!d.playing || d.jog.touch) => return Ok(()),
             "reverse" => (Op::Reverse, if g.down { 1. } else { 0. }),
             // An FLX10 position dump includes pitch for all four layers.
             // An empty deck has no transport to change.
@@ -894,7 +932,6 @@ impl Desk {
                 m.destination = Some(other);
             }
         }
-        m.next_beat = name == "play" && !d.holding && self.pads.lock().quant[i];
         self.control(m)?;
         match name {
             "touch" => self.owned_hold(i, TOUCH, g.down),

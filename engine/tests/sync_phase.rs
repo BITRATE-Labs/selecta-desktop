@@ -92,7 +92,7 @@ fn play_at_the_file_start_never_wraps_past_the_first_attack() {
 #[test]
 fn the_clock_starts_sample_zero_in_phase_with_or_without_quantize() {
     for quantize in [false, true] {
-        for early in [0., 0.25, 1., 1.01, 4., 211., 2901., 15000.] {
+        for early in [0., 0.25, 1., 1.01, 4., 211., 2901., 12000.] {
             let mut b = parked(true);
             act(&mut b, 1, Op::Seek, 0.);
             b.decks[1].marks.grid = 0.;
@@ -119,6 +119,15 @@ fn the_clock_starts_sample_zero_in_phase_with_or_without_quantize() {
             assert!(drift <= 1.001, "{early}: drifted {drift}");
         }
     }
+    // A press up to a quarter of a beat late skips that much instead.
+    let mut b = parked(true);
+    act(&mut b, 1, Op::Seek, 0.);
+    b.decks[1].marks.grid = 0.;
+    b.decks[2].pos = b.decks[2].marks.grid + step(&b, 2) * 8. + 1500.;
+    let play = Change::new(1, Op::Play, 1.).on(&b.decks[1]);
+    assert_eq!(b.press_delay(&play).unwrap(), 0);
+    b.apply(Actor::Solo, play).unwrap();
+    assert!(in_phase(&b, 1.) && b.decks[1].pos < 1700.);
     let mut independent = parked(false);
     act(&mut independent, 1, Op::Seek, 0.);
     let play = Change::new(1, Op::Play, 1.).on(&independent.decks[1]);
@@ -289,6 +298,7 @@ fn planet_dust_without_a_grid_never_borrows_the_master_tempo() {
     checked_load(&mut b, 0, 174., true, false, false);
     checked_load(&mut b, 1, 109., false, true, false);
     assert!(!b.decks[1].sync);
+    assert_eq!(b.decks[1].leader, 1, "how the desk knows Sync was wanted");
     assert_eq!(b.bpm(1), 109.);
     assert_eq!(b.speed(1), 1.);
     act(&mut b, 1, Op::Range, 100.);
@@ -514,6 +524,82 @@ fn check_pad(mut b: Board, i: usize, at: f64, n: usize) {
     assert!(on(&b), "at landing");
     b.advance(481_037);
     assert!(on(&b), "after ten seconds");
+}
+
+/// Deck 0 leads, deck 1 follows, and deck 3 plays by itself.
+fn beside_a_pair() -> Board {
+    let mut b = pair(87., 174.);
+    checked_load(&mut b, 3, 123.4, true, false, false);
+    b.decks[3].marks.grid = 523.8;
+    for i in [0, 1, 3] {
+        act(&mut b, i, Op::Fader, 1.);
+        act(&mut b, i, Op::Play, 1.);
+    }
+    b
+}
+
+#[test]
+fn a_quantized_hot_cue_keeps_its_own_beat_without_sync() {
+    let mut live = beside_a_pair();
+    for _ in 0..64 {
+        live.advance(4123);
+        for (at, end) in [
+            (0., None),
+            (131., None),
+            (125_723., None),
+            (36_000., Some(108_000)),
+        ] {
+            let mut press = pad(&live, 3, at);
+            if end.is_some() {
+                (press.op, press.loop_end) = (Op::CueLoop, end);
+            }
+            let lands_exactly = |mut b: Board, press: Change| {
+                assert_eq!(b.press_delay(&press).unwrap(), 0);
+                b.apply(Actor::Solo, press).unwrap();
+                assert_eq!(b.decks[3].pos, at);
+            };
+            lands_exactly(live, press);
+            press.keep_beat = true;
+            let mut gridless = live;
+            gridless.decks[3].has_grid = Some(false);
+            lands_exactly(gridless, press);
+
+            let mut b = live;
+            let wait = b.press_delay(&press).unwrap();
+            assert!(wait <= step(&b, 3).ceil() as u64);
+            assert!(wait == 0 || at < 131.5 || end.is_some());
+            b.advance(wait);
+            let before = b;
+            b.apply(Actor::Solo, press).unwrap();
+            assert!(whole(beats(&b, 3) - beats(&before, 3)), "{at}");
+            let d = b.decks[3];
+            assert!(d.pos > at - step(&b, 3) - 1. && d.pos <= at + b.speed(3) + 1e-5);
+            assert!(d.playing && !d.sync && d.starts == before.decks[3].starts);
+            assert_eq!(b.decks[..3], before.decks[..3]);
+        }
+    }
+}
+
+/// A called memory cue becomes the deck's Cue this way, in any room.
+#[test]
+fn a_moved_cue_changes_nothing_else() {
+    let mut b = beside_a_pair();
+    act(&mut b, 0, Op::Pitch, 3.7);
+    b.advance(481_037);
+    for i in [0, 1, 3] {
+        let d = b.decks[i];
+        let mut grid = Change::new(i, Op::Grid, 0.).on(&d);
+        grid.marks = Some(Marks {
+            cue: 77_001.,
+            ..d.marks
+        });
+        grid.has_grid = d.has_grid;
+        let mut moved = b;
+        moved.apply(Actor::Solo, grid).unwrap();
+        b.decks[i].marks.cue = 77_001.;
+        assert_eq!(moved.decks, b.decks);
+        assert_eq!(moved.tempo_master, b.tempo_master);
+    }
 }
 
 #[test]

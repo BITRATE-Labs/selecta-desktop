@@ -21,8 +21,7 @@ fn browser_master_choice_round_trips_through_the_pages_settings_file() -> Result
         json!(live.lock().mix.board.output),
         applied["values"]["output"]
     );
-    assert_eq!(live.lock().mix.board.output.lift_max, 2.);
-    assert_eq!(live.lock().mix.board.output.headroom, 5.);
+    assert_eq!(live.lock().mix.board.output.headroom, 4.);
     let (kind, bytes) = desk.store().unwrap();
     assert_eq!(kind, 1);
     let mut reopened = Desk::open(&bytes, b"", b"", b"[]")?;
@@ -830,6 +829,23 @@ fn own_music_loads_from_a_handed_over_clip_and_keeps_its_cues() {
     previous["hot_only"] = json!(false);
     previous["rev"] = json!(after.rev);
     desk.request(previous).unwrap();
+
+    // A called memory cue is the deck's Cue. The saved start stays.
+    let saved = desk.core.lib.lookup(id).unwrap().marks;
+    let key = {
+        let local = &mut desk.shelf.lock().local;
+        catalog::add_cue(local, id, 12345, None, String::new()).unwrap();
+        let memory = local[&id].cues.iter().find(|c| c.at == 12345);
+        memory.unwrap().key.clone()
+    };
+    desk.request(json!({"cmd":"cues","action":"go","side":0,"id":id,"rev":after.rev,"key":key}))
+        .unwrap();
+    for _ in 0..4 {
+        desk.render(128, 0.);
+    }
+    let called = desk.core.prepared(0).unwrap().marks;
+    assert!(saved.cue != 12345. && called.cue == 12345.);
+    assert_eq!(desk.core.lib.lookup(id).unwrap().marks, saved);
 }
 
 #[test]

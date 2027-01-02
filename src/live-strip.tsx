@@ -13,6 +13,7 @@ import {
   type Snapshot,
 } from "./api";
 import { Icon } from "./icons";
+import { pressPlay } from "./play-press";
 import { sharedControl } from "./room-control";
 import { call, setMuted, talk, useVoice } from "./voice-store";
 import "./live-strip.css";
@@ -40,7 +41,7 @@ function LiveDeck({ s, i, title }: { s: Snapshot; i: Side; title: TitleOf }) {
         data-id={"live-play-" + i}
         aria-label={(d.playing ? "Pause " : "Play ") + "deck " + letter(i)}
         disabled={!mine}
-        onClick={() => void act(i, d, d.playing ? "pause" : "play")}
+        onClick={() => pressPlay(s, i)}
       >
         <Icon name={d.playing ? "pause" : "play"} size={14} fill />
       </button>

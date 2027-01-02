@@ -29,7 +29,7 @@ export function SettingsPanels({
     customize,
     openSettings,
   },
-  view: { layout, patch, view: mode, selectView },
+  view: { layout, patch, view: mode, selectView, resetView },
   show,
   lib,
   reload,
@@ -86,6 +86,7 @@ export function SettingsPanels({
           patch={patch}
           view={mode}
           selectView={selectView}
+          resetView={resetView}
         />
       )}
     </>

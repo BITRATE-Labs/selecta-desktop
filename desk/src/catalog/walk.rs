@@ -14,6 +14,8 @@ pub fn check_walk(v: &Value, d: &Deck) -> Result<()> {
 #[derive(Default)]
 pub struct Walk<'a> {
     pub stops: Stops,
+    /// The saved start of the track. The deck's own can be a called cue.
+    pub cue: Option<f64>,
     pub phrase_call: bool,
     pub notes: Option<&'a Notes>,
     pub phrases: Option<&'a PhraseLines>,
@@ -32,7 +34,7 @@ impl Walk<'_> {
         (cue.slot.is_some() && self.stops.stop_hot) || (cue.is_memory() && memory)
     }
 
-    fn landmarks(&self, d: &Deck, mine: Option<&Edits>, mut seek: impl FnMut(f64)) {
+    fn landmarks(&self, d: &Deck, mine: Option<&Edits>, mut seek: impl FnMut(f64, bool)) {
         if self.stops.stop_memory {
             // An import can also seed the start and drop. Do not visit the
             // same memory twice. A separately set transport mark stays exact.
@@ -47,9 +49,11 @@ impl Walk<'_> {
                 }
                 at
             };
-            seek(stop(Field::Cue, d.marks.cue));
+            for cue in self.cue.into_iter().chain([d.marks.cue]) {
+                seek(stop(Field::Cue, cue), true);
+            }
             if d.marks.drop > 0. {
-                seek(stop(Field::Drop, d.marks.drop));
+                seek(stop(Field::Drop, d.marks.drop), false);
             }
         }
         if let Some(p) = self.phrases
@@ -61,7 +65,7 @@ impl Walk<'_> {
             ] {
                 if enabled {
                     for &at in marks {
-                        seek(at as f64);
+                        seek(at as f64, false);
                     }
                 }
             }
@@ -112,12 +116,18 @@ pub fn adjacent<'a>(
     // Only a selected cue may start a loop. Notes and sections always seek.
     let mut nearest = None;
     let mut best = f64::INFINITY;
-    let mut offer = |at: f64, cue: Option<&'a Cue>| {
+    let mut memory = false;
+    let mut offer = |at: f64, cue: Option<&'a Cue>, calls: bool| {
         let distance = if forward { at - d.pos } else { d.pos - at };
-        if (0.0..d.length as f64).contains(&at) && distance > 1. && distance < best {
+        if !(0.0..d.length as f64).contains(&at) || distance <= 1. || distance > best {
+            return;
+        }
+        if distance < best {
             best = distance;
             nearest = Some((at, cue));
+            memory = false;
         }
+        memory |= calls;
     };
     let notes = walk.notes.filter(|_| !hot_only && walk.stops.stop_notes);
     // An import that really disappeared keeps a seekable note at its last
@@ -132,21 +142,22 @@ pub fn adjacent<'a>(
     });
     for c in visible(mine, imported) {
         if walk.calls(c, hot_only) {
-            offer(c.at as f64, Some(c));
+            offer(c.at as f64, Some(c), !hot_only && c.is_memory());
         } else if notes.is_some_and(|n| n.on.contains_key(&c.key)) {
-            offer(c.at as f64, None);
+            offer(c.at as f64, None, false);
         }
     }
     if !hot_only {
-        walk.landmarks(d, mine, |at| offer(at, None));
+        walk.landmarks(d, mine, |at, calls| offer(at, None, calls));
     }
     if let Some(notes) = notes {
-        note_positions(notes, mine, missing, |at| offer(at, None));
+        note_positions(notes, mine, missing, |at| offer(at, None, false));
     }
-    match nearest {
-        Some((_, Some(c))) => select_point(i, d, c),
-        Some((at, None)) => Ok(Change::new(i, Op::Seek, at).on(d)),
+    let jump = match nearest {
+        Some((_, Some(c))) => select_point(i, d, c)?,
+        Some((at, None)) => Change::new(i, Op::Seek, at).on(d),
         None if hot_only => bail!("No further hot cue in that direction"),
         _ => bail!("No further marker in that direction"),
-    }
+    };
+    Ok(if memory { cues::called(d, jump) } else { jump })
 }

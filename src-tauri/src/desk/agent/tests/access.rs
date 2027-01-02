@@ -32,6 +32,15 @@ fn launch_access_is_explicit_and_refuses_anything_else() {
 }
 
 #[test]
+fn only_a_batch_of_reports_counts_as_reading() {
+    let reads = |actions: Value| only_reads(json!({"actions": actions}).to_string().as_bytes());
+    assert!(reads(json!([{"cmd": "midi"}, {"cmd": "midi_ports"}])));
+    assert!(!reads(json!([{"cmd": "midi"}, {"op": "play", "side": 0}])));
+    assert!(!reads(json!([{"cmd": "midi_decks", "action": "reset"}])));
+    assert!(!only_reads(b"{"));
+}
+
+#[test]
 fn the_level_is_remembered_per_profile_and_starts_off() {
     // A fresh profile stays Off: nothing turns access on by itself.
     let (root, desk) = desk("remember");

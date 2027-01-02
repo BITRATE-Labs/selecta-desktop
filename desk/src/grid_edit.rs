@@ -66,9 +66,10 @@ impl Core {
     }
     fn check_auto_grid(&self, s: &Session, side: usize, d: &Deck, v: &Value) -> Result<()> {
         let from: Marks = field(v, "from")?;
+        let cue = from.cue;
         ensure!(
             v["rev"] == d.rev
-                && d.marks == from
+                && Marks { cue, ..d.marks } == from
                 && self.lib.lookup(d.id)?.marks == from
                 && undisturbed(d)
                 && catalog::supplies_phrases(&s.status.lock(), side, d.id),
@@ -105,12 +106,61 @@ impl Core {
             self.check_auto_grid(s, side, &d, v)?;
         }
         let edit = checked_edit(s, side, &d, v)?;
-        let marks = edit.marks;
+        let mut marks = edit.marks;
+        // The edit is for the track. A memory cue called on this deck stays
+        // its Cue, unless the DJ sets another one.
+        if v["cueSet"] != true
+            && self
+                .lib
+                .lookup(id)
+                .is_ok_and(|e| e.marks.cue != d.marks.cue)
+        {
+            marks.cue = d.marks.cue;
+        }
         if v["cmd"] == "cues" && marks == d.marks {
             return Ok(edit);
         }
-        s.request(input::tag(grid_change(s, side, &d, marks, v)?))?;
+        let change = input::tag(grid_change(s, side, &d, marks, v)?);
+        s.request(change)?;
+        if d.has_grid == Some(false) && change.has_grid == Some(true) {
+            self.restore_sync(s, change)?;
+        }
         Ok(edit)
+    }
+
+    /// Without a grid a deck loads with its Sync off, and so do the decks that
+    /// would follow it. They still name themselves as their leader. Once
+    /// `grid` has come, those not started yet are as their DJ left them.
+    fn restore_sync(&self, s: &Session, grid: Change) -> Result<()> {
+        let status = s.status.lock().clone();
+        let mut board = s.planned();
+        let apply = |board: &mut Board, m| {
+            if status.shared_control() {
+                board.apply_shared(status.role, m)
+            } else {
+                board.apply(status.role, m)
+            }
+        };
+        apply(&mut board, grid)?;
+        let settings = self.preferences.get();
+        for i in 0..DECKS {
+            let d = board.decks[i];
+            let sync = Change::new(i, Op::Sync, 1.).on(&d);
+            if settings.load(i).sync
+                && (i == grid.side || board.tempo_master == Some(grid.side))
+                && d.ready()
+                && !d.sync
+                && d.leader == i
+                && !d.tempo_lock
+                && !d.playing
+                && d.starts == 0
+                && d.owner == Some(status.role)
+                && apply(&mut board, sync).is_ok()
+            {
+                s.request(sync)?;
+            }
+        }
+        Ok(())
     }
 }
 

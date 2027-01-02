@@ -39,7 +39,7 @@ fn phase_wait(offset: f64, step: f64, speed: f64) -> Result<u64> {
     let wait = (frames - 1e-6).ceil() as u64;
     ensure!(
         wait <= 4 * u64::from(RATE),
-        "The beat is over four seconds away. Raise the tempo or turn off Sync"
+        "The beat is over four seconds away. Raise the tempo"
     );
     Ok(wait)
 }
@@ -135,6 +135,10 @@ impl Deck {
         self.hold(tempo);
         self.sync = false;
         self.explicit_sync = false;
+    }
+    /// Whether this press keeps the beat, also without Sync.
+    pub fn keeps_beat(&self, m: &Change) -> bool {
+        m.keep_beat && !self.no_tempo && self.has_grid != Some(false)
     }
     pub fn follows(&self, side: usize) -> bool {
         self.sync && self.leader != side
@@ -594,8 +598,8 @@ impl Board {
         }
         self.decks[i].release_sync(tempo);
     }
-    /// A pad recalls the cue on the running clock. A stopped deck can park
-    /// exactly at a cue, and an independent deck still jumps immediately.
+    /// A pad recalls the cue on the running clock, without Sync on the deck's
+    /// own if the press asks for it. A stopped deck can park exactly at a cue.
     pub(super) fn pad_clock(&self, m: &Change) -> Option<Deck> {
         if !m.hot_cue || !matches!(m.op, Op::Seek | Op::CueLoop) {
             return None;
@@ -610,35 +614,130 @@ impl Board {
         } else if self.solid(i) != 0 {
             // Moving the clock must not yank the other decks to a new beat.
             self.beat(i)
+        } else if d.keeps_beat(m) {
+            d.on_beat()
         } else {
             None
         }
     }
 
-    /// A synced deck at the first sample cannot move earlier to meet the beat.
-    /// Schedule the press instead of seeking forward by almost a whole beat.
-    pub fn press_delay(&self, m: &Change) -> Result<u64> {
-        if m.op == Op::Play
-            && m.place.is_none()
-            && let Some(d) = self.decks.get(m.side)
-            && d.ready()
-            && !d.playing
+    /// A marker so close to the start of a synced deck that no beat of the
+    /// others fits before it. A jump right there would end Sync.
+    pub(super) fn crowded(&self, m: &Change) -> bool {
+        let d = Deck {
+            loop_out: 0.,
+            ..self.decks[m.side]
+        };
+        d.running()
             && d.follows(m.side)
             && !d.loose
-            && !d.looping()
-            && d.pos < d.length as f64
-            && let Some(source) = self.beat(d.leader)
-        {
-            let (offset, step) = d.phase_correction(d.pos, &source);
-            if d.pos == 0. || d.pos + offset < 0. {
-                return phase_wait(offset, step, self.base_speed(m.side));
-            }
-        }
-        if m.next_beat {
+            && self.marker_seek(m)
+            && self
+                .beat(d.leader)
+                .is_some_and(|beat| d.matched_position(m.value, &beat, true).is_none())
+    }
+
+    /// How long a press waits for its beat.
+    pub fn press_delay(&self, m: &Change) -> Result<u64> {
+        let m = &m.resolve(self);
+        if m.op == Op::Play && m.place.is_none() {
+            let start = self.start(m.side, m.next_beat)?;
+            Ok(start.map_or(0, |(wait, _)| wait))
+        } else if m.next_beat {
             self.button_delay()
         } else {
             self.hot_cue_delay(m)
         }
+    }
+
+    /// The beat Sync places a start of this deck on.
+    fn sync_beat(&self, i: usize) -> Option<Deck> {
+        let d = &self.decks[i];
+        (d.follows(i) && !d.loose)
+            .then(|| self.beat(d.leader))
+            .flatten()
+    }
+
+    /// A start has to ask for the beat. With Sync it is there already, and an
+    /// older room would wait for the next one. A leader nobody hears gives its
+    /// clock to the deck that starts, and with it the beat.
+    pub fn asks_beat(&self, i: usize) -> bool {
+        self.sync_beat(i).is_none() || !self.live_tempo(self.decks[i].leader)
+    }
+
+    /// Frames a stopped deck waits before its start, and the place it starts
+    /// from to meet the beat that plays. It waits only where the track has no
+    /// room, or where a late press would skip most of its very first sound.
+    pub fn start(&self, i: usize, quantize: bool) -> Result<Option<(u64, f64)>> {
+        let Some(mut d) = self.decks.get(i).copied() else {
+            return Ok(None);
+        };
+        let speed = self.base_speed(i);
+        if !d.ready() || d.playing || speed <= 0. {
+            return Ok(None);
+        }
+        if d.pos >= d.length as f64 {
+            d.pos = 0.;
+        }
+        let room =
+            |offset: f64, beat: f64| d.pos + offset >= 0. && (d.pos > 0. || offset < beat / 4.);
+        if let Some(source) = self.sync_beat(i) {
+            if d.looping() {
+                return Ok(None);
+            }
+            let (offset, step) = d.phase_correction(d.pos, &source);
+            return Ok(Some(if room(offset, step) {
+                (0, d.pos + offset)
+            } else {
+                (phase_wait(offset, step, speed)?, d.pos)
+            }));
+        }
+        let Some(source) = self
+            .clock_deck()
+            .filter(|_| quantize)
+            .and_then(|j| self.beat(j))
+        else {
+            return Ok(None);
+        };
+        let own = beat(self.bpm(i));
+        let clock = beat(self.bpm_of(&source));
+        let mut period = clock;
+        if d.no_tempo
+            || [&d, &source].iter().any(|d| d.has_grid == Some(false))
+            || period > 4. * f64::from(RATE)
+        {
+            return Ok(None);
+        }
+        if let Some(n @ 1..) = doubling(period / own) {
+            period /= 2_f64.powi(n.into());
+        }
+        // Without Sync the tempos may differ, so this counts time, not phase:
+        // one beat of each meets and both go on at their own tempo.
+        let until = |d: &Deck, beat_now: f64| (d.marks.grid - d.pos) / beat(d.marks.bpm) * beat_now;
+        // The next beat, or the one just heard up to a quarter of a beat after.
+        let near = |until: f64, period: f64| until - ((until / period + 0.25).floor() * period);
+        let mut next = near(until(&source, clock), period);
+        if next >= own {
+            next -= period;
+        }
+        let offset = (until(&d, own) - next) / own;
+        let offset = (offset - (offset + 0.5).floor()) * beat(d.marks.bpm);
+        if !room(offset, beat(d.marks.bpm)) {
+            // The first beat heard meets one, wherever the grid is counted from.
+            let gap = near(until(&d, own), own) - next;
+            return Ok(Some((phase_wait(gap, period, 1.)?, d.pos)));
+        }
+        let pos = d.pos + offset;
+        Ok(Some((
+            0,
+            if d.looping() {
+                d.loop_in + (pos - d.loop_in).rem_euclid(d.loop_out - d.loop_in)
+            } else if pos < d.length as f64 {
+                pos
+            } else {
+                d.pos
+            },
+        )))
     }
 
     /// Near the file start there may be no room to lead into the cue. A

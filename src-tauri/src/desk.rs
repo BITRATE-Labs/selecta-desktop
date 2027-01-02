@@ -4,6 +4,7 @@ pub(crate) mod camera;
 mod catalog;
 mod changes;
 mod clips;
+mod comeback;
 mod commands;
 mod computers;
 mod cuts;
@@ -45,11 +46,10 @@ use changes::Named;
 use parking_lot::{Mutex, MutexGuard};
 pub(crate) use selecta_desk::motion;
 use selecta_desk::{
-    Bank, Core, FINISH_RECORDING, Mode, Monitor, Pads, Platform, ReviewConsent, ShareOnce, field,
-    input,
+    Bank, Core, FINISH_RECORDING, Mode, Monitor, Platform, ReviewConsent, ShareOnce, field, input,
 };
 use selecta_engine::{take::*, *};
-use selecta_room::{Faults, Library, LiveMutex, Session};
+use selecta_room::{Faults, Library, LiveMutex, MAX_AHEAD, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -216,6 +216,8 @@ pub struct Desk {
     data: Mutex<Data>,
     room_attempt: AtomicU64,
     startup_claimed: AtomicBool,
+    /// What was on the decks when Selecta last ended, until they are back.
+    left_behind: Mutex<Option<Board>>,
     files: Mutex<()>,
     review_read: Mutex<()>,
     unsaved: AtomicBool,
@@ -544,7 +546,7 @@ impl Desk {
             self.obs.lock().take();
             *self.route.lock() = Source::Review(player.clone());
             self.midi.drain(false);
-            *self.pads.lock() = Pads::default();
+            self.pads.lock().let_go();
             *mode = Mode::Review(key.to_string(), player);
         }
         self.usage.capture(Metric::ReviewOpened);
@@ -818,6 +820,11 @@ impl Platform for Desk {
     fn hot_cue(&self, i: usize, d: &Deck, pad: usize, shift: bool) -> Result<Option<Change>> {
         self.hot_pad(i, d, pad, shift)
     }
+    fn starts(&self, side: usize, playing: bool) {
+        if let Some(tell) = self.on_transport.get() {
+            tell(json!({"sides":[side],"playing":playing}));
+        }
+    }
     fn noted(&self, m: &Change) {
         self.pickup_noted(m);
         if m.input == InputSource::Midi
@@ -826,7 +833,7 @@ impl Platform for Desk {
         {
             let partner = m.partner.map(|_| m.partner_side());
             let sides: Vec<_> = std::iter::once(m.side).chain(partner).collect();
-            tell(json!({"sides":sides,"playing":m.op == Op::Play,"quantize":m.next_beat}));
+            tell(json!({"sides":sides,"playing":m.op == Op::Play}));
         }
         self.agent.note(m);
     }

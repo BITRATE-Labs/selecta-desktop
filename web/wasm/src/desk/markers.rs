@@ -160,6 +160,7 @@ impl Desk {
             hot_only,
             catalog::Walk {
                 stops: prefs.stops,
+                cue: self.core.lib.lookup(d.id).ok().map(|e| e.marks.cue),
                 phrase_call: prefs.phrase_call,
                 notes: shelf.notes.get(&d.id.to_string()),
                 phrases: Some(&self.phrase_lines[i]),

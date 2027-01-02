@@ -471,9 +471,12 @@ button.vjStopWindow {
 .stacked:has(> .deckProgram) {
   grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   column-gap: 0;
+  --lane-column: 3;
 }
-.stacked:has(> .deckProgram) > :not(.deckProgram, .waveMonitorGrip) {
-  grid-column: 3;
+/* No :has() before a child that can be anything. With one such rule, each
+   element that comes or goes makes the window style all others again. */
+.stacked > :not(.deckProgram, .waveMonitorGrip) {
+  grid-column: var(--lane-column, auto);
 }
 .stacked > .deckProgram {
   grid-row: 1 / -1;

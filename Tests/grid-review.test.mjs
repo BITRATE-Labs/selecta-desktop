@@ -131,6 +131,10 @@ test("choose a verified grid without taking focus, and keep deliberate timing", 
     { offered: true },
   ])
     assert.equal(auto({}, changed), undefined);
+  // A called memory cue is the deck's. The grid still comes, for the track.
+  const called = auto({}, { marks: { ...current, cue: 5000 } });
+  assert.deepEqual(called?.from, current);
+  assert.deepEqual(called.marks, { ...current, grid: 7200 });
   store.keep(file.id, review);
   assert.equal(auto(), undefined);
 });

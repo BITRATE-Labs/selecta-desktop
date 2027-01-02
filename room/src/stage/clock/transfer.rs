@@ -631,6 +631,7 @@ impl Clock {
             self.cache.get_mut(&key).unwrap().ready_since = Some(self.now);
             self.load_changed = true;
         }
+        self.press_early();
         for (who, e) in self.land() {
             self.notice(who, e)
         }
