@@ -18,8 +18,7 @@ impl Client {
             w.mix.hear(s);
         } else if !self.syncing {
             let mut l = self.live.lock();
-            ensure!(s.at >= l.mix.frame, InterruptionKind::ControlOrder);
-            l.hear(s);
+            self.ahead.hear(&mut l, s)?;
         }
         Ok(())
     }
@@ -154,6 +153,11 @@ impl Client {
     }
     pub(super) fn periodic(&mut self) -> Result<()> {
         self.recover()?;
+        if !self.syncing
+            && let Some(old) = self.ahead.step(&self.live)?
+        {
+            self.retire(old);
+        }
         if self.now() - self.last_progress >= 120. {
             self.last_progress = self.now();
             self.measure()?;

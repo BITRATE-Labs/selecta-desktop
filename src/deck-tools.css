@@ -177,9 +177,26 @@
   height: auto;
 }
 
-.helpers .beatSnap {
-  width: 24%;
-  max-width: 42px;
+.instruments .helpers .beatSnap {
+  justify-content: center;
+  padding-inline: 2px;
+}
+.beatSnap i {
+  font-style: normal;
+}
+/* Too narrow for the whole word beside Master. */
+@container assist (max-width:152px) {
+  .beatSnap span::before {
+    display: none;
+  }
+}
+@container assist (max-width:124px) {
+  .helpers .beatSnap {
+    flex: 0 0 24%;
+  }
+  .beatSnap i {
+    display: none;
+  }
 }
 .tempoToggles {
   flex-direction: column;

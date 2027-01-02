@@ -10,6 +10,8 @@ use choices::State;
 struct Last {
     sync: Option<bool>,
     lock: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quantize: Option<bool>,
     assign: Option<i8>,
     bank: Bank,
     page: u8,
@@ -143,8 +145,13 @@ impl Settings {
         Pads {
             banks: std::array::from_fn(|i| self.last(i).bank),
             pages: std::array::from_fn(|i| self.last(i).page),
+            quant: self.quantize(),
             ..Default::default()
         }
+    }
+    /// On until a DJ turns it off for that deck.
+    pub fn quantize(&self) -> [bool; DECKS] {
+        std::array::from_fn(|i| self.last(i).quantize.unwrap_or(true))
     }
     pub fn offline(&self) -> Live {
         let mut live = Live::default();
@@ -291,6 +298,10 @@ impl Profile {
             self.store.changed(&state.saved);
         }
     }
+    /// A saved choice of the window.
+    pub fn value(&self, key: &str) -> Value {
+        self.current.lock().saved.value(key)
+    }
     pub fn deck_setting(&self, v: &Value) -> Result<()> {
         if v["setting"] == "analysis_bpm" {
             let range = field(v, "value")?;
@@ -308,6 +319,13 @@ impl Profile {
             if s.remember {
                 s.last[i].bank = bank;
                 s.last[i].page = page;
+            }
+        });
+    }
+    pub fn quantize(&self, i: usize, on: bool) {
+        self.update(|s| {
+            if s.remember {
+                s.last[i].quantize = Some(on);
             }
         });
     }

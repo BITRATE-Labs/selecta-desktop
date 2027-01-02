@@ -51,7 +51,7 @@ const titles=["Orchard Wire","Late Signal","Glass Harbour","Second Rain"];
 const deck=(i)=>({id:i<window.N?id(i):blank,rev:1,length:i<window.N?48000*300:0,marks:{bpm:i<window.N?174:120,grid:0,cue:0,drop:i<window.N?48000*66:0},pos:48000*(40+i),playing:false,holding:false,loop_in:0,loop_out:0,sync:false,leader:0,assign:i%2?1:-1,lock:true,pitch:0,range:6,trim:1,low:1,mid:1,high:1,color:0,fader:1,owner:null,offered:false,starts:1,has_grid:true});
 window.N=Math.min(4,+(ask.get("decks")??4));
 const snap=window.snap={token:1,recent:[],generation:1,deck_settings:{sync:false,lock:true,remember:false,live_eject:false,smart_load:true,jog_breaks_sync:false,confirm_close:false,studio:false,stem_cache:0,last:n8(()=>({sync:null,lock:null,assign:null,bank:"jump",page:0}))},
-pads:{banks:n8(()=>"jump"),pages:n8(()=>0),flash:n8(()=>0),quant:n8(()=>false),lead:null,layer:n8(()=>false),dual:[false,false],layer_key:[false,false],shift:n8(()=>false),bend_only:n8(()=>false)},
+pads:{banks:n8(()=>"jump"),pages:n8(()=>0),flash:n8(()=>0),quant:n8(()=>true),lead:null,layer:n8(()=>false),dual:[false,false],layer_key:[false,false],shift:n8(()=>false),bend_only:n8(()=>false)},
 checking:n8(()=>false),importing:{active:false},samples:[],
 view:{at:0,sampled:0,board:{decks:n8(deck),cross:1,master:.8,fx:"filter",output:undefined},phones:{cue:n8(()=>false),master:false,blend:0,level:.7},levels:{a:0,b:0,c:0,d:0,e:0,f:0,g:0,h:0,master:0,phones:0,pre_fader:n8(()=>0),pre_rms:n8(()=>0)}},
 audio:{detail:"",running:true,error:"",separate:true,choice:{main:"",phones:"",pair:0},local:{mic:0,mic_low:1,mic_high:1,mic_level:1,booth:1,speakers:1,input:n8(()=>0),line:n8(()=>false)},overloads:0,devices:[]},
@@ -166,7 +166,7 @@ const reply=(req)=>{
    const events=pages>0?lent.splice(0,1):[];pages-=events.length;
    return {room:1,people:ask.has("people")?crew.map(({role,name})=>({role,name})):[{role:"host",name:"Alex"},{role:"dj-2",name:"Friend"}],events,active:!!events.length,roomShare:false};}
   case "log": return req.action==="crashed"&&ask.has("crash");
-  case "room": return "previous";
+  case "room": return ask.has("startroom")?"previous":"skip";
   case "agent": return {level:"off"};
   case "agent_bridge": if(req.claim)return window.agentAsks; window.agentSays=req; return null;
   case "stage": if(ask.has("visuals"))return {enabled:true,url:location.origin+"/",clients:1};

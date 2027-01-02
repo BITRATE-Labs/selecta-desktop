@@ -18,6 +18,8 @@ impl Core {
         check_access(host, s, &m, approval)?;
         self.link_layers(host, s, &mut m)?;
         check_playback(host, s, &m)?;
+        let quantize = m.input != InputSource::Unknown && self.pads.lock().quant[m.side];
+        m.next_beat |= m.op == Op::Play && quantize;
         m.solo_fader = self.allow_fader_lift(host, s, &m);
         if self.keep_listener_press(s, m) {
             return Ok(());
@@ -28,6 +30,20 @@ impl Core {
             self.request_deck_setting(s, m)?;
         } else if m.op == Op::Select {
             request_track(s, &mut m, approval)?;
+        } else if starts_deck(s, &m, quantize) {
+            // A jump and a start, so that it meets the beat as Play does.
+            let jump = Change {
+                hot_cue: false,
+                ..m
+            };
+            s.request(jump)?;
+            s.request(Change {
+                op: Op::Play,
+                value: 0.,
+                loop_end: None,
+                next_beat: quantize,
+                ..jump
+            })?;
         } else {
             s.request(m)?;
         }
@@ -249,6 +265,14 @@ impl Core {
         s.request(m)?;
         self.preferences.record(m);
         Ok(())
+    }
+}
+
+/// A hot cue on a stopped deck, with a beat to meet.
+fn starts_deck(s: &Session, m: &Change, quantize: bool) -> bool {
+    m.hot_cue && {
+        let d = s.planned().decks[m.side];
+        !d.playing && (quantize || d.follows(m.side))
     }
 }
 

@@ -14,7 +14,7 @@ const suite = viewFixture("jog", process.argv[2]);
 const outDir = join(suite.temp, "dist");
 await build({ logLevel: "error", build: { outDir } });
 const fixture = `{
-  const page={locked:false,deckCount:4,mirror:ask.has("mirror"),flipRows:ask.has("mirror"),quantize:ask.has("quantize")};
+  const page={locked:false,deckCount:4,mirror:ask.has("mirror"),flipRows:ask.has("mirror"),quantize:!ask.has("plain")};
   localStorage.setItem("selecta-desktop.desk.2.preset","keyboard");
   localStorage.setItem("selecta-desktop.desk.2",JSON.stringify({mode:"stack",padLayout:true,pages:{stack:page}}));
   catalog??={local:{},jumps:[-1,1,-4,4,-16,16,-64,64],playlists:[]};
@@ -102,7 +102,7 @@ try {
     [1920, 1080, 1, 100],
     [1536, 864, 1.25, 125],
     [1366, 768, 1, 100, "mirror"],
-    [1280, 720, 1.5, 100, "quantize"],
+    [1280, 720, 1.5, 100, "plain"],
     [960, 660, 1, 100],
     [768, 432, 1.25, 100],
     [2194, 1234, 1.75, 150],
