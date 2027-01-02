@@ -128,12 +128,18 @@ fn the_worst_comes_first_and_a_cause_is_not_a_second_warning() {
 #[test]
 fn a_slow_window_never_claims_the_sound_is_at_risk() {
     let mut s = Set::new();
-    let report = |late, slow| move |n: &mut Numbers| (n.late, n.slow) = (late, slow);
+    let stage = |n: &mut Numbers| n.stage = true;
+    let report = |late, slow| move |n: &mut Numbers| (n.late, n.slow, n.stage) = (late, slow, true);
     assert!(s.run(10, report(60, 1)).is_empty());
     assert_eq!(s.run(10, report(60, 2)), [Window]);
     assert!(!s.shown[0].serious);
-    assert_eq!(s.run(29, |_| {}), [Window]);
+    assert_eq!(s.shown[0].action, Some("Close Stage and visuals"));
+    // Nothing to close and no cause to name: only the log and the panel know.
     assert!(s.run(1, |_| {}).is_empty());
+    assert_eq!(s.m.earlier()[0]["count"], 1);
+    assert_eq!(s.run(1, |n| n.cpu = 0.95), [Window]);
+    assert_eq!(s.run(27, stage), [Window]);
+    assert!(s.run(1, stage).is_empty());
 }
 
 #[test]
