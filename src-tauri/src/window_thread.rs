@@ -228,8 +228,8 @@ fn window() {
 fn the_desk_goes_on_while_menus_and_dialogs_are_open() {
     let dir = tempfile::tempdir().unwrap();
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    // Its own hidden desktop: nothing shows or takes focus. GitHub runs as an
-    // administrator, whose WebView2 opens only on the normal desktop.
+    // Its own hidden desktop: nothing shows or takes focus. WebView2 cannot
+    // open on one on GitHub, where nobody is disturbed either.
     let shown = env::var_os("GITHUB_ACTIONS").is_some();
     let mut desktop = wide(&format!("SelectaWindow-{}", std::process::id()));
     let mut command = wide(&format!(

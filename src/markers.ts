@@ -76,6 +76,13 @@ export function cues(song?: Track): readonly Marker[] {
   return saved;
 }
 
+/** The memory cues and loops the deck can call, in the order they play. */
+export function memoryCues(song: Track | undefined, length: number) {
+  return cues(song)
+    .filter((c) => c.memory && c.at < length)
+    .sort((a, b) => a.at - b.at);
+}
+
 /** Rooms and the two waveform views put the DJ's own cues first. */
 export function ownFirst(song: Track) {
   return cues(song).toSorted((a, b) => Number(a.imported) - Number(b.imported));

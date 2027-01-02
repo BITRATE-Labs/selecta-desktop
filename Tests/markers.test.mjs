@@ -13,6 +13,7 @@ import {
   ownFirst,
   label,
   look,
+  memoryCues,
   stopNames,
 } from "../src/markers.ts";
 
@@ -33,6 +34,26 @@ test("loading prefers a memory cue on a pad to a later unassigned cue", () => {
   assert.equal(start([first, both, last]), 20);
   assert.equal(start([first, { ...both, kind: "loop", end: 24 }, last]), 30);
   assert.equal(start([first]), 10);
+});
+
+test("the Memory tab lists what a deck can call as a memory, in time order", () => {
+  const cue = (key, at, more) => ({ key, at, slot: null, name: "", ...more });
+  const song = track({
+    mine: {
+      hidden: ["hidden"],
+      cues: [cue("own", 30), cue("both", 10, { slot: 2, memory: true })],
+    },
+    imported: [
+      cue("late", 50),
+      cue("loop", 20, { end: 24, kind: "loop" }),
+      cue("hidden", 25),
+      cue("pad", 15, { slot: 1 }),
+      cue("outside", 1000),
+    ],
+  });
+  const keys = memoryCues(song, 1000).map((c) => c.key);
+  assert.deepEqual(keys, ["both", "loop", "own", "late"]);
+  assert.deepEqual(memoryCues(undefined, 1000), []);
 });
 
 test("a local key wins even if the import had a different pad", () => {

@@ -72,11 +72,9 @@ try {
   assert.equal(await e(`all('${sessions}').length`), 1);
   await e(`q('${sessions}').click()`);
   await until(`all('${tracks}').length===6`);
-  assert.equal(
-    await e(
-      `all('${tracks}').some(row=>row.innerText.includes(firstTitle)&&row.innerText.includes("Friend"))`,
-    ),
-    true,
+  // The rows come first, then the names from the library and the room.
+  await until(
+    `all('${tracks}').some(row=>row.innerText.includes(firstTitle)&&row.innerText.includes("Friend"))`,
   );
   await shot("after-leaving");
   await navigate("library=28&historyCase=reopen");
@@ -95,11 +93,8 @@ try {
     `all('${sessions}').find(row=>row.dataset.source==='${first}').click()`,
   );
   await until(`all('${tracks}').length===6`);
-  assert.equal(
-    await e(
-      `all('${tracks}').some(row=>row.innerText.includes("Guest example")&&row.innerText.includes("Friend"))`,
-    ),
-    true,
+  await until(
+    `all('${tracks}').some(row=>row.innerText.includes("Guest example")&&row.innerText.includes("Friend"))`,
   );
   await shot("history-reopened");
   console.log(

@@ -360,11 +360,11 @@
   },
   "decks.padTabs": {
     "label": "Pad tabs",
-    "words": "modes pads banks pin order dropdown menu jump hot cue loop sampler pad fx keyboard key shift",
+    "words": "modes pads banks pin order dropdown menu jump hot cue memory cue loop sampler pad fx keyboard key shift",
     "section": "decks",
     "page": "decks",
     "hold": true,
-    "default": ["jump", "hot", "loop", "sampler"]
+    "default": ["jump", "hot", "memory", "loop", "sampler"]
   },
   "decks.jumpPads": {
     "label": "Beat jump pads",
