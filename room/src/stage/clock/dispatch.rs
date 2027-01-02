@@ -549,7 +549,7 @@ impl Clock {
             );
         }
         let delay = self.board.press_delay(&m)?;
-        if delay > 0 {
+        if delay > 0 && !self.plays_already(who, m) {
             // Validate at the press and again on the beat. Keep the
             // original timing choice in the recording and export.
             self.trial(who, m)?;

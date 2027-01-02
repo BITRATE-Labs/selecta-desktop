@@ -823,6 +823,82 @@ export function readFriends(raw: unknown): Friends {
   };
 }
 
+export type Room = {
+  code: string;
+  title: string;
+  djs: number;
+  listeners: number;
+};
+export type Known = Person & { profile?: { id: string; slug: string } };
+export type Friend = Known & {
+  /** Nothing for somebody who is not here, or appears offline. */
+  here?: "online" | "playing";
+  room?: Room;
+  /** The last back-to-back. */
+  played?: number;
+};
+export type Circle = Omit<Friends, "friends"> & {
+  hidden: boolean;
+  friends: Friend[];
+  met: (Known & { played: number })[];
+  blocked: Person[];
+};
+/** What came of a name, link or code. */
+export type Added = {
+  added?: { name: string; friend: boolean };
+  /** Several DJs with one name, or nobody. */
+  choices?: Known[];
+};
+function known(value: unknown): Known {
+  const { vrdex } = record(value);
+  if (!vrdex) return person(value);
+  const { id: profile, slug } = record(vrdex);
+  return { ...person(value), profile: { id: id(profile), slug: id(slug) } };
+}
+function friend(value: unknown): Friend {
+  const { here, room, playedAt } = record(value);
+  valid(here == null || here === "online" || here === "playing");
+  const open = room == null ? undefined : record(room);
+  return {
+    ...known(value),
+    ...(here && { here }),
+    ...(open && {
+      room: {
+        code: id(open.code),
+        title: label(open.title),
+        djs: number(open.djs),
+        listeners: number(open.listeners),
+      },
+    }),
+    ...(playedAt != null && { played: Math.round(Number(playedAt)) }),
+  };
+}
+export function readCircle(raw: unknown): Circle {
+  const f = record(raw);
+  return {
+    ...readFriends(raw),
+    hidden: f.hidden === true,
+    friends: each(f.friends, friend),
+    met: each(f.met, (value) => ({
+      ...known(value),
+      played: Math.round(Number(record(value).playedAt)),
+    })),
+    blocked: each(f.blocked, person),
+  };
+}
+export function readAdded(raw: unknown): Added {
+  const { added, choices } = record(raw);
+  if (choices != null) return { choices: each(choices, known) };
+  if (added == null) return {};
+  const { displayName, state } = record(added);
+  return {
+    added: {
+      name: label(displayName).slice(0, 80),
+      friend: state === "friend",
+    },
+  };
+}
+
 export type Viewer = { id: string; name: string; role: "viewer" | "editor" };
 export type Viewers = { rows: Viewer[]; cursor: string | null };
 export function readViewers(raw: unknown, before?: Viewers): Viewers {

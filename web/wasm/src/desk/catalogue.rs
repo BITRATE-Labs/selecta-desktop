@@ -188,7 +188,7 @@ impl Desk {
             "row" => json!(core.lib.lookup(field(v, "id")?)?),
             "borrowed_row" => json!(
                 core.lib
-                    .borrowed_entry(field(v, "side")?, field(v, "id")?)
+                    .borrowed_entry(field(v, "id")?)
                     .context("Choose this track again.")?
             ),
             "borrowed_discard" => {

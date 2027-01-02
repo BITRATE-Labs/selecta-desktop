@@ -1,3 +1,4 @@
+import { openFriends } from "./friend-circle";
 import { setLogoSource } from "./dj-logo";
 import { installDesktopInput } from "./desktop-input";
 import "./app/styles";
@@ -115,6 +116,14 @@ function viewMenu(
       selected: layout.library && !cloudOpen,
       unavailable: !!review,
       run: toggleLibrary,
+    },
+    {
+      name: "Friends",
+      icon: "people",
+      find: "people djs online requests share",
+      hidden: !!browserMusic.selectaFiles,
+      unavailable: !!review,
+      run: openFriends,
     },
     {
       name: layout.locked ? "Unlock layout sizes" : "Lock layout sizes",

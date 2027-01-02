@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { Selecta } from "../../src/selecta";
 import { PlaylistSharing } from "../../src/playlist-sharing";
 import { TrackOptions, SourceTree } from "../../src/library-parts";
-import { useSelectaAccount } from "../../src/selecta-account";
+import { openSharedBy, useSelectaAccount } from "../../src/selecta-account";
 import { song, library } from "./account-desk.mjs";
 import "../../src/style.css";
 import "../../src/caption.css";
@@ -39,6 +39,14 @@ function App() {
         }}
       >
         Share empty playlist
+      </button>
+      <button
+        data-id="friend-playlists"
+        onClick={() =>
+          openSharedBy({ id: "demo-friend", name: "Friend example" })
+        }
+      >
+        Playlists of a friend
       </button>
       {sharing && <PlaylistSharing scope="mine-new" />}
       <SourceTree

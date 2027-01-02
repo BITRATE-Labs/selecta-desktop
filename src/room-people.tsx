@@ -212,7 +212,7 @@ export function Avatar({
         if (!mounted || !src) return;
         load({ src, id, slug });
         portraits.set(key, src);
-        if (portraits.size > 16)
+        if (portraits.size > 64)
           portraits.delete(portraits.keys().next().value!);
         portraitChange.dispatchEvent(new Event(key));
       })
@@ -636,7 +636,11 @@ export function PersonOptions({
   return (
     <>
       {person.contact && (
-        <AddFriend key={person.contact} card={person.contact} />
+        <AddFriend
+          key={person.contact}
+          card={person.contact}
+          name={person.name}
+        />
       )}
       {chat ? (
         <button

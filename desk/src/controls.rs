@@ -121,7 +121,7 @@ impl Core {
     }
 
     fn prepare_load(&self, host: &dyn Platform, s: &Session, m: &mut Change) -> Result<()> {
-        self.selection_marks(s, m)?;
+        self.selection_marks(m)?;
         if let Some(before) = m.smart_before {
             self.check_smart_load(s, m, before)?;
         }
@@ -141,17 +141,9 @@ impl Core {
         Ok(())
     }
 
-    fn selection_marks(&self, session: &Session, m: &mut Change) -> Result<()> {
+    fn selection_marks(&self, m: &mut Change) -> Result<()> {
         // Browser rows can be one library refresh behind. Prefer an explicit grid.
-        let entry = if let Some(entry) = self.lib.borrowed_entry(m.side, m.id) {
-            ensure!(
-                session.status.lock().role == Actor::Solo,
-                "Friend playback is for solo decks"
-            );
-            entry
-        } else {
-            self.lib.lookup(m.id)?
-        };
+        let entry = self.lib.loadable(m.id)?;
         let marks = m.marks.get_or_insert(entry.marks);
         // A selection made before analysis may still have the default grid.
         if marks.bpm == Marks::default().bpm && marks.grid == 0. && entry.gridded() {

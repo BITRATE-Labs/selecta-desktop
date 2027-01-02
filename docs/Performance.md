@@ -48,7 +48,7 @@ Click the meter or the warning text to open **Performance**. It shows what is wr
 | Memory is nearly full               | Under 500 MB is free for 30 seconds                                                                                                                 |
 | Battery is low                      | 20% or less, unplugged                                                                                                                              |
 | Windows is saving power             | Energy saver is on while music plays or in a room                                                                                                   |
-| Window is slow                      | At least 20 late frames in each of two ten-second spells. The sound is on time                                                                      |
+| Window is slow                      | At least 20 late frames in each of two ten-second spells, and a cause is known or Stage is open. The sound is on time                               |
 
 Processor and memory are only background. A busy PC can sound perfect and an idle one can drop out. **Load** is the share of each audio block’s time that mixing takes: at 100% the sound is late. Task Manager shows something else. There is no graphics reading, because Windows has none that is both cheap and reliable for one app. The log keeps the processor, memory and power readings from the moment of each warning, and one summary line per five minutes of play.
 

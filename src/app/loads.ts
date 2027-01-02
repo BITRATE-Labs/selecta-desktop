@@ -1,6 +1,6 @@
 import { creditOf } from "../display-credits";
 import { useAutoplay } from "../autoplay";
-import { playFromFriend } from "../friend-client";
+import { lookAgain, playFromFriend } from "../friend-client";
 import { isLocked } from "../control-choices";
 import { controlKey } from "../pickup-rules";
 import { MixHistory, loadedPick } from "../smart-load";
@@ -194,6 +194,11 @@ function recover(
   now: Snapshot | undefined,
   { linkRecording, show, openBeatport }: Recovery,
 ) {
+  if (t.friendIssue) {
+    complain(t.title + " · " + t.unavailable);
+    lookAgain();
+    return true;
+  }
   if (
     t.unavailable &&
     providerReference(t.id) &&
@@ -693,10 +698,6 @@ export function useLoads(
         return target === "handled" ? true : undefined;
       const { i } = target;
       fetching.cancel(i);
-      if (t.friendPlay && now.room && now.room.role !== "solo") {
-        complain("You can play a friend’s Vault track on solo decks.");
-        return;
-      }
       intent.swap = previous ? previous.swap : beginSwap(swaps, now, i, intent);
       if (t.vaultEntry || t.friendPlay) {
         // A download can take a whole phrase. Never start a late track live.

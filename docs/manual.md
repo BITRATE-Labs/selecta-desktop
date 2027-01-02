@@ -119,11 +119,17 @@ In **Layout → Waves**, set **Waveform position** to **Below decks** to move th
 
 **Deck number** keeps decks in their usual places when you change controller assignments. **Follow controller** orders the assigned decks first. **Custom** lets you swap any two positions. You can give the waveform lanes and mixer channels separate orders. Your choices are saved per view. See [Assigning controller sides to decks](Controller-routing.md).
 
+## After a crash or a restart
+
+Open Selecta again within 30 minutes and the same tracks are back on the decks, stopped where they were, with their tempo, key lock, EQ, trim and faders. This also works after an update, after a restart of the PC and after closing the window by mistake. The window opens where it was. A loop, a cue in the headphones and pad effects are not kept.
+
+A room you were in goes on without you. Use its invite to join again.
+
 ## Keep Selecta in the tray
 
-With **Settings → General → Keep in the tray when I close** on, closing the window leaves an icon in the Windows tray. Sound and microphone, controllers, rooms, OBS audio and visuals, and agent control turn off until you open Selecta again. A recording stops and is saved, and loaded decks are cleared. Other apps can use your audio devices and controllers.
+With **Settings → General → Keep in the tray when I close** on, closing the window leaves an icon in the Windows tray. Sound and microphone, controllers, rooms, OBS audio and visuals, and agent control turn off until you open Selecta again. A recording stops and is saved. Other apps can use your audio devices and controllers.
 
-Click the icon, use the Start menu or follow a room link to open Selecta. Right-click the icon to quit. **Don't show this again** skips the question only when nothing is active. Selecta still asks if a deck is playing, a recording you started is running, a microphone or line input is on, somebody else is in your room or OBS output is on, and asks again if one of these starts while the question is open. Turn **Ask before closing to the tray** back on in **General** to see it every time. **Start in the tray with Windows** opens only the tray icon, without sound. Your library is not available to your other computers from the tray. A waiting update installs the next time you open the window. Quit Selecta from the tray before running Setup, uninstalling or changing playlists with SelectaTool.
+Click the icon, use the Start menu or follow a room link to open Selecta. If its window is already open, that window comes to the front. Right-click the icon to quit. **Don't show this again** skips the question only when nothing is active. Selecta still asks if a deck is playing, a recording you started is running, a microphone or line input is on, somebody else is in your room or OBS output is on, and asks again if one of these starts while the question is open. Turn **Ask before closing to the tray** back on in **General** to see it every time. **Start in the tray with Windows** opens only the tray icon, without sound. Your library is not available to your other computers from the tray. A waiting update installs the next time you open the window. Quit Selecta from the tray before running Setup, uninstalling or changing playlists with SelectaTool.
 
 ## Try a new pairing
 
@@ -228,9 +234,23 @@ For a supported Vault copy, choose **Check release…** to review the search ter
 
 **Sync** updates playlists you’ve chosen and brings your website playlists to this computer. It can upload new tracks added to a linked playlist and get missing files from your Vault. If someone edits the playlist during the sync, review the changes and sync again. Linked music libraries can supply a playlist but Selecta won’t rewrite the original.
 
-**Friends** in your Selecta account uses the links from your website profile. Paste a friend’s link and choose **Add friend**, or copy your link for someone else. Once they accept, open **Shared playlists** beside their name.
+**Friends** beside the library lists your friends, who is online or playing, your requests and the DJs you played with lately. Type a DJ name, or paste a friend link or code, and choose **Add**. The link button copies your own link. The menu beside a friend has **Shared playlists**, **Remove…** and **Block…**. **Appear offline** hides from friends that you are online or playing, and your room.
 
 To share one of your website playlists, open it and choose **Manage playlist access**. Choose a friend and **Share for viewing**. They can see track titles and order. They still need their own music. Remove access on that playlist to stop sharing it, even if you already removed the friend.
+
+### Let friends play your Vault
+
+All your friends can browse and play your open Vault tracks until you turn that off. Private tracks stay out. **Friends can play my tracks** in the **Friends** list turns it off for everybody, **Can play my tracks** in the menu beside a friend for that one.
+
+**Vault access** in your website profile, and in the Vault of Selecta in the browser, has three choices for **All friends** or for one friend:
+
+- **Off**
+- **In their playlists**, called **Matching tracks** on the website: a track of yours plays in a friend’s playlist where their own file is missing, such as a Spotify, TIDAL, Beatport or SoundCloud row, or a moved Rekordbox file. They don’t see your other tracks.
+- **Whole list**, the starting value: the same, and they can browse your open tracks and play them.
+
+A friend’s copy needs the same recording: a shared store code, or the same title, version and artist with a length within two seconds. It loads paused, on your own decks and in a [room](Rooms.md#tracks-from-a-friends-vault). Nothing is saved on their computer.
+
+Your computer doesn’t have to be on. A track stays available until you change the access, make the track private, remove it from your Vault or remove the friend. A new track is available once Selecta on your desktop has seen it in your Vault. A row whose friend copy failed to load says so. Load it again to retry.
 
 ## Playlists and cues
 
@@ -282,10 +302,10 @@ What comes over from each app:
 | Stars                                      | Yes                                           | Serato 4 and 5 only         | Yes                                  |
 | Play count and date added                  | Yes                                           | Yes                         | Yes                                  |
 | Last played                                | No                                            | No                          | Yes                                  |
-| Song color                                 | No                                            | Yes                         | Yes, saved user color                |
+| Song color                                 | Yes                                           | Yes                         | Yes, saved user color                |
 | Hot cues                                   | Pads 1–8                                      | Pads 1–8                    | Pads 1–16                            |
 | Cue names                                  | Yes                                           | Yes                         | Yes                                  |
-| Cue colors                                 | No                                            | The nearest of eight        | Yes, saved colors                    |
+| Cue colors                                 | Yes                                           | The nearest of eight        | Yes, saved colors                    |
 | Memory cues                                | Yes                                           | Serato has none             | Yes                                  |
 | Saved loops                                | Yes                                           | Yes                         | Yes                                  |
 | Beat grid                                  | One steady tempo                              | One steady tempo            | One steady tempo                     |

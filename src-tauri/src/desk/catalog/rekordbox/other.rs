@@ -549,7 +549,6 @@ impl Desk {
             };
             let dropped = exchange::leftovers::drop_from(&mut index.items, &mut index.lists);
             let missing = index.items.values().filter(|i| !i.issue.is_empty()).count();
-            let buffer = compressed(&index)?;
             progress(1, 1)?;
             let edition = Arc::new(Edition {
                 reader,
@@ -559,10 +558,11 @@ impl Desk {
                 missing,
                 dropped,
                 epoch: self.native.next.fetch_add(1, Ordering::Relaxed) + 1,
-                buffer,
+                packed: Default::default(),
                 known: Default::default(),
                 references: Default::default(),
             });
+            edition.pack();
             let summary = edition.summary();
             self.install_index(edition, false)?;
             self.clear_previews();

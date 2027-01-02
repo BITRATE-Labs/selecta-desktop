@@ -1133,7 +1133,7 @@ footer[data-without~="size"]
   .interfaceZoom
   :is([data-id="size-down"], [data-id="size-up"]),
 footer[data-without~="mark"] > [data-id="mark-mix"] span,
-footer[data-without~="library"] .librarySwitch span {
+footer[data-without~="library"] :is(.librarySwitch, .friendsButton) span {
   display: none;
 }
 /* Room for the longest text, so nothing beside it moves when it changes. */
@@ -1200,7 +1200,7 @@ footer[data-without~="gaps"] .pair {
 /* The last step before a name of an action goes. */
 footer[data-without~="tight"] {
   --footer-button-padding: 5px;
-  gap: 5px;
+  gap: 4px;
   padding-inline: 3px;
   font-size: min(1.15rem, 16px);
 }
@@ -1209,7 +1209,7 @@ footer[data-without~="tight"]
   font-size: inherit;
 }
 footer[data-without~="tight"] .speakerLevel input[type="range"] {
-  width: clamp(45px, 5vw, 118px);
+  width: clamp(45px, 4.5vw, 118px);
 }
 footer[data-without~="tight"] > .zoom {
   padding-left: 3px;

@@ -6,6 +6,8 @@ import { RoomPrompts } from "../room-theme";
 import { PhysicalContext } from "../physical";
 import { seen } from "../settings-store";
 import { deskInvite } from "../room-link";
+import { useStartMarks } from "../startup-marks";
+import { useUpdateFlow } from "../updates";
 import { useAutoMix } from "../use-auto-mix";
 import { Assistant } from "../assistant/entry";
 import { orderedChannels } from "../room-decks";
@@ -106,6 +108,10 @@ import {
   DeskServices,
 } from "./dialogs";
 import { ProviderDialogs } from "./providers";
+import { PersonMenus } from "../person-menu";
+import { FriendsPane } from "../friends-pane";
+import { FriendNotices } from "../friend-notices";
+import { onFriendsOpen, openFriends } from "../friend-circle";
 import type { AppMenus } from "../main";
 import {
   useListener,
@@ -120,10 +126,6 @@ import { LibraryEditor } from "./library-editor";
 import { OpenDeck, OpenTrack } from "../track-handle";
 import { TrackSharing } from "../share-track";
 
-function soloPlayback(s?: Snapshot) {
-  return !!s && !s.review && (!s.room || s.room.role === "solo");
-}
-
 function useLibraryTabs(
   { layout, patch }: ReturnType<typeof useDeskView>["view"],
   modal: Panel,
@@ -136,6 +138,7 @@ function useLibraryTabs(
   useLayoutEffect(() => {
     if (cloudOpen && !layout.library && !review) patch({ library: true }, true);
   }, [cloudOpen, layout.library, patch, review]);
+  useEffect(() => onFriendsOpen(() => patch({ library: true }, true)), [patch]);
   const selectLibrary = (tab: "library" | "cloud") => {
     const cloud = tab === "cloud";
     const fold = layout.library && cloud === cloudOpen;
@@ -160,7 +163,7 @@ export function App({
   const [s, set] = useState<Snapshot>();
   const collection = useLibrary(s);
   const { lib: collectionLibrary, rawLibrary, library } = collection;
-  const lib = usePlayableLibrary(collectionLibrary, soloPlayback(s));
+  const lib = usePlayableLibrary(collectionLibrary, !!s && !s.review);
   const [reference, linkRecording] = useState<Song>();
   const [tagSelection, reviewTags] = useState<Song[]>([]);
   const setup = useSetup();
@@ -330,6 +333,8 @@ export function App({
     show,
     { performance: recording.performance, settings, customize, menu },
   );
+  const openUpdate = useCallback(() => show("update-offer"), [show]);
+  useUpdateFlow(s, recording.performance, openUpdate);
   const { openingSources, sourceError, openNative, hasProfile } = useSources(
     lib,
     latest,
@@ -346,6 +351,7 @@ export function App({
     say,
     set,
   });
+  useStartMarks(!!s, !readingLibrary, !openingSources);
   usePaintedSnapshot(s);
   useTrial(s, lib, feed.launched);
   useEndedRoom(s, menuOpen, show);
@@ -555,7 +561,7 @@ export function App({
     <>
       <Caption
         s={s}
-        openUpdate={() => show("update-offer")}
+        openUpdate={openUpdate}
         openNotes={() => show("whats-new")}
       >
         <MenuBar items={menuItems} />
@@ -894,6 +900,23 @@ export function App({
                   close={close}
                   view={deskView}
                 />
+                {!review && (
+                  <>
+                    <FriendsPane
+                      host={libraryHost}
+                      listen={(code) => {
+                        // Like a room link that opens Selecta.
+                        location.hash = code;
+                      }}
+                      openLibrary={openPlaylist}
+                    />
+                    <FriendNotices
+                      s={s}
+                      settings={openFriends}
+                      openLibrary={openPlaylist}
+                    />
+                  </>
+                )}
                 <ProviderDialogs
                   libraryHost={layout.library ? libraryHost : null}
                   s={s}
@@ -912,6 +935,9 @@ export function App({
               </main>
             </SnapLines>
             {joined && <RoomPointers room={joined} />}
+            {joined?.group && (
+              <PersonMenus room={joined} group={joined.group} />
+            )}
             <OwnPings room={joined} />
             {paneMenu && (
               <PaneMenu

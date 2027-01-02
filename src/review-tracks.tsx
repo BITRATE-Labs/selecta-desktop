@@ -13,10 +13,15 @@ import {
 import { recordingClock as clock } from "./mix-labels";
 import { Sleeve } from "./cover";
 import { detectDoubles } from "./set-analysis";
-import { selectedEntries, setEntries } from "./set-entries";
+import {
+  onePerTrack,
+  selectedEntries,
+  setEntries,
+  trackKey,
+} from "./set-entries";
 import { saveSet, type SetDraft } from "./set-history";
 import type { RangeChoice } from "./review-range";
-import { useSetting } from "./settings-store";
+import { setSetting, useSetting } from "./settings-store";
 import { localStorage } from "./window-storage";
 import "./review-tracks.css";
 
@@ -31,6 +36,7 @@ type Props = {
 };
 
 type Entry = ReturnType<typeof setEntries>[number];
+type Row = { first: Entry; plays: Entry[] };
 
 export function useRecordedTracks(notes: Review["notes"]) {
   const tracks = notes?.tracks;
@@ -50,6 +56,8 @@ function TracklistHeading({
   hidden,
   showAll,
   toggle,
+  repeats,
+  again,
   choice,
   pending,
 }: {
@@ -59,6 +67,9 @@ function TracklistHeading({
   hidden: number;
   showAll: boolean;
   toggle: () => void;
+  /** Plays beyond the first of a track. */
+  repeats: number;
+  again: boolean;
   choice?: RangeChoice;
   pending: boolean;
 }) {
@@ -68,9 +79,8 @@ function TracklistHeading({
       <h3>
         Set tracklist{" "}
         <small>
-          {count} {count === 1 ? "entry" : "entries"}
-          {unique !== count &&
-            " · " + unique + (unique === 1 ? " track" : " tracks")}
+          {unique !== count && count + " plays · "}
+          {unique + (unique === 1 ? " track" : " tracks")}
         </small>
       </h3>
       {verified && <b>Confirmed</b>}
@@ -82,6 +92,18 @@ function TracklistHeading({
           onClick={toggle}
         >
           {showAll ? "Hide omitted" : "Show " + hidden + " omitted"}
+        </button>
+      )}
+      {repeats > 0 && (
+        <button
+          className="bare"
+          data-id="repeated-tracks"
+          aria-expanded={again}
+          onClick={() => setSetting("record.repeats", !again)}
+        >
+          {again
+            ? "Hide repeats"
+            : "Show " + repeats + (repeats === 1 ? " repeat" : " repeats")}
         </button>
       )}
       {choice && saved && (
@@ -118,7 +140,7 @@ function TracklistHeading({
 }
 
 const TrackRow = memo(function TrackRow({
-  row,
+  row: shown,
   songs,
   recorded,
   checked,
@@ -126,14 +148,15 @@ const TrackRow = memo(function TrackRow({
   player,
   start,
 }: {
-  row: Entry;
+  row: Row;
   songs: Props["songs"];
   recorded: Map<string, RoomCard>;
   checked: boolean;
-  toggle: (index: number, checked: boolean) => void;
+  toggle: (row: Row, checked: boolean) => void;
   player: Props["player"];
   start: number;
 }) {
+  const row = shown.first;
   const file = songs.get(row.id);
   const track = file ? creditOf(file) : recorded.get(row.id);
   const title = track?.title || "Unknown track";
@@ -143,7 +166,7 @@ const TrackRow = memo(function TrackRow({
         type="checkbox"
         aria-label={"Include " + title}
         checked={checked}
-        onChange={(e) => toggle(row.indices[0], e.target.checked)}
+        onChange={(e) => toggle(shown, e.target.checked)}
       />
       <button
         className={"bare " + cssSide(row.side)}
@@ -252,23 +275,43 @@ export const ReviewTracks = memo(function ReviewTracks({
   const [showAll, expand] = useState(false);
   const included = draft ?? initial;
   const verified = !!range.verified && range.set === true && !draft;
-  const hidden = entries.length - initial.size;
   const pending = !!draft || trackChanges;
-  const unique = new Set(
-    entries.filter((row) => included.has(row.indices[0])).map((row) => row.id),
-  ).size;
-  const visible = showAll
-    ? entries
-    : entries.filter(
-        (row) => initial.has(row.indices[0]) || included.has(row.indices[0]),
-      );
+  const again = useSetting("record.repeats");
   const recorded = useRecordedTracks(meta.notes);
+  const tracks = useMemo(
+    () =>
+      onePerTrack(
+        entries,
+        (id) => {
+          const file = songs.get(id);
+          return trackKey(id, file ? creditOf(file) : recorded.get(id));
+        },
+        (row) => initial.has(row.indices[0]),
+      ),
+    [entries, songs, recorded, initial],
+  );
+  const rows = useMemo(
+    () =>
+      again ? entries.map((row) => ({ first: row, plays: [row] })) : tracks,
+    [again, entries, tracks],
+  );
+  const has = (set: Set<number>, row: Row) =>
+    row.plays.some((play) => set.has(play.indices[0]));
+  const hidden = rows.filter((row) => !has(initial, row)).length;
+  const unique = tracks.filter((row) => has(included, row)).length;
+  const repeats =
+    initial.size - tracks.filter((row) => has(initial, row)).length;
+  const visible = showAll
+    ? rows
+    : rows.filter((row) => has(initial, row) || has(included, row));
   const toggle = useCallback(
-    (index: number, checked: boolean) => {
+    ({ first, plays }: Row, checked: boolean) => {
       set((draft) => {
         const next = new Set(draft ?? initial);
-        if (checked) next.add(index);
-        else next.delete(index);
+        for (const { indices } of plays)
+          if (!checked) next.delete(indices[0]);
+          else if (indices === first.indices || initial.has(indices[0]))
+            next.add(indices[0]);
         return next;
       });
     },
@@ -303,12 +346,14 @@ export const ReviewTracks = memo(function ReviewTracks({
   return (
     <section className="reviewTracks" aria-label="Set tracklist">
       <TracklistHeading
-        count={included.size}
+        count={again ? included.size : unique}
         unique={unique}
         verified={verified}
         hidden={hidden}
         showAll={showAll}
         toggle={() => expand((v) => !v)}
+        repeats={repeats}
+        again={again}
         choice={choice}
         pending={pending}
       />
@@ -330,11 +375,11 @@ export const ReviewTracks = memo(function ReviewTracks({
           <ol>
             {visible.map((row) => (
               <TrackRow
-                key={row.indices[0]}
+                key={row.first.indices[0]}
                 row={row}
                 songs={songs}
                 recorded={recorded}
-                checked={included.has(row.indices[0])}
+                checked={has(included, row)}
                 toggle={toggle}
                 player={player}
                 start={range.start}

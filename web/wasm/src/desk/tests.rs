@@ -689,7 +689,7 @@ fn marker_browser_put_and_undo_persist_without_an_audio_device() -> Result<()> {
 }
 
 #[test]
-fn borrowed_playback_is_one_use_solo_and_absent_from_the_catalogue() -> Result<()> {
+fn borrowed_playback_ends_with_its_deck_and_is_absent_from_the_catalogue() -> Result<()> {
     let (row, clip) = study(1)?;
     let mut desk = Desk::open(b"", b"", b"", b"[]")?;
     let id = Id([101; 32]);
@@ -701,9 +701,8 @@ fn borrowed_playback_is_one_use_solo_and_absent_from_the_catalogue() -> Result<(
     desk.clip_end(id, &clip.measured_wave(), &serde_json::to_vec(&offer)?)?;
     let borrowed = desk.request(json!({"cmd":"borrowed_row","id":id,"side":1}))?;
     assert_eq!(borrowed["path"], "");
-    assert!(borrowed["meta"].is_null());
+    assert_eq!(borrowed["meta"].as_object().unwrap().len(), 1);
     assert!(desk.core.lib.lookup(id).is_err());
-    assert!(desk.core.lib.borrowed_entry(0, id).is_none());
     let select = Change::select(1, id, row.marks, 0);
     desk.request(json!({"cmd":"control","change":select}))?;
     for _ in 0..200 {
@@ -712,9 +711,15 @@ fn borrowed_playback_is_one_use_solo_and_absent_from_the_catalogue() -> Result<(
     let d = desk.core.mode.lock().session()?.planned().decks[1];
     assert!(d.ready() && d.id == id);
     assert_eq!(desk.waveform(id)?, clip.wave());
-    assert!(desk.core.lib.borrowed_entry(1, id).is_none());
-    assert!(desk.core.lib.cached(id).is_none());
     assert!(desk.core.lib.lookup(id).is_err());
+    desk.request(json!({"cmd":"borrowed_discard","id":id}))?;
+    assert!(desk.core.lib.borrowed_entry(id).is_some());
+    let eject = Change::new(1, Op::Unload, 0.).on(&d);
+    desk.request(json!({"cmd":"control","change":eject}))?;
+    for _ in 0..200 {
+        desk.render(128, 0.);
+    }
+    desk.request(json!({"cmd":"borrowed_discard","id":id}))?;
     assert!(
         desk.request(json!({"cmd":"control","change":select}))
             .is_err()

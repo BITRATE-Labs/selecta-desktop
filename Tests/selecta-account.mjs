@@ -254,9 +254,7 @@ async function inviteLink({ select, text, wait, evaluate }) {
   ]);
 }
 async function share({ select, text, click, wait, evaluate }) {
-  await select("selecta-friends");
-  await text("Accept");
-  await text("Shared playlists");
+  await select("friend-playlists");
   await wait(
     "document.body.innerText.includes('Practice pair') && !document.body.innerText.includes('Someone else')",
   );

@@ -1,4 +1,5 @@
 import { useBarFit } from "./fit-bar";
+import { FriendsButton } from "./friends-pane";
 import { browserMusic } from "./browser-music";
 import { MonitorPicker } from "./desk-monitor";
 import { InstallStatus } from "./build-status";
@@ -100,6 +101,7 @@ function LibraryControls({
           </button>
         )}
       </div>
+      {!browserMusic.selectaFiles && <FriendsButton />}
       {browsing && !cloudOpen && (
         <div className="libraryLayoutSlot" ref={setLayoutSlot} />
       )}
