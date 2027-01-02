@@ -169,6 +169,8 @@ export type Catalog = {
   lock_sources?: Record<string, keyof typeof lockLabels>;
   /** Later versions of private files, and linked rows that hold one. */
   private_from?: Record<string, string>;
+  /** Private linked rows whose file nobody knows. */
+  unread_rows?: string[];
   previews_off?: boolean;
   source_paused?: boolean;
   native_ids?: Record<string, { id: string; stamp: string }>;

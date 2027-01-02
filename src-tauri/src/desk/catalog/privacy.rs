@@ -276,7 +276,7 @@ impl Catalog {
             .filter(|key| !key.is_empty())
             .collect()
     }
-    fn bindings(
+    pub(super) fn bindings(
         &self,
     ) -> impl Iterator<Item = (&Linked, &HashMap<String, rekordbox::Binding>)> + Clone {
         self.linked
@@ -470,6 +470,7 @@ impl Catalog {
         }
         if self.private_lists.is_empty() && self.private_tracks.is_empty() {
             self.private_from.clear();
+            self.unread_rows = Some(BTreeSet::new());
             return;
         }
         let cover = self.cover(entries, editions);
@@ -496,6 +497,15 @@ impl Catalog {
                 from.insert(id, cause.clone());
             }
         }
+        for (row, file) in &self.row_files {
+            let Some(cause) = self.row_cause(&cover, row) else {
+                continue;
+            };
+            for id in file.ids.iter().filter(|id| !cover.unlocked.contains(*id)) {
+                from.entry(id.clone()).or_insert_with(|| cause.clone());
+            }
+        }
+        self.unread_rows = Some(self.find_unread(&cover.rows, editions));
         self.private_from = from;
     }
     /// Forget unlocks of these tracks and of other versions of their files.

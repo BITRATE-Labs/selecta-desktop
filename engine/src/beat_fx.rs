@@ -138,6 +138,7 @@ impl BeatFx {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Delay {
     history: Box<[Stereo]>,
     next: usize,

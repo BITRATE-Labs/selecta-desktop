@@ -1,6 +1,7 @@
 use super::super::tests::original;
 use super::*;
 use std::io::{Seek, SeekFrom, Write};
+mod private_rows;
 mod spotify;
 mod waiting;
 
@@ -215,6 +216,37 @@ fn linked_cue_timing_survives_reload_and_can_return_to_source() -> Result<()> {
     assert_eq!((pad(0), pad(1)), (6000, 18000));
     assert_eq!(fs::read(&db)?, bytes);
     assert_eq!(fs::read(db.with_file_name("ANLZ0001.DAT"))?, dat);
+    Ok(())
+}
+
+#[test]
+fn a_cue_color_from_rekordbox_never_replaces_the_one_chosen_here() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    write_linked_cue_fixture(&db)?;
+    desk.read_native("refresh", &Value::Null)?;
+    let a: Entry = serde_json::from_value(desk.resolve_native(&json!({"epoch":2,"key":"rb:1"}))?)?;
+    let look = |n| -> Result<Value> {
+        let data = desk.data.lock();
+        let cue = data.catalog.point(a.id, n).unwrap();
+        let chosen = data.catalog.local.get(&a.id);
+        let chosen = chosen.and_then(|l| l.styles.get(&cue.key)).copied();
+        Ok(json!(chosen.or(cue.art)))
+    };
+    assert_eq!((look(0)?, look(1)?), (Value::Null, Value::Null));
+    let mine = json!({"ink":"violet","icon":"drop"});
+    let style = serde_json::from_value(mine.clone())?;
+    let mut data = desk.data.lock();
+    let local = data.catalog.local.entry(a.id).or_default();
+    local.styles.insert("rb-cue-1".into(), style);
+    drop(data);
+    let mut index: Value = serde_json::from_slice(&fs::read(&db)?)?;
+    let red = json!({"ink":"#e62828","icon":"mark"});
+    for cue in index["items"]["rb:1"]["cues"].as_array_mut().unwrap() {
+        cue["art"] = red.clone();
+    }
+    fs::write(&db, serde_json::to_vec(&index)?)?;
+    desk.read_native("refresh", &Value::Null)?;
+    assert_eq!((look(0)?, look(1)?), (mine, red));
     Ok(())
 }
 
@@ -962,7 +994,7 @@ fn a_private_playlist_that_cannot_be_read_still_hides_its_tracks() -> Result<()>
             stamp: "partly".into(),
             references: Default::default(),
             missing: 0,
-            buffer: Default::default(),
+            packed: Default::default(),
             known: Default::default(),
             dropped: Default::default(),
         });

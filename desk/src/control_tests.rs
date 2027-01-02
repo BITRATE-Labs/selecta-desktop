@@ -1,6 +1,9 @@
 //! Exercise the public desk commands against an in-memory, manually pumped session.
 use super::*;
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant},
+};
 
 struct Memory;
 impl preferences::Store for Memory {
@@ -151,6 +154,11 @@ fn a_practice_start_cannot_survive_a_mode_or_preference_change() -> Result<()> {
     let host = Host::default();
     let mut play = Change::new(0, Op::Play, 0.).on(&core.prepared(0)?);
     play.play_if_idle = true;
+    assert!(!core.preferences.practice_start(), "off until chosen");
+    core.preferences
+        .change(preferences::Choice::SmartLoad, true);
+    core.preferences
+        .request(&json!({"set":{"load.practicePlay":true}}))?;
     assert!(core.preferences.practice_start());
     core.preferences
         .request(&json!({"set":{"record.performance":true}}))?;
@@ -613,6 +621,22 @@ fn the_display_hears_of_a_planned_stop_before_it_happens() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn the_display_outwaits_a_block_of_mixing_but_no_longer() {
+    let core = ready();
+    let mode = core.mode.lock();
+    let live = mode.session().unwrap().live.clone();
+    drop(mode);
+    let mixing = live.lock();
+    assert!(core.motion().is_none(), "Never waits for a stuck mixer");
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| (0..1000).any(|_| core.motion().is_some()));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        drop(mixing);
+        assert!(asked.join().unwrap());
+    });
+}
+
 /// Mouse, menu, keys and controllers all take the smooth way back.
 #[test]
 fn every_tempo_reset_glides_and_a_released_lock_does_not() -> Result<()> {
@@ -626,6 +650,622 @@ fn every_tempo_reset_glides_and_a_released_lock_does_not() -> Result<()> {
     ] {
         core.control(&host, Change::new(0, op, value).on(&deck))?;
         assert_eq!(host.noted.borrow().last().unwrap().value, sent);
+    }
+    Ok(())
+}
+
+/// Deck 1 plays at 128 BPM. Deck 2 is stopped at a cue on its first beat.
+fn beside_a_playing_deck(sync: bool) -> Result<Core> {
+    let core = ready();
+    {
+        let mode = core.mode.lock();
+        let mut live = mode.session()?.live.lock();
+        let b = &mut live.mix.board;
+        let marks = |grid| Marks {
+            bpm: 128.,
+            grid,
+            cue: grid,
+            ..Default::default()
+        };
+        b.decks[0].marks = marks(0.);
+        b.decks[0].has_grid = Some(true);
+        b.decks[0].playing = true;
+        b.decks[0].pos = 92_000.;
+        b.tempo_master = Some(0);
+        b.decks[1] = Deck {
+            id: Id([4; 32]),
+            rev: 2,
+            marks: marks(50_000.),
+            pos: 50_000.,
+            has_grid: Some(true),
+            sync,
+            leader: 0,
+            ..b.decks[0]
+        };
+        b.decks[1].playing = false;
+        for i in 0..2 {
+            let clip = Clip::new(live.mix.board.decks[i].id, vec![[0.1; 2]; 480_000]);
+            live.mix.clips[i] = Some(Arc::new(clip));
+        }
+    }
+    Ok(core)
+}
+/// The next beat of deck 2 against the one of deck 1, in frames.
+fn apart(core: &Core) -> f64 {
+    let b = core.mode.lock().session().unwrap().planned();
+    assert!(b.decks[1].playing);
+    let step = beat(128.);
+    let x = (b.decks[1].pos - b.decks[1].marks.grid - b.decks[0].pos) / step;
+    (x - x.round()) * step
+}
+
+#[test]
+fn every_hand_start_meets_the_beat_unless_sync_and_quantize_are_off() -> Result<()> {
+    for (sync, quantize) in [(false, true), (true, true), (true, false), (false, false)] {
+        for hot in [false, true] {
+            for source in [
+                InputSource::Mouse,
+                InputSource::Keyboard,
+                InputSource::Midi,
+                InputSource::Unknown,
+            ] {
+                let core = beside_a_playing_deck(sync)?;
+                let host = Host::default();
+                assert!(core.pads.lock().quant[1], "On until turned off");
+                core.quantize(1, quantize);
+                let mut m = Change::new(1, Op::Play, 0.).on(&core.prepared(1)?);
+                if hot {
+                    (m.op, m.value, m.hot_cue) = (Op::Seek, 50_000., true);
+                }
+                input::from(source, || core.control(&host, m))?;
+                core.mode.lock().session()?.pump();
+                // An assistant starts exactly where it says.
+                let meets = sync || quantize && source != InputSource::Unknown;
+                let off = if meets { 0. } else { -2_000. };
+                assert!(
+                    (apart(&core) - off).abs() < 1.,
+                    "{sync} {quantize} {hot} {source:?}: {}",
+                    apart(&core)
+                );
+                let b = core.mode.lock().session()?.planned();
+                assert!(b.decks[1].sync == sync && !b.decks[1].loose);
+                assert_eq!(host.noted.borrow().len(), 1);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// With its fader down the other deck gives its clock to the one that starts.
+#[test]
+fn a_start_with_quantize_meets_the_beat_of_a_deck_nobody_hears() -> Result<()> {
+    for sync in [false, true] {
+        for hot in [false, true] {
+            let core = beside_a_playing_deck(sync)?;
+            {
+                let mode = core.mode.lock();
+                let b = &mut mode.session()?.live.lock().mix.board;
+                b.decks[0].fader = 0.;
+            }
+            let (op, at) = if hot {
+                (Op::Seek, 50_000.)
+            } else {
+                (Op::Play, 0.)
+            };
+            hand(&core, op, at, hot)?;
+            step(&core, 5)?;
+            assert!(apart(&core).abs() < 1., "{sync} {hot}: {}", apart(&core));
+        }
+    }
+    Ok(())
+}
+
+fn hand(core: &Core, op: Op, value: f64, hot_cue: bool) -> Result<()> {
+    let m = Change {
+        hot_cue,
+        ..Change::new(1, op, value).on(&core.prepared(1)?)
+    };
+    input::from(InputSource::Mouse, || core.control(&Host::default(), m))
+}
+
+/// Deck 2 has no room before the start of its file, so Play waits for a beat.
+fn waiting_for_its_beat(sync: bool) -> Result<Core> {
+    let core = beside_a_playing_deck(sync)?;
+    {
+        let mode = core.mode.lock();
+        let b = &mut mode.session()?.live.lock().mix.board;
+        b.decks[0].pos = 95_000.;
+        (b.decks[1].pos, b.decks[1].marks.cue) = (0., 0.);
+        b.decks[1].marks.grid = 5_000.;
+    }
+    hand(&core, Op::Play, 0., false)?;
+    step(&core, 2)?;
+    let sounds = core.mode.lock().session()?.live.lock().mix.board.decks[1].playing;
+    assert!(!sounds && core.mode.lock().session()?.planned().decks[1].playing);
+    Ok(core)
+}
+
+#[test]
+fn a_hot_cue_while_the_deck_waits_for_its_beat_meets_one_too() -> Result<()> {
+    for (sync, quantize) in [(false, true), (true, true), (true, false), (false, false)] {
+        for at in [50_000., 47_000.] {
+            let core = waiting_for_its_beat(sync)?;
+            core.quantize(1, quantize);
+            hand(&core, Op::Seek, at, true)?;
+            step(&core, 5)?;
+            let d = core.mode.lock().session()?.live.lock().mix.board.decks[1];
+            assert!(d.playing && d.starts == 1, "{sync} {quantize} {at}");
+            if sync || quantize {
+                assert!(apart(&core).abs() < 1., "{at}: {}", apart(&core));
+            } else {
+                assert_eq!(d.pos, at + 5. * 480.);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_preview_ends_a_start_that_waits_for_its_beat() -> Result<()> {
+    for sync in [false, true] {
+        for (down, up, x) in [
+            (Op::CueOn, Op::CueOff, 0.),
+            (Op::Keyboard, Op::Keyboard, 5.),
+        ] {
+            let core = waiting_for_its_beat(sync)?;
+            hand(&core, down, x, false)?;
+            step(&core, 1)?;
+            let deck = || -> Result<Deck> {
+                Ok(core.mode.lock().session()?.live.lock().mix.board.decks[1])
+            };
+            assert!(deck()?.holding, "{down:?}");
+            hand(&core, up, -x, false)?;
+            step(&core, 60)?;
+            let d = deck()?;
+            assert!(!d.playing && d.pos == 0. && d.starts == 1, "{down:?}");
+        }
+    }
+    Ok(())
+}
+
+/// 0.8.8 and 0.8.9 wait for the next beat at every start asked to meet one,
+/// also where Sync places it at once.
+#[test]
+fn a_start_sync_places_asks_for_no_beat() -> Result<()> {
+    // Without a beat from its leader, Quantize has to find one.
+    for (sync, loose, leader_plays, asks) in [
+        (true, false, true, false),
+        (true, true, true, true),
+        (true, false, false, true),
+        (false, false, true, true),
+    ] {
+        for hot in [false, true] {
+            let core = beside_a_playing_deck(sync)?;
+            {
+                let mode = core.mode.lock();
+                let mut live = mode.session()?.live.lock();
+                let b = &mut live.mix.board;
+                b.decks[1].loose = loose;
+                b.decks[0].playing = leader_plays;
+            }
+            let mut m = Change::new(1, Op::Play, 0.).on(&core.prepared(1)?);
+            if hot {
+                (m.op, m.value, m.hot_cue) = (Op::Seek, 50_000., true);
+            }
+            input::from(InputSource::Mouse, || core.control(&Host::default(), m))?;
+            let mode = core.mode.lock();
+            mode.session()?.pump();
+            let live = mode.session()?.live.lock();
+            let play = live.mix.pending().last().unwrap().change;
+            assert_eq!(
+                (play.op, play.next_beat),
+                (Op::Play, asks),
+                "{sync} {loose} {leader_plays} {hot}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn another_display_choice_leaves_quantize_as_it_is() -> Result<()> {
+    let core = ready();
+    core.preferences
+        .change(preferences::Choice::Remember, false);
+    core.pad_view(&json!({"reset":false}))?;
+    core.pad_view(&json!({"side":1,"quant":false}))?;
+    let mut want = [true; DECKS];
+    want[1] = false;
+    core.pad_view(&json!({"reset":false,"classic":true}))?;
+    assert_eq!(core.pads.lock().quant, want);
+    Ok(())
+}
+
+#[test]
+fn quantize_is_remembered_for_each_deck_and_off_without_its_button() -> Result<()> {
+    let core = ready();
+    core.pad_view(&json!({"side":1,"quant":false}))?;
+    let mut want = [true; DECKS];
+    want[1] = false;
+    assert_eq!(core.pads.lock().quant, want);
+    assert_eq!(
+        core.preferences.get().pads().quant,
+        want,
+        "the next session"
+    );
+    core.pad_view(&json!({"reset":true}))?;
+    assert_eq!(core.pads.lock().quant, [false; DECKS]);
+    core.pad_view(&json!({"reset":false}))?;
+    assert_eq!(core.pads.lock().quant, want);
+    let lib = Library::default();
+    core.enter(
+        &mut core.mode.lock(),
+        Session::polled(lib, Live::default(), Default::default()),
+    );
+    assert_eq!(core.pads.lock().quant, want, "a room or practice keeps it");
+    Ok(())
+}
+
+#[test]
+fn a_grid_found_after_the_load_gives_sync_back() -> Result<()> {
+    for missing in [1, 0] {
+        let core = beside_a_playing_deck(false)?;
+        core.preferences.change(preferences::Choice::Sync, true);
+        {
+            let mode = core.mode.lock();
+            let mut live = mode.session()?.live.lock();
+            live.mix.board.decks[missing].has_grid = Some(false);
+            live.mix.board.decks[0].playing = false;
+            // As a load leaves a deck that wanted Sync and got none.
+            live.mix.board.decks[1].leader = 1;
+        }
+        let d = core.prepared(missing)?;
+        let marks = Marks {
+            bpm: 126.,
+            ..d.marks
+        };
+        core.regrid(&json!({"id":d.id,"side":missing,"rev":d.rev,"marks":marks,"gridSet":true}))?;
+        core.mode.lock().session()?.pump();
+        let b = core.mode.lock().session()?.planned();
+        assert_eq!(b.decks[missing].has_grid, Some(true));
+        assert!(b.decks[1].follows(1), "deck {missing} had no grid");
+        // A DJ who had turned it off keeps it off.
+        core.preferences.record(Change::new(1, Op::Sync, 0.));
+        assert!(!core.preferences.get().load(1).sync);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_grid_found_for_one_deck_leaves_the_sync_of_others_alone() -> Result<()> {
+    // Deck 2 has a grid of its own: turned off there, or the tempo locked.
+    for (op, value) in [(Op::Sync, 0.), (Op::TempoLock, 1.)] {
+        for gridless in [0, 2] {
+            let core = beside_a_playing_deck(true)?;
+            core.preferences.change(preferences::Choice::Sync, true);
+            core.preferences
+                .change(preferences::Choice::Remember, false);
+            {
+                let mode = core.mode.lock();
+                let mut live = mode.session()?.live.lock();
+                let b = &mut live.mix.board;
+                b.decks[0].playing = false;
+                b.decks[2] = Deck {
+                    id: Id([5; 32]),
+                    ..b.decks[0]
+                };
+                b.decks[gridless].has_grid = Some(false);
+                let clip = Clip::new(Id([5; 32]), vec![[0.1; 2]; 480_000]);
+                live.mix.clips[2] = Some(Arc::new(clip));
+            }
+            let press = Change::new(1, op, value).on(&core.prepared(1)?);
+            core.control(&Host::default(), press)?;
+            core.mode.lock().session()?.pump();
+            let d = core.prepared(gridless)?;
+            let marks = Marks {
+                bpm: 126.,
+                ..d.marks
+            };
+            let edit = json!({"id":d.id,"side":gridless,"rev":d.rev,"marks":marks,"gridSet":true});
+            core.regrid(&edit)?;
+            core.mode.lock().session()?.pump();
+            let d = core.mode.lock().session()?.planned().decks[1];
+            assert!(!d.sync, "{op:?} {gridless}");
+            assert_eq!(d.tempo_lock, op == Op::TempoLock);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_loading_deck_takes_presses_and_ignores_a_hand() -> Result<()> {
+    let core = ready();
+    let host = Host::default();
+    let deck = core.prepared(0)?;
+    let live = core.mode.lock().session()?.live.clone();
+    live.lock().mix.board.decks[0].length = 0;
+    for (op, sent) in [
+        (Op::Play, true),
+        (Op::Lock, true),
+        (Op::Touch, false),
+        (Op::Wheel, false),
+    ] {
+        host.noted.borrow_mut().clear();
+        core.control(&host, Change::new(0, op, 1.).on(&deck))?;
+        assert_eq!(!host.noted.borrow().is_empty(), sent, "{op:?}");
+    }
+    // Not on the track before it.
+    let mut old = deck;
+    old.rev -= 1;
+    assert!(
+        core.control(&host, Change::new(0, Op::Play, 0.).on(&old))
+            .is_err()
+    );
+    Ok(())
+}
+
+/// Deck 1 with a chosen track whose audio comes with the returned step.
+fn loading() -> Result<(Core, Deck, impl Fn(&Core) -> Result<Deck>)> {
+    let core = ready();
+    let id = Id([4; 32]);
+    let entry = |n: u8| Entry {
+        id: Id([n; 32]),
+        path: format!("{n}.wav").into(),
+        title: format!("Track {n}"),
+        artist: String::new(),
+        key: String::new(),
+        marks: Marks::default(),
+        tagged: true,
+        has_grid: false,
+        meta: Default::default(),
+    };
+    for n in [4, 5] {
+        core.lib.entries.write().insert(Id([n; 32]), entry(n));
+    }
+    let deck = choose(&core, id)?;
+    let arrive = |core: &Core| {
+        for n in [4, 5] {
+            let audio = vec![[0.1; 2]; 480_000];
+            core.lib.remember(Arc::new(Clip::new(Id([n; 32]), audio)));
+        }
+        step(core, 30)
+    };
+    Ok((core, deck, arrive))
+}
+/// In a room this takes as long as the way to its clock.
+#[test]
+fn a_hot_cue_is_taken_between_the_arrival_of_a_track_and_its_first_block() -> Result<()> {
+    let (core, d, _) = loading()?;
+    let clip = Clip::new(d.id, vec![[0.1; 2]; 480_000]);
+    core.lib.remember(Arc::new(clip));
+    let end = Instant::now() + Duration::from_secs(10);
+    while !core.mode.lock().session()?.planned().decks[0].ready() {
+        assert!(Instant::now() < end);
+        core.mode.lock().session()?.pump();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let sounds = core.mode.lock().session()?.live.lock().mix.board.decks[0];
+    assert!(!sounds.ready());
+    assert!(core.pad_deck(0, Bank::Hot, 0, None)?.ready());
+    Ok(())
+}
+fn choose(core: &Core, id: Id) -> Result<Deck> {
+    let m = json!({"op":"select","side":0,"id":id});
+    core.control(&Host::default(), serde_json::from_value(m)?)?;
+    let d = step(core, 1)?;
+    assert!(d.id == id && !d.ready());
+    Ok(d)
+}
+fn step(core: &Core, blocks: usize) -> Result<Deck> {
+    let mode = core.mode.lock();
+    let s = mode.session()?;
+    for _ in 0..blocks {
+        s.pump();
+        s.live.lock().render(&mut [Output::default(); 480]);
+    }
+    s.pump();
+    Ok(s.planned().decks[0])
+}
+
+#[test]
+fn a_start_on_a_loading_deck_is_taken_back_for_good_by_all_but_a_loop() -> Result<()> {
+    let page = |core: &Core, op: &str, d: &Deck| {
+        let m = json!({"op":op,"side":0,"value":0,"id":d.id,"rev":d.rev,"next_beat":false});
+        core.control(&Host::default(), serde_json::from_value(m)?)
+    };
+    let stop = |core: &Core, d: &Deck, unload: bool| {
+        let v = json!({"decks":[[0, d.id, d.rev]],"sampler":false,"unload":unload});
+        core.stop_all(&Host::default(), &v)
+    };
+    type Way<'a> = &'a dyn Fn(&Core, &Deck) -> Result<()>;
+    let ways: [(&str, Way); 8] = [
+        ("nothing", &|_, _| Ok(())),
+        ("a loop", &|core, d| {
+            let m = Change::new(0, Op::ToggleLoop, 4.).on(d);
+            core.control(&Host::default(), m)
+        }),
+        ("a loop and back", &|core, d| {
+            let m = Change::new(0, Op::ToggleLoop, 4.).on(d);
+            core.control(&Host::default(), m)?;
+            core.control(&Host::default(), m)
+        }),
+        ("second press", &|core, d| page(core, "pause", d)),
+        ("stop all", &|core, d| stop(core, d, false)),
+        ("unload", &|core, d| stop(core, d, true)),
+        ("another track", &|core, _| {
+            choose(core, Id([5; 32])).map(drop)
+        }),
+        ("a place", &|core, d| page(core, "seek", d)),
+    ];
+    for (name, way) in ways {
+        let (core, d, arrive) = loading()?;
+        page(&core, "play", &d)?;
+        assert!(core.starting(0, &d), "{name}");
+        step(&core, 1)?;
+        way(&core, &d)?;
+        let d = step(&core, 1)?;
+        let starts = ["nothing", "a loop", "a loop and back"].contains(&name);
+        assert_eq!(core.starting(0, &d), starts, "{name}");
+        let d = arrive(&core)?;
+        assert_eq!(d.ready(), name != "unload", "{name}");
+        assert_eq!(d.playing, starts, "{name}");
+        assert_eq!(d.looping(), name == "a loop", "{name}");
+        assert_eq!(d.starts, u32::from(d.playing), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_deck_whose_track_failed_says_why_and_keeps_no_press() -> Result<()> {
+    let (core, d, _) = loading()?;
+    core.mode
+        .lock()
+        .session()?
+        .refuse(d.id, "No such file".into());
+    step(&core, 1)?;
+    for op in [Op::Play, Op::CueOn] {
+        let refused = core
+            .control(&Host::default(), Change::new(0, op, 0.).on(&d))
+            .unwrap_err();
+        assert!(refused.to_string().contains("No such file"), "{refused}");
+    }
+    assert!(!core.starting(0, &d));
+    Ok(())
+}
+
+/// Deck 2 plays at 128 BPM, and deck 1 loads a track of that tempo.
+fn beside_a_load(core: &Core, pos: f64, grid: f64) -> Result<()> {
+    let mode = core.mode.lock();
+    let mut live = mode.session()?.live.lock();
+    let marks = Marks {
+        bpm: 128.,
+        ..Default::default()
+    };
+    live.mix.board.decks[1] = Deck {
+        id: Id([3; 32]),
+        rev: 1,
+        owner: Some(Actor::Solo),
+        length: 480_000,
+        playing: true,
+        fader: 1.,
+        pos,
+        has_grid: Some(true),
+        marks,
+        ..Deck::default()
+    };
+    let clip = Clip::new(Id([3; 32]), vec![[0.1; 2]; 480_000]);
+    live.mix.clips[1] = Some(Arc::new(clip));
+    live.mix.board.tempo_master = Some(1);
+    live.mix.board.decks[0].marks = Marks { grid, ..marks };
+    live.mix.board.decks[0].has_grid = Some(true);
+    Ok(())
+}
+
+#[test]
+fn a_hot_cue_during_a_load_starts_with_the_sync_pressed_before_it() -> Result<()> {
+    for sync in [true, false] {
+        let (core, d, arrive) = loading()?;
+        beside_a_load(&core, 15_000., 5_000.)?;
+        core.quantize(0, false);
+        let press = |m: Change| {
+            input::from(InputSource::Midi, || {
+                core.control(&Host::default(), m.on(&d))
+            })
+        };
+        if sync {
+            press(Change::new(0, Op::Sync, 1.))?;
+        }
+        press(Change {
+            hot_cue: true,
+            ..Change::new(0, Op::Seek, 95_000.)
+        })?;
+        step(&core, 3)?;
+        let d = arrive(&core)?;
+        assert!(d.playing && d.sync == sync && d.starts == 1);
+        let b = core.mode.lock().session()?.planned();
+        let beats = (d.pos - 5_000. - b.decks[1].pos) / beat(128.);
+        if sync {
+            assert!((beats - beats.round()).abs() < 1e-3, "{beats}");
+        } else {
+            // Exactly from the cue.
+            let since = d.pos - 95_000.;
+            assert!(since >= 0. && since % 480. == 0., "{since}");
+        }
+    }
+    Ok(())
+}
+
+/// Alone, the file starts at its cue: no room to lead in, so it waits for the
+/// beat of the deck that plays, and never longer than any other early press.
+#[test]
+fn a_start_during_a_load_never_waits_for_a_beat_after_its_time() -> Result<()> {
+    let (mut came, mut dropped) = (0, 0);
+    for late in 150..199 {
+        let (core, d, arrive) = loading()?;
+        // A beat comes just after the two seconds.
+        beside_a_load(&core, 15_000., 0.)?;
+        let now = || core.mode.lock().session().map(|s| s.live.lock().mix.frame);
+        let pressed = now()?;
+        input::from(InputSource::Mouse, || {
+            core.control(&Host::default(), Change::new(0, Op::Play, 0.).on(&d))
+        })?;
+        step(&core, late)?;
+        arrive(&core)?;
+        step(&core, 60)?;
+        let mode = core.mode.lock();
+        let b = mode.session()?.live.lock().mix.board;
+        if !b.decks[0].playing {
+            dropped += 1;
+            continue;
+        }
+        came += 1;
+        let after = pressed + 2 * u64::from(RATE);
+        let started = mode.session()?.live.lock().mix.frame as f64 - b.decks[0].pos;
+        // A quarter of a beat in at the most.
+        assert!(started - beat(128.) / 4. < after as f64, "{late}");
+        let beats = (b.decks[0].pos - b.decks[1].pos) / beat(128.);
+        assert!((beats - beats.round()).abs() < 1e-3, "{late}: {beats}");
+    }
+    assert!(came > 10 && dropped > 3, "{came} {dropped}");
+    Ok(())
+}
+
+/// With Dual control Play starts both layers. A pad acts on one of them.
+#[test]
+fn a_pad_on_one_layer_leaves_the_start_of_the_other() -> Result<()> {
+    for (op, value) in [(Op::Seek, 50_000.), (Op::Keyboard, 5.), (Op::CueOn, 0.)] {
+        let core = beside_a_playing_deck(false)?;
+        {
+            let mode = core.mode.lock();
+            let mut live = mode.session()?.live.lock();
+            live.mix.clips[3] = live.mix.clips[1].clone();
+            let b = &mut live.mix.board;
+            b.decks[0].pos = 95_000.;
+            (b.decks[1].pos, b.decks[1].marks.cue) = (0., 0.);
+            b.decks[1].marks.grid = 5_000.;
+            b.decks[3] = b.decks[1];
+            let mut pads = core.pads.lock();
+            pads.dual[1] = true;
+            for i in [1, 3] {
+                pads.links[i] = (b.decks[i].id, b.decks[i].rev);
+            }
+        }
+        let decks = || -> Result<[Deck; DECKS]> {
+            Ok(core.mode.lock().session()?.live.lock().mix.board.decks)
+        };
+        hand(&core, Op::Play, 0., false)?;
+        step(&core, 2)?;
+        assert!(!decks()?[1].playing && !decks()?[3].playing);
+        hand(&core, op, value, op == Op::Seek)?;
+        step(&core, 60)?;
+        let [_, d, _, other, ..] = decks()?;
+        assert!(d.playing && d.holding == (op != Op::Seek), "{op:?}");
+        // Cue is for both layers.
+        assert!(
+            other.playing && other.holding == (op == Op::CueOn),
+            "{op:?}"
+        );
+        assert!(apart(&core).abs() < 1. || op != Op::Seek, "{op:?}");
     }
     Ok(())
 }

@@ -1,3 +1,4 @@
+import { openFriends } from "./friend-circle";
 import { setLogoSource } from "./dj-logo";
 import { installDesktopInput } from "./desktop-input";
 import "./app/styles";
@@ -20,7 +21,6 @@ import { browserMusic } from "./browser-music";
 import {
   presetNames,
   presets,
-  resetView,
   useLayout,
   type Pane,
   type View,
@@ -76,7 +76,15 @@ function fileMenu(show: ShowPanel, openSettings: Run): Items {
 
 function viewMenu(
   s: Snapshot,
-  { view: mode, layout, patch, preset, selectPreset, selectView }: ViewControl,
+  {
+    view: mode,
+    layout,
+    patch,
+    preset,
+    selectPreset,
+    selectView,
+    resetView,
+  }: ViewControl,
   show: ShowPanel,
   preferences: Preferences,
   cloudOpen: boolean,
@@ -117,16 +125,24 @@ function viewMenu(
       run: toggleLibrary,
     },
     {
+      name: "Friends",
+      icon: "people",
+      find: "people djs online requests share",
+      hidden: !!browserMusic.selectaFiles,
+      unavailable: !!review,
+      run: openFriends,
+    },
+    {
       name: layout.locked ? "Unlock layout sizes" : "Lock layout sizes",
       separate: true,
       icon: layout.locked ? "unlock" : "lock",
       run: () => patch({ locked: !layout.locked }),
     },
     {
-      name: "Reset this view",
-      unavailable: layout.locked,
+      name: preset === "review" ? "Reset Review" : "Reset this view",
+      unavailable: layout.locked && preset !== "review",
       icon: "reset",
-      run: () => resetView(preset, mode),
+      run: resetView,
     },
     {
       name: "Visuals",

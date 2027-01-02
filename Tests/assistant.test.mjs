@@ -87,8 +87,9 @@ test("find tracks across accents, BPM, DnB, tags, version words and key without 
   assert.equal(result.total, 1);
   assert.equal(result.rows[0].title, "Étude (Club Edit)");
   const all = dir.search({});
-  assert.equal(all.total, 4);
-  assert.equal(dir.search({ playable: false }).total, 1);
+  // The DJ's own playlist row that a friend's copy fills is theirs to find.
+  assert.equal(all.total, 5);
+  assert.equal(dir.search({ playable: false }).total, 2);
   const text = JSON.stringify(all);
   for (const secret of ["hidden-location", "secret", list[0].id])
     assert.ok(!text.includes(secret));

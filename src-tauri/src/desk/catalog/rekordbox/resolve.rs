@@ -25,6 +25,16 @@ impl Source {
             .find(|s| s.epoch == epoch && s.key == key && s.row.path == path && s.stamp == stamp)
             .map(|s| s.row.clone())
     }
+    /// A row that was read before, without looking at its file again.
+    pub(in crate::desk) fn known(&self, epoch: u64, key: &str) -> Option<Id> {
+        let mut list = self.scans.lock();
+        let i = list.iter().position(|s| s.epoch == epoch && s.key == key)?;
+        // The last few stay known.
+        let scan = list.remove(i)?;
+        let id = scan.row.id;
+        list.push_front(scan);
+        Some(id)
+    }
 }
 impl Desk {
     // A browser row remains unbound until explicitly used. Only the

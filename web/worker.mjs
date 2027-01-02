@@ -268,7 +268,7 @@ const libraryRoutes = new Map([
       path: "/api/friends/vault/" + op,
       friend: true,
       write: op === "set",
-      limit: op === "match" ? 64 * 1024 : op === "list" ? 8192 : 4096,
+      limit: op === "match" ? 128 * 1024 : op === "list" ? 8192 : 4096,
     },
   ]),
   ["playlists", { path: "/api/playlists/list", limit: 12 * 1024 }],
