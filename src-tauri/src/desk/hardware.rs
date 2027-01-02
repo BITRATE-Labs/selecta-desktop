@@ -103,6 +103,26 @@ fn talk_is_let_go_while_the_desk_is_busy() {
 }
 
 #[test]
+fn the_controller_button_turns_quantize_off_and_on_with_its_light() {
+    let (_root, desk) = super::agent::tests::desk("quantize");
+    for on in [false, true] {
+        let g = Gesture {
+            other: None,
+            target: "b.quantize".into(),
+            value: 1.,
+            down: true,
+            bank: None,
+            fine: false,
+        };
+        desk.midi_gesture("lab-flx", g).unwrap();
+        let mut want = [true; DECKS];
+        want[1] = on;
+        let shown = desk.feedback_panel().unwrap().quant;
+        assert_eq!((shown, desk.preferences.get().quantize()), (want, want));
+    }
+}
+
+#[test]
 fn a_silent_start_waits_until_the_controller_fader_reaches_zero() {
     let (_root, desk) = super::agent::tests::desk("catch");
     desk.midi.test_ports();
@@ -684,8 +704,8 @@ impl Desk {
                 return Ok(());
             }
             "quantize" => {
-                let mut p = self.pads.lock();
-                p.quant[i] = !p.quant[i];
+                let on = !self.pads.lock().quant[i];
+                self.quantize(i, on);
                 return Ok(());
             }
             "input" | "line" | "michigh" | "miclow" | "mic" | "booth" => {
@@ -894,7 +914,6 @@ impl Desk {
                 m.destination = Some(other);
             }
         }
-        m.next_beat = name == "play" && !d.holding && self.pads.lock().quant[i];
         self.control(m)?;
         match name {
             "touch" => self.owned_hold(i, TOUCH, g.down),

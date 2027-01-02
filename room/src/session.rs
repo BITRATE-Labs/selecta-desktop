@@ -182,8 +182,9 @@ impl Coordinator {
                 || target.is_none() && matches!(m.op, Op::Play | Op::Pause | Op::Fader | Op::Low),
             "Only transport and mixer buttons can snap to the beat"
         );
-        let timed =
-            (target.is_none() && (m.next_beat || m.hot_cue || m.op == Op::Play)).then_some(&m);
+        let timed = (target.is_none()
+            && (m.next_beat || m.hot_cue || matches!(m.op, Op::Play | Op::Seek)))
+        .then_some(&m);
         self.seated(timed, target, |seat| {
             if seat.desk.role == Actor::Solo && who != Actor::System {
                 seat.press(who, m)

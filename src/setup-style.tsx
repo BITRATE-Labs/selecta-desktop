@@ -226,12 +226,9 @@ export function ExpressSetup({
         "load.practicePlay": on,
       });
       transport.change(on ? "snap" : "wide");
-      for (const setting of [...switches, "jog_breaks_sync", "sync"] as const) {
-        const enabled =
-          setting === "jog_breaks_sync" ? !on : setting === "sync" ? false : on;
-        if (settings[setting] !== enabled)
-          await send("deck_setting", { setting, on: enabled });
-      }
+      for (const setting of switches)
+        if (settings[setting] !== on)
+          await send("deck_setting", { setting, on });
       await settingsSaved();
       finish();
     } catch (e) {

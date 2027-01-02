@@ -509,6 +509,13 @@
     "min": 0,
     "max": 16
   },
+  "record.repeats": {
+    "label": "Repeated tracks in set tracklists",
+    "words": "history duplicates twice again every play share",
+    "section": "recording",
+    "page": "recording",
+    "default": false
+  },
   "record.review": {
     "label": "Offer to review a finished set",
     "words": "performance stop recording prompt end stream",
@@ -1471,7 +1478,7 @@
   },
   "view.quantize": {
     "label": "Quantize button",
-    "default": false,
+    "default": true,
     "page": "layout.Decks",
     "usage": true,
     "section": "general",

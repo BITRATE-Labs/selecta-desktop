@@ -75,5 +75,14 @@
     "after": "default",
     "tell": true,
     "says": ["Set by hand", "Fits the screen and the number of decks"]
+  },
+  {
+    "id": "0.8.9-quantize",
+    "key": "view.quantize",
+    "was": false,
+    "for": "untouched",
+    "after": "default",
+    "tell": true,
+    "says": ["Off", "On"]
   }
 ]

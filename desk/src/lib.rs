@@ -258,6 +258,8 @@ pub struct Pads {
     pub pages: [u8; DECKS],
     pub flash: [u32; DECKS],
     pub quant: [bool; DECKS],
+    #[serde(skip)]
+    pub quant_hidden: bool,
     pub layer: [bool; DECKS],
     pub shift: [bool; DECKS],
     pub bend_only: [bool; DECKS],
@@ -493,7 +495,6 @@ impl Core {
             p.layer_key = [false; 2];
             p.repeats = [None; DECKS];
             p.shift = [false; DECKS];
-            p.quant = [false; DECKS];
             p.beat_blocked = false;
             p.last_color_fx = ColorFx::Off;
         }
@@ -738,6 +739,11 @@ impl Core {
         }
         Ok(())
     }
+    /// Starts of this deck meet the beat that plays. Remembered for the deck.
+    pub fn quantize(&self, i: usize, on: bool) {
+        self.pads.lock().quant[i] = on;
+        self.preferences.quantize(i, on);
+    }
     /// Mirror the deck display choices on the controller.
     pub fn pad_view(&self, v: &Value) -> Result<()> {
         self.mode.lock().session()?;
@@ -751,12 +757,20 @@ impl Core {
         if let Some(palette) = v.get("palette") {
             p.palette = serde_json::from_value(palette.clone())?;
         }
+        // Without its button Quantize is off. Other display choices come with
+        // the same message and leave it alone.
+        if let Some(hidden) = v["reset"].as_bool().filter(|&x| x != p.quant_hidden) {
+            p.quant_hidden = hidden;
+            p.quant = if hidden {
+                [false; DECKS]
+            } else {
+                self.preferences.get().quantize()
+            };
+        }
+        drop(p);
         if let Some(i) = v["side"].as_u64() {
             ensure!(i < DECKS as u64, "Unknown deck");
-            p.quant[i as usize] = field(v, "quant")?;
-        }
-        if v["reset"] == true {
-            p.quant = [false; DECKS]
+            self.quantize(i as usize, field(v, "quant")?);
         }
         Ok(())
     }

@@ -18,6 +18,9 @@ mod messages;
 
 const BLOCK: usize = 96;
 const WINDOW: u64 = RATE as u64;
+/// Someone who only listens presses nothing, so nothing feels late. A quarter
+/// of a second more than a DJ has covers most of what a path does.
+const EXTRA: u64 = 12_000;
 /// Mixing before "now" after a skip, to settle stretchers and filters.
 /// Within the page the clock keeps behind each playhead (media::LOOKBACK).
 pub(super) const PREROLL: u64 = PAGE as u64;
@@ -460,18 +463,22 @@ impl Listener {
         mix.levels = Levels::default();
         let at = mix.frame;
         self.live.mix = mix;
-        let flight = self.playout.transit(self.guest.handshake_ms);
-        self.live
-            .clock
-            .as_mut()
-            .unwrap()
-            .start(at, self.playout.frames() - flight);
+        let reserve = self.reserve(self.playout.transit(self.guest.handshake_ms));
+        self.live.clock.as_mut().unwrap().start(at, reserve);
         self.syncing = false;
         self.last_pulse = now;
         self.witness.open = None;
         self.send(&Msg::Live(at), now)
     }
 
+    fn reserve(&self, flight: u64) -> u64 {
+        let extra = if self.playout == Playout::Internet {
+            EXTRA
+        } else {
+            0
+        };
+        self.playout.frames() - flight + extra
+    }
     /// Keepalives, timeouts and the desktop guest's clock checks. Call often.
     pub fn tick(&mut self, now: f64) -> Result<()> {
         self.pointers.retain(|_, (_, seen)| now - *seen < 1800.);

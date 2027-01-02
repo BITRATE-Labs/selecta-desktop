@@ -457,7 +457,10 @@ impl Desk {
                     feature_command(key, name, value, level, &features)?,
                 ));
             } else if key.starts_with("view.")
-                || matches!(key.as_str(), "record.minimumBars" | "record.review")
+                || matches!(
+                    key.as_str(),
+                    "record.minimumBars" | "record.repeats" | "record.review"
+                )
             {
                 // The DJ's own way to see what an agent does.
                 ensure!(
