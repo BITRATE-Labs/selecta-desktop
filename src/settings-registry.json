@@ -360,11 +360,11 @@
   },
   "decks.padTabs": {
     "label": "Pad tabs",
-    "words": "modes pads banks pin order dropdown menu jump hot cue loop sampler pad fx keyboard key shift",
+    "words": "modes pads banks pin order dropdown menu jump hot cue memory cue loop sampler pad fx keyboard key shift",
     "section": "decks",
     "page": "decks",
     "hold": true,
-    "default": ["jump", "hot", "loop", "sampler"]
+    "default": ["jump", "hot", "memory", "loop", "sampler"]
   },
   "decks.jumpPads": {
     "label": "Beat jump pads",
@@ -508,6 +508,13 @@
     "page": "recording",
     "min": 0,
     "max": 16
+  },
+  "record.repeats": {
+    "label": "Repeated tracks in set tracklists",
+    "words": "history duplicates twice again every play share",
+    "section": "recording",
+    "page": "recording",
+    "default": false
   },
   "record.review": {
     "label": "Offer to review a finished set",

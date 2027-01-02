@@ -406,7 +406,7 @@ fn bad_window_edits_are_rejected_as_a_unit_and_damaged_fields_repair_alone() {
         "display.colors":{"light":{"text":"#113355"},"dark":{"accent":"#cafeba"}},
         "view.colorA@keyboard.mix":"#198fe3",
         "view.vocalColor":"#0055FF",
-        "decks.padTabs":["fx2","hot","jump","sampler","fx","loop","keyboard","key"],
+        "decks.padTabs":["fx2","hot","memory","jump","sampler","fx","loop","keyboard","key"],
         "voice.key":"F13", "headset.pair":1,
         "controller.custom":{"a.low":"manual","mix.cross":"assist"},
         "browse.columns@0":{"fields":["artist","bpm"],"numbers":false},

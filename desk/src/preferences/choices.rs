@@ -47,6 +47,12 @@ pub struct Saved {
     values: Values,
 }
 
+impl Saved {
+    pub(super) fn value(&self, key: &str) -> Value {
+        self.values.get(key).cloned().unwrap_or_default()
+    }
+}
+
 fn base(key: &str) -> &str {
     key.split_once('@').map_or(key, |(k, _)| k)
 }
@@ -171,10 +177,12 @@ fn accepts(key: &str, v: &Value, row: &Value) -> bool {
         "decks.padTabs" => {
             return v.as_array().is_some_and(|tabs| {
                 let mut seen = BTreeSet::new();
-                tabs.len() <= crate::Bank::MODES.len()
+                // Memory cues are a tab on screen, not a mode of the pads.
+                tabs.len() <= crate::Bank::MODES.len() + 1
                     && tabs.iter().all(|tab| {
                         tab.as_str().is_some_and(|name| seen.insert(name))
-                            && serde_json::from_value::<crate::Bank>(tab.clone()).is_ok()
+                            && (tab == "memory"
+                                || serde_json::from_value::<crate::Bank>(tab.clone()).is_ok())
                     })
             });
         }

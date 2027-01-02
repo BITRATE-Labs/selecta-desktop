@@ -15,6 +15,7 @@ import {
   issue,
   letter,
   mayUse,
+  type Deck,
   type Side,
   type Song,
   type Snapshot,
@@ -243,8 +244,17 @@ function Align({
     </>
   );
 }
-function MemoryButton({ i, s, disabled }: Props) {
-  const d = s.view.board.decks[i];
+export function MemoryButton({
+  i,
+  d,
+  disabled,
+  id = "memory-add" + i,
+}: {
+  i: Side;
+  d: Pick<Deck, "id" | "rev">;
+  disabled: boolean;
+  id?: string;
+}) {
   const [saved, confirm] = useState(0);
   useLayoutEffect(() => {
     if (!saved) return;
@@ -261,7 +271,7 @@ function MemoryButton({ i, s, disabled }: Props) {
       type="button"
       disabled={disabled}
       className={"memoryAdd" + (saved ? " saved" : "")}
-      data-id={"memory-add" + i}
+      data-id={id}
       data-midi={"abcdefgh"[i] + ".memory"}
       aria-label={"Save memory cue on deck " + letter(i)}
       data-hint="Save memory cue"
@@ -292,7 +302,7 @@ export function MarkJumps(props: Props) {
       role="group"
       aria-label={"Markers and loop on deck " + letter(i)}
     >
-      <MemoryButton key={d.id + "/" + d.rev} {...props} />
+      <MemoryButton key={d.id + "/" + d.rev} i={i} d={d} disabled={disabled} />
       {[false, true].map((forward) => {
         const action = phrases
           ? forward

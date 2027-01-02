@@ -4,6 +4,7 @@ import { useJumpHints } from "./navigation-hints";
 import {
   useContext,
   type CSSProperties,
+  type ReactNode,
   useEffect,
   useRef,
   useState,
@@ -19,22 +20,28 @@ import {
   mayAsk,
   mayUse,
 } from "./api";
-import {
-  padPayload,
-  standardJumps,
-  alternateJumps,
-  type PadBank,
-} from "./music";
+import { padPayload, standardJumps, alternateJumps } from "./music";
 import { Icon } from "./icons";
 import { OpenSampler } from "./sample-editor";
 import { Pop } from "./widgets";
 
-import { moreBanks, padNames, visibleBanks } from "./pad-banks";
+import {
+  callMemory,
+  MemoryKeys,
+  MemoryPage,
+  showMemory,
+  useMemoryList,
+  useMemoryPage,
+  useMemoryTab,
+} from "./memory-pads";
+import { moreBanks, padNames, visibleBanks, type PadTab } from "./pad-banks";
+import { movePad } from "./pad-keys";
 import { PadTabsEditor, usePadTabs } from "./pad-tabs";
 
-const labels: Record<PadBank, string[]> = {
+const labels: Record<PadTab, string[]> = {
   jump: ["Jump", "Jump", "Jmp", "J"],
   hot: ["Hot Cue", "Hot", "Hot", "H"],
+  memory: ["Memory", "Mem", "Me", "M"],
   loop: ["Loop", "Loop", "Lp", "L"],
   sampler: ["Sampler", "Smpl", "Sm", "S"],
   fx: ["Pad FX 1", "FX 1", "F1", "1"],
@@ -51,15 +58,19 @@ function BankModes({
   noPads,
   locked,
   config,
+  choose,
+  memoryPage,
 }: {
-  tabs: readonly PadBank[];
-  visible: readonly PadBank[];
+  tabs: readonly PadTab[];
+  visible: readonly PadTab[];
   i: Side;
-  bank: PadBank;
+  bank: PadTab;
   page: number;
   noPads: boolean;
   locked: boolean;
   config: () => void;
+  choose: (tab: PadTab, page?: number) => void;
+  memoryPage: ReactNode;
 }) {
   const [editing, edit] = useState(false);
   const sampler = bank === "sampler";
@@ -71,13 +82,13 @@ function BankModes({
           className="bankTab"
           data-bank={k}
           type="button"
-          data-midi={"abcdefgh"[i] + ".bank" + k}
+          data-midi={k === "memory" ? undefined : "abcdefgh"[i] + ".bank" + k}
           data-id={"mode-" + i + "-" + k}
           disabled={noPads}
           aria-pressed={bank === k}
           aria-label={padNames[k] + " pads on deck " + letter(i)}
           data-hint={padNames[k] + (k === "loop" ? " · lengths in beats" : "")}
-          onClick={() => issue("bank", { side: i, bank: k })}
+          onClick={() => choose(k)}
         >
           {labels[k].map((name, n) => (
             <span key={n}>{name}</span>
@@ -94,7 +105,7 @@ function BankModes({
           onChange={(e) => {
             const mode = e.target.value;
             if (mode === "customize") edit(true);
-            else if (mode) issue("bank", { side: i, bank: mode, page: 0 });
+            else if (mode) choose(mode as PadTab, 0);
           }}
         >
           <option value="" disabled hidden>
@@ -109,24 +120,26 @@ function BankModes({
         </select>
       </label>
       {editing && <PadTabsEditor close={() => edit(false)} />}
-      <button
-        className="padPage"
-        data-midi={"abcdefgh"[i] + ".pageflip"}
-        data-id={"page-" + i}
-        disabled={noPads}
-        aria-label={
-          "Deck " +
-          letter(i) +
-          " pad page " +
-          (page + 1) +
-          ", switch to page " +
-          (2 - page)
-        }
-        data-hint={"Pad page " + (page + 1) + " of 2 · switch page"}
-        onClick={() => issue("bank", { side: i, bank, page: 1 - page })}
-      >
-        {page + 1}
-      </button>
+      {memoryPage || (
+        <button
+          className="padPage"
+          data-midi={"abcdefgh"[i] + ".pageflip"}
+          data-id={"page-" + i}
+          disabled={noPads}
+          aria-label={
+            "Deck " +
+            letter(i) +
+            " pad page " +
+            (page + 1) +
+            ", switch to page " +
+            (2 - page)
+          }
+          data-hint={"Pad page " + (page + 1) + " of 2 · switch page"}
+          onClick={() => issue("bank", { side: i, bank, page: 1 - page })}
+        >
+          {page + 1}
+        </button>
+      )}
       <button
         className="bankOptions"
         data-id={"pad-options-" + i}
@@ -175,13 +188,29 @@ export function PerformancePads({
     page = s.pads.pages[i],
     flash = s.pads.flash[i];
   const tabs = usePadTabs();
-  const visible = visibleBanks(tabs, bank);
+  const memory = useMemoryTab(i);
+  const tab = memory ? "memory" : bank;
+  const visible = visibleBanks(tabs, tab);
+  const list = useMemoryList(song, d);
+  const { host, ...turning } = useMemoryPage(list.cues.length, list.reached);
+  // The controller, a key or another tab chose a mode. Show it.
+  const mode = useRef(bank + page);
+  useEffect(() => {
+    if (mode.current === bank + page) return;
+    mode.current = bank + page;
+    showMemory(i, false);
+  }, [bank, page, i]);
+  function choose(next: PadTab, page?: number) {
+    if (next === "memory") return showMemory(i, true);
+    if (next === bank) showMemory(i, false);
+    void issue("bank", { side: i, bank: next, page });
+  }
   const shifted = !!s.pads.shift[i] && !s.review;
   const locked = !mayUse(d, s);
   // A listener's press on a pad first asks to join.
   const noPads = locked && !mayAsk(d, s);
   const padProps = useHotPads(i, song, d.rev, locked || !!s.review);
-  useJumpHints(i, bank === "jump" && !noPads, jumps, shifted);
+  useJumpHints(i, tab === "jump" && !noPads, jumps, shifted);
   const [hit, light] = useState(0);
   useEffect(() => {
     if (!flash) return;
@@ -202,9 +231,9 @@ export function PerformancePads({
     });
   const sampler = bank === "sampler";
   const config =
-    bank === "jump"
+    tab === "jump"
       ? () => settings(page)
-      : sampler
+      : tab === "sampler"
         ? () => open(page * 8)
         : cues;
   const momentary = bank === "fx" || bank === "fx2" || bank === "keyboard";
@@ -228,9 +257,10 @@ export function PerformancePads({
   }, [bank, page, i, d.id, d.rev, locked]);
   return (
     <div
+      ref={host}
       data-pointer-group="pads"
       style={{ "--pad-count": visible.length } as CSSProperties}
-      className={"bank " + bank + (shifted ? " shifted" : "")}
+      className={"bank " + tab + (shifted && !memory ? " shifted" : "")}
       onContextMenu={(e) => {
         e.stopPropagation();
         e.preventDefault();
@@ -241,129 +271,123 @@ export function PerformancePads({
         tabs={tabs}
         visible={visible}
         i={i}
-        bank={bank}
+        bank={tab}
         page={page}
         noPads={noPads}
         locked={locked}
         config={config}
+        choose={choose}
+        memoryPage={memory && <MemoryPage i={i} {...turning} />}
       />
-      <div data-pointer-group="pad-keys" className="bankKeys">
-        {jumps.map((value, index) => {
-          const n = index + page * 8;
-          const { assigned, hot, selected, short, hint } = padFace(
-            s,
-            i,
-            song,
-            value,
-            index,
-            shifted,
-          );
-          const art = hot?.look;
-          const pad = padProps(hot);
-          const press = (shift = false) => {
-            if (canPress() && !releases.current.has(index)) {
-              if (sampler && !assigned) {
-                if (!shift && !shifted && !locked) open(n);
-                return;
-              }
-              const payload = padPayload(i, d, bank, index, page);
-              issue("pad", { ...payload, shift: shift || shifted });
-              if (momentary)
-                releases.current.set(index, () => {
-                  issue("pad", { ...payload, down: false });
-                });
-            }
-          };
-          return (
-            <button
-              key={index}
-              type="button"
-              data-midi={"abcdefgh"[i] + ".padhold" + (index + 1)}
-              data-id={"pad-" + i + "-" + index}
-              disabled={!canPress()}
-              onContextMenu={
-                sampler && !locked
-                  ? (e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      open(n);
-                    }
-                  : pad.onContextMenu
-              }
-              aria-pressed={selected}
-              onBlur={() => release(index)}
-              onKeyUp={(e) => {
-                if (momentary && (e.key === " " || e.key === "Enter")) {
-                  e.preventDefault();
-                  release(index);
-                }
-              }}
-              aria-label={
-                "Deck " + letter(i) + " · pad " + (index + 1) + " · " + hint
-              }
-              data-hint={hint}
-              style={pad.style}
-              onKeyDown={(e) => {
-                const delta: Record<string, number> = {
-                  ArrowUp: -4,
-                  ArrowDown: 4,
-                  ArrowLeft: -1,
-                  ArrowRight: 1,
-                };
-                if (e.repeat && (e.key === "Enter" || e.key === " ")) {
-                  e.preventDefault();
+      {memory ? (
+        <MemoryKeys
+          i={i}
+          d={d}
+          song={song}
+          {...list}
+          page={turning.page}
+          locked={locked || !!s.review || !d.length}
+          call={(m) => void callMemory(s, i, song, m)}
+        />
+      ) : (
+        <div data-pointer-group="pad-keys" className="bankKeys">
+          {jumps.map((value, index) => {
+            const n = index + page * 8;
+            const { assigned, hot, selected, short, hint } = padFace(
+              s,
+              i,
+              song,
+              value,
+              index,
+              shifted,
+            );
+            const art = hot?.look;
+            const pad = padProps(hot);
+            const press = (shift = false) => {
+              if (canPress() && !releases.current.has(index)) {
+                if (sampler && !assigned) {
+                  if (!shift && !shifted && !locked) open(n);
                   return;
                 }
-                if (momentary && (e.key === "Enter" || e.key === " ")) {
-                  e.preventDefault();
-                  press();
-                  return;
+                const payload = padPayload(i, d, bank, index, page);
+                issue("pad", { ...payload, shift: shift || shifted });
+                if (momentary)
+                  releases.current.set(index, () => {
+                    issue("pad", { ...payload, down: false });
+                  });
+              }
+            };
+            return (
+              <button
+                key={index}
+                type="button"
+                data-midi={"abcdefgh"[i] + ".padhold" + (index + 1)}
+                data-id={"pad-" + i + "-" + index}
+                disabled={!canPress()}
+                onContextMenu={
+                  sampler && !locked
+                    ? (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        open(n);
+                      }
+                    : pad.onContextMenu
                 }
-                if (!(e.key in delta)) return;
-                e.stopPropagation();
-                e.preventDefault();
-                const next = index + delta[e.key];
-                if (
-                  next < 0 ||
-                  next >= 8 ||
-                  (Math.abs(delta[e.key]) === 1 &&
-                    Math.floor(next / 4) !== Math.floor(index / 4))
-                )
-                  return;
-                const pads =
-                  e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
-                    "button",
-                  );
-                pads?.[next]?.focus();
-              }}
-              className={[
-                selected || hot ? "assigned" : "",
-                sampler && assigned ? "customHit" : "",
-                hit === index + 1 ? "hit" : "",
-              ].join(" ")}
-              onPointerDown={(e) => {
-                if (e.button === 0 && e.isPrimary) {
-                  if (momentary) e.currentTarget.setPointerCapture(e.pointerId);
-                  press(e.shiftKey);
+                aria-pressed={selected}
+                onBlur={() => release(index)}
+                onKeyUp={(e) => {
+                  if (momentary && (e.key === " " || e.key === "Enter")) {
+                    e.preventDefault();
+                    release(index);
+                  }
+                }}
+                aria-label={
+                  "Deck " + letter(i) + " · pad " + (index + 1) + " · " + hint
                 }
-              }}
-              onPointerUp={() => release(index)}
-              onPointerCancel={() => release(index)}
-              onLostPointerCapture={() => release(index)}
-              onClick={(e) => {
-                if (!e.detail) {
-                  press(e.shiftKey);
-                  if (momentary) release(index);
-                }
-              }}
-            >
-              {bank === "hot" && <small>{n + 1}</small>}
-              {art && <Icon name={art.icon} size={13} />}
-              {short === "+" ? <Icon name="plus" /> : <span>{short}</span>}
-            </button>
-          );
-        })}
-      </div>
+                data-hint={hint}
+                style={pad.style}
+                onKeyDown={(e) => {
+                  if (e.repeat && (e.key === "Enter" || e.key === " ")) {
+                    e.preventDefault();
+                    return;
+                  }
+                  if (momentary && (e.key === "Enter" || e.key === " ")) {
+                    e.preventDefault();
+                    press();
+                    return;
+                  }
+                  movePad(e, index);
+                }}
+                className={[
+                  selected || hot ? "assigned" : "",
+                  sampler && assigned ? "customHit" : "",
+                  hit === index + 1 ? "hit" : "",
+                ].join(" ")}
+                onPointerDown={(e) => {
+                  if (e.button === 0 && e.isPrimary) {
+                    if (momentary)
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    press(e.shiftKey);
+                  }
+                }}
+                onPointerUp={() => release(index)}
+                onPointerCancel={() => release(index)}
+                onLostPointerCapture={() => release(index)}
+                onClick={(e) => {
+                  if (!e.detail) {
+                    press(e.shiftKey);
+                    if (momentary) release(index);
+                  }
+                }}
+              >
+                {bank === "hot" && <small>{n + 1}</small>}
+                {art && <Icon name={art.icon} size={13} />}
+                {short === "+" ? <Icon name="plus" /> : <span>{short}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

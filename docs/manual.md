@@ -119,11 +119,17 @@ In **Layout → Waves**, set **Waveform position** to **Below decks** to move th
 
 **Deck number** keeps decks in their usual places when you change controller assignments. **Follow controller** orders the assigned decks first. **Custom** lets you swap any two positions. You can give the waveform lanes and mixer channels separate orders. Your choices are saved per view. See [Assigning controller sides to decks](Controller-routing.md).
 
+## After a crash or a restart
+
+Open Selecta again within 30 minutes and the same tracks are back on the decks, stopped where they were, with their tempo, key lock, EQ, trim and faders. This also works after an update, after a restart of the PC and after closing the window by mistake. The window opens where it was. A loop, a cue in the headphones and pad effects are not kept.
+
+A room you were in goes on without you. Use its invite to join again.
+
 ## Keep Selecta in the tray
 
-With **Settings → General → Keep in the tray when I close** on, closing the window leaves an icon in the Windows tray. Sound and microphone, controllers, rooms, OBS audio and visuals, and agent control turn off until you open Selecta again. A recording stops and is saved, and loaded decks are cleared. Other apps can use your audio devices and controllers.
+With **Settings → General → Keep in the tray when I close** on, closing the window leaves an icon in the Windows tray. Sound and microphone, controllers, rooms, OBS audio and visuals, and agent control turn off until you open Selecta again. A recording stops and is saved. Other apps can use your audio devices and controllers.
 
-Click the icon, use the Start menu or follow a room link to open Selecta. Right-click the icon to quit. **Don't show this again** skips the question only when nothing is active. Selecta still asks if a deck is playing, a recording you started is running, a microphone or line input is on, somebody else is in your room or OBS output is on, and asks again if one of these starts while the question is open. Turn **Ask before closing to the tray** back on in **General** to see it every time. **Start in the tray with Windows** opens only the tray icon, without sound. Your library is not available to your other computers from the tray. A waiting update installs the next time you open the window. Quit Selecta from the tray before running Setup, uninstalling or changing playlists with SelectaTool.
+Click the icon, use the Start menu or follow a room link to open Selecta. If its window is already open, that window comes to the front. Right-click the icon to quit. **Don't show this again** skips the question only when nothing is active. Selecta still asks if a deck is playing, a recording you started is running, a microphone or line input is on, somebody else is in your room or OBS output is on, and asks again if one of these starts while the question is open. Turn **Ask before closing to the tray** back on in **General** to see it every time. **Start in the tray with Windows** opens only the tray icon, without sound. Your library is not available to your other computers from the tray. A waiting update installs the next time you open the window. Quit Selecta from the tray before running Setup, uninstalling or changing playlists with SelectaTool.
 
 ## Try a new pairing
 
@@ -282,10 +288,10 @@ What comes over from each app:
 | Stars                                      | Yes                                           | Serato 4 and 5 only         | Yes                                  |
 | Play count and date added                  | Yes                                           | Yes                         | Yes                                  |
 | Last played                                | No                                            | No                          | Yes                                  |
-| Song color                                 | No                                            | Yes                         | Yes, saved user color                |
+| Song color                                 | Yes                                           | Yes                         | Yes, saved user color                |
 | Hot cues                                   | Pads 1–8                                      | Pads 1–8                    | Pads 1–16                            |
 | Cue names                                  | Yes                                           | Yes                         | Yes                                  |
-| Cue colors                                 | No                                            | The nearest of eight        | Yes, saved colors                    |
+| Cue colors                                 | Yes                                           | The nearest of eight        | Yes, saved colors                    |
 | Memory cues                                | Yes                                           | Serato has none             | Yes                                  |
 | Saved loops                                | Yes                                           | Yes                         | Yes                                  |
 | Beat grid                                  | One steady tempo                              | One steady tempo            | One steady tempo                     |
@@ -335,9 +341,11 @@ Your playlists and notes stay on the desktop. Private tracks cannot be downloade
 
 ### Beat jump and performance pads
 
-The four tabs stay in place when you pick another mode from **…**. That mode gets a temporary tab until you switch away. Choose **… → Customize tabs…** to pick the tabs you want on every deck and put them in order.
+The five tabs stay in place when you pick another mode from **…**. That mode gets a temporary tab until you switch away. Choose **… → Customize tabs…** to pick the tabs you want on every deck and put them in order.
 
 **Beat jump** starts with −1, +1, −4 and +4 beats across the top. The bottom row uses 16 and 64 beats. Change any slot with the settings icon in the pad bank. On the keyboard, tab into the bank and use the arrows to move between pads. Press Enter or Space to play the selected pad. **Hot cue** stores a position on an empty pad. Press a filled pad to play from the saved point. Hold **Shift** to recall it without starting a paused deck. **Loop** uses the length printed on the pad. Beat jump and loop keep a paused deck paused. The page number switches between two sets of eight. Open **…** for Pad FX, Keyboard and Key Shift. Holding Keyboard can preview a paused track. Choose **Sampler** to play the 16 built-in hits or [cut your own](Library-and-pads.md#cut-a-sample) from a file or a deck. The [pad table](DDJ-FLX10.md#eight-pads-and-two-pages) covers every mode.
+
+**Memory** lists the track's memory cues and saved loops in time order, seven to a page, each with its sign, color and name or time. The page number turns the page, and the page follows the deck. The last cue the deck reached is filled and the next one has a border in its color. Click a cue to go there. A playing deck pauses at the cue and waits for **Play**, as in Rekordbox. To keep playing, use the arrows by the waveform or a hot cue. The flag in the last corner saves a memory cue on the nearest beat. Point at a cue and press **×** to remove it, or right-click it to edit it. Memory is only a tab on screen. The pads of a controller keep their mode, and choosing a mode there brings its tab back.
 
 ## Keyboard and mixer
 

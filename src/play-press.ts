@@ -104,8 +104,9 @@ export function pressPlay(s: Snapshot, i: Side, quantize: boolean) {
     d.playing || playing
       ? act(i, d, playing ? "play" : "pause", 0, quantize)
       : issue("stop_all", { decks: [[i, d.id, d.rev]], sampler: false });
-  if (!d.length || d.id === blank || s.review) return;
-  follow(s, i, begin(s, i, playing, quantize), done);
+  if (d.length && d.id !== blank && !s.review)
+    follow(s, i, begin(s, i, playing, quantize), done);
+  return done;
 }
 function follow(s: Snapshot, i: Side, press: Press, done: Promise<unknown>) {
   void done.then((taken) => {
