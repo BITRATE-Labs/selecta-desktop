@@ -154,21 +154,18 @@ fn input(w: &WebviewWindow, method: &'static str, event: serde_json::Value) {
 }
 /// Left of the middle, which a small memory pad gives to its Remove button.
 fn right_click(w: &WebviewWindow, q: &str) {
-    until(
-        w,
-        q,
-        &format!("!!document.querySelector('{q}:enabled, {q}:not(button)')"),
+    let free = format!(
+        "!!(window.spot = (() => {{
+           const e = document.querySelector('{q}');
+           if (!e || e.disabled) return;
+           e.scrollIntoView({{ block: 'nearest' }});
+           const r = e.getBoundingClientRect();
+           const at = [r.x + r.width / 4, r.y + r.height / 2];
+           return e.contains(document.elementFromPoint(...at)) && at }})())"
     );
-    let at = read(
-        w,
-        &format!(
-            "(() => {{ const e = document.querySelector('{q}');
-               e.scrollIntoView({{ block: 'nearest' }});
-               const r = e.getBoundingClientRect();
-               return [r.x + r.width / 4, r.y + r.height / 2] }})()"
-        ),
-    );
-    let (x, y): (f64, f64) = serde_json::from_str(&at.unwrap()).unwrap();
+    until(w, q, &free);
+    let at = read(w, "spot").unwrap();
+    let (x, y): (f64, f64) = serde_json::from_str(&at).unwrap();
     for (kind, buttons) in [("mousePressed", 2), ("mouseReleased", 0)] {
         input(
             w,
@@ -388,7 +385,8 @@ fn exercise(w: &WebviewWindow) {
                 .unwrap();
             moving(handle, true);
             answers(w, action);
-            keys(handle, &[VK_RIGHT, VK_RIGHT, VK_RIGHT, last]);
+            // The left edge, inwards: a small screen leaves no room to grow.
+            keys(handle, &[VK_LEFT, VK_RIGHT, VK_RIGHT, last]);
             moving(handle, false);
             assert_eq!(
                 place() != before,
