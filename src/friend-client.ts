@@ -278,6 +278,10 @@ export function useFriendLibrary(lib: Library, live: boolean) {
   const value = useSyncExternalStore(subscribe, () => state.value);
   const paused = useSyncExternalStore(subscribe, () => state.paused);
   const shelf = useSyncExternalStore(subscribe, () => state.shelf);
+  // An equal answer starts no check, but this computer still has to look.
+  const hour = useSyncExternalStore(subscribe, () =>
+    Math.floor(Date.now() / 3600_000),
+  );
   const latest = useRef(lib);
   useLayoutEffect(() => {
     latest.current = lib;
@@ -319,7 +323,7 @@ export function useFriendLibrary(lib: Library, live: boolean) {
       stop.abort();
       clearTimeout(timer);
     };
-  }, [session, value, layout, paused, shelf]);
+  }, [session, value, layout, paused, shelf, hour]);
   const getMissing = useMemo(
     () => () => missingTracks({ ...latest.current, catalog: layout.catalog }),
     [layout],

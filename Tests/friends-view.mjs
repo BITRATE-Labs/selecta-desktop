@@ -186,6 +186,13 @@ try {
   await until(`!${one("friend-notice")}`);
   await start("friends=1");
   await until("asked.some(r=>r.op==='friend_here')");
+  // With nothing to say it still tells that it looked, now and hours later.
+  const looked = "asked.filter(r=>r.op==='friend_vault_tracks').length";
+  await until(looked + "===1");
+  await e(
+    "{const now=Date.now;Date.now=()=>now()+7*3600e3;document.dispatchEvent(new Event('visibilitychange'))}",
+  );
+  await until(looked + "===2");
   await new Promise((done) => globalThis.setTimeout(done, 600));
   assert.equal(await e(one("friend-notice")), null);
 
