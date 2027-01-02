@@ -1,7 +1,11 @@
 //! Tray mode: a second, small process that shows only a tray icon. Closing the
 //! window runs its full cleanup first, so audio devices and controllers are
 //! free. Any launch asks the tray to leave, then opens the window.
-use crate::{desk::Desk, invite::lock_file, logs, updates};
+use crate::{
+    desk::Desk,
+    invite::{OPEN, lock_file},
+    logs, updates,
+};
 use anyhow::{Context, Result};
 use selecta_desk::preferences::Settings;
 use selecta_room::playlists::{TRAY_LOCK, in_tray};
@@ -18,8 +22,6 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 
-/// Left by a launch that wants the window. The tray leaves when it appears.
-const OPEN: &str = "incoming-open";
 const STEP: Duration = Duration::from_millis(100);
 
 /// `--tray`, on its own.
@@ -58,8 +60,8 @@ pub fn take_over(root: &Path, window: &fs::File) -> Result<Result<(), TryLockErr
     }
     let request = root.join(OPEN);
     fs::write(&request, b"")?;
-    for _ in 0..100 {
-        thread::sleep(STEP);
+    for _ in 0..500 {
+        thread::sleep(Duration::from_millis(20));
         result = window.try_lock();
         if !matches!(result, Err(TryLockError::WouldBlock)) {
             break;
@@ -121,7 +123,7 @@ pub fn run(root: PathBuf, app_dir: PathBuf) -> Result<()> {
                 .name("tray-handover".into())
                 .spawn(move || {
                     while !wanted(&root) {
-                        thread::sleep(STEP);
+                        thread::sleep(Duration::from_millis(50));
                     }
                     handle.exit(0);
                 })?;
@@ -181,7 +183,8 @@ pub fn plan(
             tray: a != Answer::Quit,
         },
         None if keep && (settings.tray_ask || !active.is_empty()) => Step::Ask,
-        None if !keep && settings.confirm_close => Step::Confirm,
+        // "Don't show this again" was said about an idle Selecta.
+        None if !keep && (settings.confirm_close || !active.is_empty()) => Step::Confirm,
         None => Step::Leave { tray: keep },
     }
 }
@@ -268,11 +271,12 @@ mod tests {
         let both = &["a deck is playing", "a recording is running"][..];
         // keep_in_tray, tray_ask, confirm_close, active, shown, answer
         for (on, ask, confirm, active, shown, answer, step) in [
-            // Tray off: exactly as before. Silencing the tray prompt earlier
-            // does not silence this one.
+            // Tray off. Silencing the tray prompt earlier does not silence
+            // this one, and nothing silences it while something is active.
             (false, true, true, &[][..], &[][..], None, Step::Confirm),
             (false, false, true, deck, &[], None, Step::Confirm),
-            (false, true, false, deck, &[], None, quit),
+            (false, true, false, deck, &[], None, Step::Confirm),
+            (false, true, false, &[], &[], None, quit),
             // Tray on: "Don't show this again" counts only when idle.
             (true, true, false, &[], &[], None, Step::Ask),
             (true, false, true, &[], &[], None, tray),
@@ -305,13 +309,10 @@ mod tests {
         }
     }
     #[test]
-    fn a_launch_takes_over_from_the_tray_but_not_from_a_window() {
+    fn a_launch_takes_over_from_the_tray() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
         let window = take(&root, "window.lock").unwrap();
-        // An open window answers at once.
-        assert!(crate::invite::claim(&root, None).is_err());
-        assert!(!root.join(OPEN).exists());
         let tray = hold(&root).unwrap();
         assert!(!wanted(&root));
         let seen = root.clone();

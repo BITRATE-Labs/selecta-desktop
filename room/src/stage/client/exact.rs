@@ -59,7 +59,7 @@ pub(super) struct Replay {
     pub clips: Clips,
     /// Tracks a page still downloads. It starts when it has them.
     missing: Vec<Key>,
-    /// A desktop already has the entire preroll. Only the exact replay
+    /// A desktop plays on what is around each playhead. Only the exact replay
     /// waits for earlier audio, and only for pages the room actually used.
     backfill: media::Backfill,
     since: f64,
@@ -90,9 +90,16 @@ impl Client {
             .keep()
             .and_then(|mix| resume(mix, &history, t))
             .unwrap_or_else(|| rejoin::Warm::new(history.clone(), t));
-        if t <= exact.mix.frame + rejoin::SETTLE {
+        if backfill.is_empty() && t <= exact.mix.frame + rejoin::SETTLE {
             return Ok(exact);
         }
+        // While earlier audio is on its way, only what is around each
+        // playhead is sure to be here.
+        let preroll = if backfill.is_empty() {
+            rejoin::SETTLE
+        } else {
+            PAGE as u64
+        };
         self.replay = Some(Replay {
             pair,
             first: Some(Box::new(exact)),
@@ -105,7 +112,7 @@ impl Client {
             since: self.now(),
         });
         let mut w = rejoin::Warm::new(history, t);
-        w.skip(rejoin::SETTLE, &self.clips)?;
+        w.skip(preroll, &self.clips)?;
         Ok(w)
     }
     /// Start once, when both the live mix and every older page are ready.
@@ -267,10 +274,16 @@ impl Client {
         Ok(())
     }
     /// The exact mix this computer had when it lost the room.
-    fn keep(&self) -> Option<Box<Mixer>> {
+    fn keep(&mut self) -> Option<Box<Mixer>> {
         // The clock has stopped. Keep showing the decks while the old
         // mixer catches up, but allocate its replacement outside the lock.
+        let kept = self.kept.take();
         self.live.lock().exact.take()?;
+        // The device may have played on past what the room confirmed.
+        if let Some(mut sure) = kept {
+            sure.clear_queue();
+            return Some(sure);
+        }
         let mut mix = Box::<Mixer>::default();
         {
             let mut l = self.live.lock();
@@ -298,7 +311,11 @@ impl Client {
         r.voice.drain(..).for_each(|s| w.mix.hear(s));
         r.clips
             .extend(self.clips.iter().map(|(k, c)| (*k, c.clone())));
-        w.target = self.live.lock().mix.frame;
+        // What was played past the last confirmed frame is only a guess.
+        w.target = match self.ahead.frame() {
+            Some(at) => at,
+            None => self.live.lock().mix.frame,
+        };
         if self.polled {
             let clips = &r.clips;
             r.missing
@@ -321,7 +338,9 @@ impl Client {
             return Ok(());
         }
         w.step(u64::MAX, &r.clips)?;
-        let settled = {
+        let settled = if self.ahead.frame().is_some() {
+            self.ahead.become_exact(w.mix)?
+        } else {
             // What the device played during that step, and no more.
             let mut l = self.live.lock();
             l.at_boundary();
