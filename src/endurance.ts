@@ -126,11 +126,6 @@ export async function endurance(
   notes.bars = endBar;
   notes.role = role;
   notes.onBeat = onBeat;
-  if (onBeat) {
-    await click("viewPrefs");
-    await click("pref-quantize");
-    await click("doneView");
-  }
   const snapButton = async (i: Side, on: boolean) => {
     const id = "quant" + i;
     const lit = () =>
@@ -161,7 +156,7 @@ export async function endurance(
         d.pos === d.marks.cue
       );
     });
-    if (onBeat && (n !== 0 || i !== 0)) await snapButton(i, true);
+    await snapButton(i, onBeat && (n !== 0 || i !== 0));
   };
   for (const i of sides) if (owns(i)) await load(i, 0);
   await until("four originals ready", (s) =>
@@ -249,7 +244,7 @@ export async function endurance(
       // Use the same optional button as the short double. Press within
       // the preceding beat from this window's own displayed clock.
       const ahead = before
-        ? 215 + (split ? s.room.lead_ms / 2 + s.room.rtt_ms / 2 : 0)
+        ? 60 + (split ? s.room.lead_ms / 2 + s.room.rtt_ms / 2 : 0)
         : 0;
       const left = (t - s.record[0]) / 48;
       const ms = left - ahead;

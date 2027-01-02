@@ -106,6 +106,8 @@ struct Numbers {
     /// What the meter shows: sound load now and its recent worst, in percent.
     meter: [u16; 2],
     playing: usize,
+    /// The Stage page is open somewhere.
+    stage: bool,
     beat: audio::Beat,
     online: bool,
     /// Nobody else is in the room.
@@ -250,7 +252,9 @@ impl Memories {
                     SoundClose => !on(SoundDrop),
                     // Already the cause of a worse line, or beside the point.
                     PowerSaver => !sound && !on(RoomBehind) && !on(Battery) && !on(Window),
-                    Window => !sound,
+                    // Only while there is something to do about it. The log and
+                    // the list of earlier warnings keep the rest.
+                    Window => !sound && (cause.is_some() || n.stage),
                     _ => true,
                 }
         };
@@ -570,6 +574,7 @@ impl Desk {
             total_mb: memory.map(|m| m[1] >> 20),
             own_mb: own_memory().map(|b| b >> 20),
             power: power(),
+            stage: self.stage.lock().as_ref().is_some_and(|s| s.clients() > 0),
             ..Default::default()
         };
         let recorder = {

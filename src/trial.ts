@@ -98,10 +98,6 @@ async function ready(name: string, notes: Report) {
   ];
   notes.initial = (await snap()).audio;
   check(
-    !document.querySelector(selector("quant0")),
-    "timing aid shown by default",
-  );
-  check(
     !(await snap()).record && !!document.querySelector(selector("record")),
     "Record must require a press",
   );

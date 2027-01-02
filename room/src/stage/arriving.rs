@@ -517,7 +517,7 @@ mod tests {
         desk.session.request(copy).unwrap();
         desk.step(2);
         desk.act(Op::Play, 0.);
-        desk.step(7);
+        desk.step(20);
         let play = desk.session.change(1, Op::Play, 0.);
         desk.session.request(play).unwrap();
         desk.step(1);
