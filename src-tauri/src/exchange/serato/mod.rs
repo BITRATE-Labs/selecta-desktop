@@ -487,6 +487,9 @@ fn browse_all(
             Err(error) => {
                 linked.missing += 1;
                 item.issue = error.to_string();
+                if super::streaming(&raw) {
+                    item.fields.insert("Kind".into(), "Streaming".into());
+                }
                 if super::leftovers::named(&raw) {
                     let raw = raw.replace('/', std::path::MAIN_SEPARATOR_STR);
                     let path = drive.map_or(PathBuf::from(&raw), |d| d.join(&raw));

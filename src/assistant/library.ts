@@ -46,6 +46,7 @@ export const playable = (s: Song) =>
   !!s.path &&
   !s.unavailable &&
   !s.vaultEntry &&
+  !s.friendPlay &&
   !providerReference(s.id) &&
   !s.remote &&
   s.away == null;
@@ -61,7 +62,6 @@ function lockedRow(s: Song) {
 }
 function guestRow(s: Song) {
   return !!(
-    s.friendPlay ||
     s.remote ||
     s.away != null ||
     s.room_row ||

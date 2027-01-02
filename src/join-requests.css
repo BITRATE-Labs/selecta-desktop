@@ -56,7 +56,7 @@
   width: min(520px, calc(100vw - 320px));
   max-height: none;
   transform: translateX(-50%);
-  display: flex;
+  display: var(--join-bar, flex);
   flex-direction: row-reverse;
   border-top: 0;
   border-radius: 0 0 8px 8px;
@@ -75,9 +75,8 @@
   flex: none;
   white-space: nowrap;
 }
-body:has(.workspaceBody > .crate:not(.away)):not(:has(main.mapping))
-  .joinRequests[data-bar] {
-  display: none;
+body:has(.workspaceBody > .crate:not(.away)):not(:has(main.mapping)) {
+  --join-bar: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .joinRequests {

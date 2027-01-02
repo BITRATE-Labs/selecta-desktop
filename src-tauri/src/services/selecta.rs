@@ -1,6 +1,7 @@
 //! One member's connection to the Selecta website: the browser sign-in, the
 //! key it leaves behind and every request made with it.
 use super::*;
+pub mod borrowed;
 mod group;
 mod keep;
 mod social;
@@ -122,6 +123,7 @@ impl std::fmt::Display for Refusal {
             // Follows the folder's name.
             (400, Some("folderShared")) => "stop sharing it on trackselecta.com, then try again.",
             (400, Some("cannotFriendYourself")) => "That’s your own friend link.",
+            (400, Some("tooManyRequests")) => "Too many requests. Try again later.",
             (409, _) => "This changed on Selecta. Refresh to review it.",
             (413, _) => "This is too large to send to Selecta.",
             (429 | 500.., _) => "Selecta is busy. Try again in a moment.",

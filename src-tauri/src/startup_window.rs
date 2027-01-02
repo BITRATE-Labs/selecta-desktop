@@ -1,9 +1,12 @@
 //! Construct the main window and attach native input before showing a rehearsal.
-use crate::Desk;
+use crate::{Desk, placement};
 #[cfg(windows)]
 use crate::{caption, desk, explorer};
-use std::{path::PathBuf, sync::Arc};
-use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub(super) fn display_trial(qa: &str) -> bool {
     matches!(
@@ -26,22 +29,25 @@ pub(super) fn display_trial(qa: &str) -> bool {
     )
 }
 
-fn open_setup(qa: &str, desk: &Desk) -> bool {
-    (qa.is_empty() || qa == "profiles-one") && crate::profiles::has_seed(&desk.root)
+fn open_setup(qa: &str, root: &Path) -> bool {
+    (qa.is_empty() || qa == "profiles-one") && crate::profiles::has_seed(root)
+}
+
+fn sizes(qa: &str) -> (bool, bool) {
+    (qa == "small", display_trial(qa) || qa == "look")
 }
 
 pub(super) fn open(
     app: &tauri::App,
     data: PathBuf,
+    root: &Path,
+    qa: &str,
     initial: Option<crate::invite::Activation>,
 ) -> tauri::Result<WebviewWindow> {
-    let desk = app.state::<Arc<Desk>>();
-    let qa = desk.qa.as_str();
     let trial = !qa.is_empty();
     let file_lab = qa == "drops-one";
     let scrub_lab = qa == "replay-one";
-    let small = qa == "small";
-    let resize_lab = display_trial(qa) || qa == "look";
+    let (small, resize_lab) = sizes(qa);
     #[cfg(windows)]
     if trial {
         caption::refuse_focus();
@@ -53,7 +59,7 @@ pub(super) fn open(
         .general_autofill_enabled(false);
     #[cfg(windows)]
     let frame = frame.initialization_script(explorer::script(app));
-    let frame = if open_setup(qa, desk.inner()) {
+    let frame = if open_setup(qa, root) {
         frame.initialization_script(
             "if(window === window.top) window.__SELECTA_WINDOW_SETUP__ = true",
         )
@@ -68,14 +74,24 @@ pub(super) fn open(
     } else {
         frame
     };
+    let block = format!("{}({file_lab},{scrub_lab});", include_str!("lab-input.js"));
+    // Nobody else's input is there, and the menus need the test's own.
+    #[cfg(all(test, windows))]
+    let block = if crate::window_thread::hidden() {
+        String::new()
+    } else {
+        block
+    };
     let frame = if trial {
-        frame.initialization_script(format!("{}({file_lab},{scrub_lab});", include_str!("lab-input.js")))
+        frame.initialization_script(block)
                     .additional_browser_args("--disable-features=msEdgeSidebarV2,msWebOOUI,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-background-networking --disable-renderer-backgrounding --disable-background-timer-throttling --no-first-run")
     } else {
         frame.additional_browser_args("--disable-features=msEdgeSidebarV2,msWebOOUI --disable-background-networking --disable-renderer-backgrounding --disable-background-timer-throttling --no-first-run")
     };
     let (width, height) = if small { (1010., 650.) } else { (1360., 900.) };
     // Half, and a quarter, of a 1920 x 1080 screen at 125%.
+    let saved = qa.is_empty().then(|| placement::saved(root)).flatten();
+    let (width, height) = saved.map_or((width, height), |p| p.size);
     let (min_width, min_height) = if resize_lab {
         (420., 300.)
     } else {
@@ -97,18 +113,35 @@ pub(super) fn open(
         ))
         .inner_size(width, height)
         .min_inner_size(min_width, min_height)
-        .background_color(tauri::window::Color(12, 19, 28, 255))
+        // The page's own colour (style.css), so nothing flashes when it arrives.
+        .background_color(tauri::window::Color(9, 11, 15, 255))
         .disable_drag_drop_handler()
-        .center()
+        .maximized(saved.is_some_and(|p| p.maximized));
+    let w = match saved {
+        Some(p) => w.position(p.at.0, p.at.1),
+        None => w.center(),
+    };
+    let w = w
         .focused(!trial)
         // A rehearsal window appears once it can stay out of Alt+Tab.
         .visible(!trial)
         .build()?;
-    #[cfg(windows)]
-    attach(&w, desk.inner())?;
-    desk.beatport_window(app.handle());
-    place(&w, small, resize_lab, trial)?;
+    if !trial && saved.is_none() {
+        place(&w, small, resize_lab, false)?;
+    }
     Ok(w)
+}
+
+/// Native input and the rest that needs the desk, before a rehearsal is shown.
+pub(super) fn connect(w: &WebviewWindow, app: &tauri::App, desk: &Arc<Desk>) -> tauri::Result<()> {
+    #[cfg(windows)]
+    attach(w, desk)?;
+    desk.beatport_window(app.handle());
+    if !desk.qa.is_empty() {
+        let (small, resize_lab) = sizes(&desk.qa);
+        place(w, small, resize_lab, true)?;
+    }
+    Ok(())
 }
 
 #[cfg(windows)]

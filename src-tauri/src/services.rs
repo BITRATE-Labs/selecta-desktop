@@ -94,7 +94,7 @@ impl Services {
     pub fn selecta_ready(&self) -> bool {
         self.selecta.active()
     }
-    pub fn friend_audio(&self, target: &Value) -> Result<(String, Vec<u8>)> {
+    pub fn friend_audio(&self, target: &Value) -> Result<selecta::borrowed::Borrowed> {
         ensure!(
             matches!(self.mode, Mode::Online),
             "Test profiles stay offline"

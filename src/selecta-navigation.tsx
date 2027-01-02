@@ -6,12 +6,12 @@ import { Icon } from "./icons";
 import type { Status } from "./selecta-account";
 import type { Group, Groups, Kind, Page, Person } from "./selecta-data";
 
-export type Tab = Kind | "friends" | "vault";
+export type Tab = Kind | "vault";
 type Actions = {
   kind?: Tab;
   busy: boolean;
   browse: (tab: Kind, more?: boolean, group?: Group, friend?: Person) => void;
-  showPanel: (tab: "vault" | "friends") => void;
+  showPanel: () => void;
 };
 type Tabs = Actions & {
   state: Status;
@@ -61,20 +61,10 @@ export function AccountTabs({
         </button>
         {!state.lab && (
           <button
-            data-id="selecta-friends"
-            aria-pressed={kind === "friends"}
-            disabled={busy}
-            onClick={() => showPanel("friends")}
-          >
-            <Icon name="people" /> Friends
-          </button>
-        )}
-        {!state.lab && (
-          <button
             data-id="selecta-vault"
             aria-pressed={kind === "vault"}
             disabled={busy}
-            onClick={() => showPanel("vault")}
+            onClick={showPanel}
           >
             <Icon name="cloud" /> Vault
           </button>
@@ -121,18 +111,8 @@ type Navigation = Actions & {
   back: () => void;
 };
 export function PlaylistNav(props: Navigation) {
-  const {
-    kind,
-    groups,
-    group,
-    friend,
-    page,
-    busy,
-    browse,
-    selected,
-    showPanel,
-    back,
-  } = props;
+  const { kind, groups, group, friend, page, busy, browse, selected, back } =
+    props;
   if (kind === "groups" && groups && !groups.rows.length) return null;
   if (kind === "groups" && groups && !selected)
     return (
@@ -186,10 +166,10 @@ export function PlaylistNav(props: Navigation) {
         <button
           className="bare selLast"
           disabled={busy}
-          onClick={() => showPanel("friends")}
+          onClick={() => browse("shared")}
         >
           <span>
-            <small>‹ Friends</small>
+            <small>‹ Shared</small>
             <b>Shared by {friend.name}</b>
           </span>
         </button>
@@ -290,20 +270,16 @@ function PlaylistRows({
             />
           ))
         )}
-        {!searching &&
-          page.cursor &&
-          kind &&
-          kind !== "vault" &&
-          kind !== "friends" && (
-            <button
-              className="bare selMore"
-              data-id="selecta-more"
-              onClick={() => browse(kind, true, group, friend)}
-              disabled={busy}
-            >
-              Load more
-            </button>
-          )}
+        {!searching && page.cursor && kind && kind !== "vault" && (
+          <button
+            className="bare selMore"
+            data-id="selecta-more"
+            onClick={() => browse(kind, true, group, friend)}
+            disabled={busy}
+          >
+            Load more
+          </button>
+        )}
       </div>
     </>
   );

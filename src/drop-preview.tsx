@@ -242,7 +242,7 @@ export function DropPreview({
 function clipProblem(ref?: Deck, song?: Song, source?: Row, candidate?: Row) {
   if (!ref) return "Choose a loaded reference deck.";
   if (!song) return "Select a track to preview.";
-  if (song.unavailable || song.remote)
+  if (song.unavailable || song.remote || song.friendPlay)
     return "Choose a track with local audio.";
   return source?.error || candidate?.error;
 }
@@ -250,7 +250,9 @@ function clipProblem(ref?: Deck, song?: Song, source?: Row, candidate?: Row) {
 function usePreviewClips(ref?: Deck, song?: Song) {
   const source = useClip(ref?.id ?? "");
   const candidate = useClip(
-    song && !song.unavailable && !song.remote ? song.id : "",
+    song && !song.unavailable && !song.remote && !song.friendPlay
+      ? song.id
+      : "",
     song,
   );
   const problem = clipProblem(ref, song, source, candidate);

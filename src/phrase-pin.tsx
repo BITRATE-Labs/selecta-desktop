@@ -9,7 +9,7 @@ export function PhrasePin({
   manual: boolean;
 }) {
   const { role, turn } = phraseSymbols[phase];
-  const x = turn * -3;
+  const x = turn < 0 ? 4 : -4;
   return (
     <svg
       aria-hidden="true"
@@ -18,12 +18,16 @@ export function PhrasePin({
       height={13}
       viewBox="-6.5 -6.5 13 13"
     >
-      <path
-        d={turn ? `M${-x} -5H${x}V5H${-x}` : "M0 -5V5"}
-        stroke={roles[role].ink}
-        strokeWidth={manual ? 2.5 : 1.75}
-        fill="none"
-      />
+      <g stroke={roles[role].ink} strokeWidth={manual ? 2.5 : 1.75}>
+        {phase === "bass" ? (
+          <path d="M0 6V-1" />
+        ) : (
+          <>
+            <path d={`M${x} 6V-6`} strokeDasharray="2.5 2" />
+            <path d={`M${x} 5H${-x}`} />
+          </>
+        )}
+      </g>
     </svg>
   );
 }

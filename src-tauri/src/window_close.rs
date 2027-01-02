@@ -5,6 +5,7 @@ use crate::{
     tray::{self, Answer, Step},
     updates,
 };
+use parking_lot::Mutex;
 use selecta_room::logs;
 use std::{
     fs,
@@ -13,32 +14,68 @@ use std::{
 };
 use tauri::Manager;
 
-fn confirmed(app: &tauri::AppHandle, desk: &Desk, step: Step) -> bool {
-    if step == Step::Ask {
-        return false;
-    }
-    // The room warning comes last, so its answer is always final.
-    if selecta_room::stage::keeping_time_for_others() {
-        return clock_guard::confirm(app);
-    }
-    if step != Step::Confirm {
-        return true;
-    }
-    let Some(remember) = clock_guard::confirm_close(app) else {
-        return false;
-    };
-    if remember && !desk.preferences.get().keep_in_tray {
-        desk.preferences
-            .change(selecta_desk::preferences::Choice::ConfirmClose, false);
-    }
-    true
+/// The Windows question before a close.
+#[derive(Clone, Copy, Default)]
+enum Question {
+    #[default]
+    None,
+    Open,
+    /// Yes, and whether to keep the tray.
+    Yes(bool),
+}
+
+/// Asks beside the window's thread, then closes again with the answer. On that
+/// thread the decks would stand still until the DJ answers.
+fn ask(
+    app: &tauri::AppHandle,
+    desk: &Arc<Desk>,
+    question: &Arc<Mutex<Question>>,
+    (room, keep, silence): (bool, bool, bool),
+) {
+    use selecta_desk::preferences::Choice;
+    let (app, desk, question) = (app.clone(), desk.clone(), question.clone());
+    *question.lock() = Question::Open;
+    std::thread::spawn(move || {
+        let yes = if room {
+            clock_guard::confirm(&app)
+        } else {
+            let answer = clock_guard::confirm_close(&app);
+            if answer == Some(true) && !desk.preferences.get().keep_in_tray {
+                desk.preferences.change(Choice::ConfirmClose, false);
+            }
+            answer.is_some()
+        };
+        if yes {
+            if silence {
+                desk.preferences.change(Choice::TrayAsk, false);
+            }
+            *question.lock() = Question::Yes(keep);
+            if app
+                .get_webview_window("main")
+                .is_some_and(|w| w.close().is_ok())
+            {
+                return;
+            }
+        }
+        *question.lock() = Question::None;
+        desk.updates.keep_running();
+    });
 }
 
 /// Some(true) keeps the tray, Some(false) quits and None stays in the window.
-fn decide(app: &tauri::AppHandle, desk: &Desk, shown: &mut Vec<&'static str>) -> Option<bool> {
+fn decide(
+    app: &tauri::AppHandle,
+    desk: &Arc<Desk>,
+    shown: &mut Vec<&'static str>,
+    question: &Arc<Mutex<Question>>,
+    asked: Question,
+) -> Option<bool> {
     // The agent API names what it cuts off. It never leaves the tray icon.
     if desk.agent_quitting() {
         return Some(false);
+    }
+    if let Question::Yes(keep) = asked {
+        return Some(keep);
     }
     let answer = desk.closing.lock().take();
     let active = desk.active();
@@ -53,12 +90,19 @@ fn decide(app: &tauri::AppHandle, desk: &Desk, shown: &mut Vec<&'static str>) ->
         step = Step::Confirm;
     }
     *shown = active;
-    if !confirmed(app, desk, step) {
+    if step == Step::Ask {
         desk.updates.keep_running();
         return None;
     }
     let keep = step == Step::Leave { tray: true };
-    if keep && answer == Some(Answer::Tray { silence: true }) {
+    let silence = keep && answer == Some(Answer::Tray { silence: true });
+    // The room warning comes last, so its answer is always final.
+    let room = selecta_room::stage::keeping_time_for_others();
+    if room || step == Step::Confirm {
+        ask(app, desk, question, (room, keep, silence));
+        return None;
+    }
+    if silence {
         desk.preferences
             .change(selecta_desk::preferences::Choice::TrayAsk, false);
     }
@@ -75,26 +119,36 @@ struct Shutdown {
     stay: bool,
     saved: bool,
     shown: Vec<&'static str>,
+    question: Arc<Mutex<Question>>,
 }
 
 impl Shutdown {
     fn allow_close(&mut self, app: &tauri::AppHandle) -> bool {
+        let asked = {
+            let mut question = self.question.lock();
+            if let Question::Open = *question {
+                self.stay = false;
+                return self.desk.agent_quitting();
+            }
+            std::mem::take(&mut *question)
+        };
         if let Some(allow) = self.profiles.closing(&self.desk, app) {
             self.desk.updates.keep_running();
             self.stay = false;
             return allow;
         }
-        if !self.desk.qa.is_empty() {
+        // A test window asks, so the question itself can be tested.
+        if !self.desk.qa.is_empty() && !cfg!(test) {
             return true;
         }
-        if let Some(intent) = self.desk.updates.restart_request()
-            && let Err(error) = self.desk.finish_update_session(&intent)
+        if self.desk.updates.restarting()
+            && let Err(error) = self.desk.check_update_restart()
         {
             self.desk.updates.keep_running();
             self.desk.warn(error.to_string());
             return false;
         }
-        let Some(stay) = decide(app, &self.desk, &mut self.shown) else {
+        let Some(stay) = decide(app, &self.desk, &mut self.shown, &self.question, asked) else {
             return false;
         };
         self.stay = stay;
@@ -102,6 +156,7 @@ impl Shutdown {
     }
 
     fn stop(&mut self, app: &tauri::AppHandle) {
+        crate::invite::leaving();
         self.stay &= !tray::shutting_down();
         if self.stay {
             self.tray_lock = tray::hold(&self.profiles.base).ok();
@@ -116,6 +171,9 @@ impl Shutdown {
         desk.leave_selecta();
         self.saved = profiles::finish(desk, self.profiles.restarting());
         if let Some(w) = app.get_webview_window("main") {
+            if desk.qa.is_empty() {
+                crate::placement::keep(&w, &desk.root);
+            }
             let _ = w.hide();
         }
     }
@@ -151,32 +209,40 @@ impl Shutdown {
 
 pub(crate) fn run(
     app: tauri::App,
-    desk: Arc<Desk>,
     program: PathBuf,
     profiles: Arc<profiles::Profiles>,
     window_lock: Option<fs::File>,
 ) {
-    let mut closing = Shutdown {
-        desk,
-        profiles,
-        window_lock,
-        tray_lock: None,
-        stay: false,
-        saved: false,
-        shown: vec![],
-    };
-    app.run(move |app, event| match event {
-        tauri::RunEvent::WindowEvent {
-            label,
-            event: tauri::WindowEvent::CloseRequested { api, .. },
-            ..
-        } if label == "main" => {
-            if !closing.allow_close(app) {
-                api.prevent_close();
+    let mut held = Some((profiles, window_lock));
+    let mut closing = None;
+    app.run(move |app, event| {
+        // The first event comes once the window and its desk are there.
+        let closing = closing.get_or_insert_with(|| {
+            let (profiles, window_lock) = held.take().expect("one shutdown");
+            Shutdown {
+                desk: app.state::<Arc<Desk>>().inner().clone(),
+                profiles,
+                window_lock,
+                tray_lock: None,
+                stay: false,
+                saved: false,
+                shown: vec![],
+                question: Arc::default(),
             }
+        });
+        match event {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } if label == "main" => {
+                if !closing.allow_close(app) {
+                    api.prevent_close();
+                }
+            }
+            tauri::RunEvent::ExitRequested { .. } => closing.stop(app),
+            tauri::RunEvent::Exit => closing.finish(&program),
+            _ => {}
         }
-        tauri::RunEvent::ExitRequested { .. } => closing.stop(app),
-        tauri::RunEvent::Exit => closing.finish(&program),
-        _ => {}
     });
 }

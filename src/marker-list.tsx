@@ -28,6 +28,7 @@ import {
 } from "./marker-spots";
 import { boundaryName, phrasePhase, phraseSymbols } from "./phrase-symbol";
 import { roles } from "./indicators";
+import { sign } from "./wave-markers";
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clock, HZ, send, type SamplePad, type PhraseMarker } from "./api";
 import { reviseMarker, shiftMarkers, type MoveScope } from "./anatomy-edits";
@@ -41,7 +42,7 @@ import {
   original,
   type Put,
 } from "./marker-edits";
-import { cueColor } from "./cue-art";
+import { CueSign } from "./cue-style";
 import { MarkerRow } from "./marker-controls";
 import {
   CueForm,
@@ -617,7 +618,6 @@ export function MarkerList({
     const key = markerKey(m);
     const info = cueSummary(m);
     const memory = actions.get(m);
-    const art = look(m);
     return (
       <div className="cueChoice" key={key}>
         <button
@@ -634,9 +634,7 @@ export function MarkerList({
           onClick={() => show(key, m.at, m.end)}
           aria-expanded={selection === key}
         >
-          <i style={{ color: cueColor(art.ink) }}>
-            <Icon name={art.icon} />
-          </i>
+          <CueSign art={look(m)} text={sign(m)} />
           <span className="editorName">
             <strong>{label(m)}</strong>
             {info && (

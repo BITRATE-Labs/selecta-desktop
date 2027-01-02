@@ -59,7 +59,7 @@ pub(in crate::desk) fn home(seconds: u32) -> Home {
     };
     let index = json!({"schema":1,"folders":0,"skipped_refs":0,
         "items":{"rb:1":row("linked"),"rb:2":row("secret"),
-            "rb:3":{"fields":{"Name":"Cloud"},"issue":"Streaming track"}},
+            "rb:3":{"fields":{"Name":"Cloud","Kind":"Streaming"},"issue":"Streaming track"}},
         "lists":[{"key":"rk-list-1","name":"Dubs","folder":[],"ids":["rb:2"]},
             {"key":"rk-list-2","name":"Late","folder":["Sets","2026"],
                 "ids":["rb:1","rb:2","rb:3","rb:1"]}]});

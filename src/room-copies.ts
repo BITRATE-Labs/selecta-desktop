@@ -8,6 +8,7 @@ import {
   fileIdPattern,
   isPlaylistReference,
   recordingOf,
+  setApart,
 } from "./playlist-recording.ts";
 import { bestCopy, titleKey, type Recording } from "./recording-match.ts";
 
@@ -67,10 +68,10 @@ function lookupKeys(r: Recording) {
 
 function needsCopy(song: Song) {
   return (
-    song.unavailable &&
+    // A copy in the room is already here. One in a friend's Vault comes next.
+    (song.unavailable || song.friendPlay) &&
     !lockedRecording(song) &&
     !song.remote &&
-    !song.friendPlay &&
     !song.vaultEntry
   );
 }
@@ -87,6 +88,7 @@ function wanted(song: Song) {
   const file = wantedFile(song);
   if (file) return { file } as { file: string };
   if (song.roomContribution || song.away) return;
+  if (setApart(song)) return;
   if (!isPlaylistReference(song) && !(song.nativeRow && song.listRow)) return;
   const recording = recordingOf(song);
   return lookupKeys(recording).length ? { recording } : undefined;
@@ -106,7 +108,14 @@ function borrow(
       ? { ...original.meta, TotalTime: String(seconds) }
       : original.meta;
   const row = lent(
-    { ...original, remote: true, from, meta, unavailable: undefined },
+    {
+      ...original,
+      remote: true,
+      from,
+      meta,
+      unavailable: undefined,
+      friendPlay: undefined,
+    },
     owner,
   );
   supplied.set(row, { original, name, file });

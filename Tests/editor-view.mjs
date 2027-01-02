@@ -364,6 +364,25 @@ try {
       await call("Emulation.setTouchEmulationEnabled", { enabled: false });
   }
   await shot("editor-end");
+
+  // The times of the deck and of a new marker leave a drop's name readable.
+  await e(
+    `snap.view.board.decks[0].pos=${HZ * 66};snap.token++;dispatchEvent(new Event("desk-changed"))`,
+  );
+  await e(`document.querySelector('[data-id="find-playhead"]').click()`);
+  await delay(300);
+  for (const kind of ["keyDown", "keyUp"])
+    await call("Input.dispatchKeyEvent", {
+      ...{ type: kind, key: "m", code: "KeyM", windowsVirtualKeyCode: 77 },
+    });
+  await until(`!!document.querySelector(".editorDetail [data-new]")`);
+  await shot("editor-drop");
+  const name = await box(".editorDetail .sectionPin strong");
+  for (const chip of [".editorNeedle b", ".editorDeckPosition b"]) {
+    const c = await box(".editorDetail " + chip);
+    assert.ok(c.w > 0 && Math.abs(c.x - name.x) < 20, chip + " on the drop");
+    assert.ok(name.y + name.h <= c.y, chip + " covers the name of the drop");
+  }
   assert.deepEqual(
     edge.logs.filter((l) => /Uncaught|Maximum update/.test(l)),
     [],

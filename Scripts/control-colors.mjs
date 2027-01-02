@@ -5,7 +5,7 @@ const literals = /#[a-f\d]{3,8}\b|\b(?:white|black)\b/gi;
 const paint =
   /^(?:color|background(?:-color)?|outline(?:-color)?|border(?:-[\w-]+)?|--row-bg)$/;
 const preserve =
-  /::backdrop|\.djAvatar\b|\.rotor\b|\.rail(?:Base)? .*?\.(?:cap|track)\b|\.waveSurface|\.waveId|\.vocalSection|\.wideWave|\.stagePreview|\.cameraPreview|\.markPreview|\.cueDot|\.editorTag|\.trackArtwork|\.satField|\.hueStrip|\.systemColor/;
+  /::backdrop|\.djAvatar\b|\.rotor\b|\.rail(?:Base)? .*?\.(?:cap|track)\b|\.waveSurface|\.waveId|\.vocalSection|\.wideWave|\.stagePreview|\.cameraPreview|\.markPreview|\.cueDot|\.editorTag|\.editorNeedle|\.editorDeckPosition|\.sectionPin|\.trackArtwork|\.satField|\.hueStrip|\.systemColor/;
 
 function channels(value) {
   const raw = { white: "ffffff", black: "000000" }[value] ?? value.slice(1);

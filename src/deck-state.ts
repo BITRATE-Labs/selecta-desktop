@@ -74,21 +74,28 @@ export function owned(s: Snapshot, i: Side) {
   return !s.review && mayUse(d, s);
 }
 
-function controls(s: Snapshot, i: Side, d: Deck, ready: boolean) {
+function controls(
+  s: Snapshot,
+  i: Side,
+  d: Deck,
+  ready: boolean,
+  failed: boolean,
+) {
   const { room } = s;
   const mine = owned(s, i);
   const asks = !s.review && mayAsk(d, s);
   const locked = !!room && room.role !== "solo" && !mayUse(d, s) && !asks;
   const interruption = roomInterruption(room);
-  const unavailable = !ready || !!s.checking?.[i] || !!interruption;
-  // Play and Cue also take a press that first asks to join.
+  const unavailable = !!s.checking?.[i] || !!interruption;
+  // Play and Cue also take a press while the track loads, and one that first
+  // asks to join.
   const mayStart = mine || (asks && !d.playing);
   return {
     mine,
     locked,
     interruption,
-    readOnly: unavailable || !mine,
-    noStart: unavailable || !mayStart,
+    readOnly: unavailable || !ready || !mine,
+    noStart: unavailable || d.id === blank || failed || !mayStart,
   };
 }
 
@@ -123,21 +130,22 @@ function tempoReading({ s, i }: StripProps, d: Deck, known: boolean) {
 // Each strip uses one snapshot for the deck, its controls and the revision
 // sent by a gesture. Keep the original props and audio data by reference.
 export function deckState(props: StripProps) {
-  const { s, i, layout, stacked, quant } = props;
+  const { s, i, layout, stacked } = props;
   const d = s.view.board.decks[i];
   const ready = !!d.length;
+  const progress = deckLoad(s, i);
   const { mine, locked, interruption, readOnly, noStart } = controls(
     s,
     i,
     d,
     ready,
+    !ready && !!progress.error,
   );
   const forecast = s.plan?.decks[i],
     pending =
       forecast && forecast.id === d.id && forecast.playing !== d.playing;
   const go = (op: string, v = 0) => act(i, d, op, v);
   const plays = willPlay(s, i);
-  const progress = deckLoad(s, i);
   // The library knows a track before its sound is here.
   const known = ready || (d.id !== blank && !!props.song && !progress.error);
   return {
@@ -158,7 +166,7 @@ export function deckState(props: StripProps) {
     // The button follows the press, the rest of the deck the sound.
     lit: plays && !interruption,
     awaited: plays !== d.playing,
-    pressPlay: () => pressPlay(s, i, quant),
+    pressPlay: () => pressPlay(s, i),
     pending,
     ...progress,
     noWave: stacked || !layout.detail,
