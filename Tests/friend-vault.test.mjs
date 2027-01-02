@@ -112,6 +112,14 @@ function service() {
       assert.equal(op, "tracks");
       if (client.down) throw Error("offline");
       sent.push([body.locked, body.tracks.map((t) => t.fileSha)]);
+      const said = [...body.locked, ...body.tracks.map((t) => t.fileSha)];
+      const { refuses = [], closes = [] } = client;
+      return {
+        skipped: [
+          ...said.filter((id) => refuses.includes(id)),
+          ...(body.locked.length ? closes : []),
+        ],
+      };
     },
   };
   return { client, sent, take: () => sent.splice(0) };
@@ -156,6 +164,42 @@ test("a lock is sent at once, alone and only for a file in the Vault", async () 
     access: { ...access, enabled: false },
   });
   assert.deepEqual(take(), []);
+});
+
+test("what the service didn't take as it was said is said again", async () => {
+  const songs = [local(1), local(2), local(3)];
+  const { client, take } = service();
+  const proofs = [];
+  const job = {
+    client,
+    access,
+    signal,
+    told: told(),
+    paused: false,
+    remember: (proof) => proofs.push(proof),
+    read: async () => ({ complete: true, folders: folders(songs) }),
+  };
+  await checkSharing({ ...job, lib: library(songs) });
+  take();
+  // The lock wasn't kept, and it closed another encoding that is open.
+  client.refuses = [file(2)];
+  client.closes = [file(3)];
+  const locked = library(songs, {
+    private_tracks: [file(2)],
+    selecta_vault: songs.map((s) => s.id),
+  });
+  await checkSharing({ ...job, lib: locked });
+  assert.deepEqual(take(), [
+    [[file(2)], []],
+    [[file(2)], []],
+    [[], [file(3)]],
+  ]);
+  // A track that another computer locks is said again after a restart.
+  client.closes = [];
+  client.refuses = [file(3)];
+  proofs.length = 0;
+  await checkSharing({ ...job, lib: library(songs), told: told() });
+  assert.deepEqual(proofs, []);
 });
 
 test("only changes are sent, and nothing that is merely absent is taken back", async () => {

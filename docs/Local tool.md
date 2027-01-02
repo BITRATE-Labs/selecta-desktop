@@ -140,3 +140,14 @@ Apply runs only when the command and playlist contents still match the preview. 
 For a large list, send a single UTF-8 JSON request on standard input to `playlist json`. For example, use `{"action":"replace","key":"mine-…","ids":["…","…"]}` with real list and track IDs. To apply it, send the same request to `playlist --apply PREVIEW json`. Use `include`, `exclude` and `duplicate` in JSON for add, remove and copy. Other action names match the table.
 
 A successful command prints one JSON object on stdout with schema 1 and exits 0. Errors go to stderr and exit 1. Keep the results local unless you choose to share them. They can include personal listening history and notes.
+
+## Make older recordings smaller
+
+Selecta packs new recordings by itself. For those of 0.8.8 and earlier, quit Selecta and name the Data folder:
+
+~~~powershell
+./SelectaTool pack $data
+./SelectaTool pack --apply $data
+~~~
+
+The first line changes nothing. It lists each recording with its size and about how large it will be, and what it would skip. The second packs one recording at a time: it writes smaller copies next to the originals, reads them back and compares every sample and every line. Only then do the originals go. You can stop it at any time and start it again. A recording with an unknown file or a missing part stays as it is and is named under **skipped**. Selecta 0.8.8 and earlier can’t play or review a packed recording. Any other player opens its **master.flac**.

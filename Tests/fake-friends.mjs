@@ -72,6 +72,7 @@ export const friendsDesk =
     if(r.op==="friend_vault_match")return r.args.references.map(()=>r.args.ownerId==="f0"?"copy":null);
     if(r.op==="friend_vault_play"){window.played=r;return {...songs[0],id:"b".repeat(64),remote:false};}
     if(r.op==="friend_room_played")return window.met??{memberId:"together",displayName:"Copper Line",state:"new"};
+    if(r.op==="friend_vault_tracks")return {skipped:[]};
     if(r.op==="friend_room_list")return [];
     if(r.op==="friend_room_identify")return {memberId:"room2",displayName:"Friend",state:"new"};
     if(r.op.startsWith("friend_"))return null;

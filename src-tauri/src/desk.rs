@@ -4,6 +4,7 @@ pub(crate) mod camera;
 mod catalog;
 mod changes;
 mod clips;
+mod comeback;
 mod commands;
 mod computers;
 mod cuts;
@@ -62,6 +63,7 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+pub(crate) use takes::packing::run as pack_recordings;
 
 fn stop_worker(stop: &AtomicBool, task: &mut Option<std::thread::JoinHandle<()>>) {
     stop.store(true, Ordering::Release);
@@ -215,6 +217,8 @@ pub struct Desk {
     data: Mutex<Data>,
     room_attempt: AtomicU64,
     startup_claimed: AtomicBool,
+    /// What was on the decks when Selecta last ended, until they are back.
+    left_behind: Mutex<Option<Board>>,
     files: Mutex<()>,
     review_read: Mutex<()>,
     unsaved: AtomicBool,
@@ -224,6 +228,7 @@ pub struct Desk {
     _writer: fs::File,
     stems: stems::Jobs,
     recordings: takes::Recordings,
+    packing: Arc<takes::packing::Packing>,
     preload: preload::Queue,
     health: health::Health,
     obs: Mutex<Option<obs::Link>>,
@@ -644,10 +649,24 @@ impl Desk {
         }
         result
     }
+    /// The hand on its way to Play or Cue when the deck started by itself.
+    /// It meant to start the music, and would stop it.
+    fn pressed_by_habit(&self, m: &Change) -> bool {
+        matches!(m.op, Op::Pause | Op::ReturnCue)
+            && self.pads.lock().went_on.get(m.side).is_some_and(|on| {
+                on.is_some_and(|(id, at)| id == m.id && at.elapsed().as_secs() < 1)
+            })
+    }
     fn control(&self, m: Change) -> Result<()> {
+        if self.pressed_by_habit(&m) {
+            return Ok(());
+        }
         self.core.control(self, m)
     }
     fn control_in(&self, m: Change, approval: Option<ShareOnce<'_>>) -> Result<()> {
+        if self.pressed_by_habit(&m) {
+            return Ok(());
+        }
         self.core.control_in(self, m, approval)
     }
     fn first_free_deck(&self, s: &Session) -> Result<(usize, u64)> {

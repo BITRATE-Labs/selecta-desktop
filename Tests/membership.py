@@ -75,7 +75,7 @@ for kind in ["replayOnly", "wavOnly"]:
         meta["actor"] == "dj-4" and meta["replay"] == replay and meta["wav"] != replay
     )
     assert (folder / "master.wav").is_file() != replay
-    assert (folder / "moves.jsonl").is_file() == replay and (
+    assert (folder / "moves.jsonl.gz").is_file() == replay and (
         folder / "room.json"
     ).is_file() == replay
     assert not (folder / "output-holds.json").exists()

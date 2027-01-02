@@ -24,7 +24,9 @@ static DIR: OnceLock<(PathBuf, Vec<String>)> = OnceLock::new();
 static WRITE: Mutex<()> = Mutex::new(());
 static LAST: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static UI: Mutex<(u64, u32)> = Mutex::new((0, 0));
-static CRASHED: AtomicBool = AtomicBool::new(false);
+/// The first window to ask hears about the last crash. The launcher and the
+/// tray start this log too and leave the note alone.
+static UNTOLD: AtomicBool = AtomicBool::new(true);
 static ROOM: OnceLock<Sender<(String, String)>> = OnceLock::new();
 /// Selecta's data folder, from the app to the clock it starts.
 pub const CLOCK_ROOT: &str = "SELECTA_CLOCK_DATA";
@@ -48,13 +50,6 @@ pub fn start(tray: bool) {
         &[&root, crate::version::portable_base(&app)],
     );
     listen();
-    // The tray shows no crash notice, so leave it for the next window.
-    if !tray {
-        CRASHED.store(
-            fs::remove_file(root.join("Logs/crash-pending")).is_ok(),
-            Ordering::Relaxed,
-        );
-    }
     line(&format!(
         "Selecta started{} · {} · {} · {} {}{}",
         if tray { " in the tray" } else { "" },
@@ -176,7 +171,13 @@ fn from_ui(text: &str) {
 pub fn command(v: &Value) -> Result<Value, String> {
     match v["action"].as_str() {
         Some("ui") => from_ui(v["text"].as_str().unwrap_or_default()),
-        Some("crashed") => return Ok(json!(CRASHED.swap(false, Ordering::Relaxed))),
+        Some("crashed") => {
+            let told = !UNTOLD.swap(false, Ordering::Relaxed);
+            let note = DIR.get().map(|(dir, _)| dir.join("crash-pending"));
+            return Ok(json!(
+                !told && note.is_some_and(|note| fs::remove_file(note).is_ok())
+            ));
+        }
         Some("open") => {
             let (dir, _) = DIR.get().ok_or("No logs folder")?;
             std::process::Command::new("explorer.exe")
@@ -495,5 +496,9 @@ mod tests {
         let log = fs::read_to_string(logs.join("selecta.log")).unwrap();
         assert!(log.contains("crash: ") && log.contains("boom"));
         assert!(report()["crash_reports"][0]["text"].is_array());
+        // Whoever starts the log leaves the note for the window that asks.
+        let told = || command(&json!({"action": "crashed"})).unwrap();
+        assert_eq!((told(), told()), (json!(true), json!(false)));
+        assert!(!logs.join("crash-pending").exists());
     }
 }

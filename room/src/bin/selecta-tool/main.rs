@@ -4,6 +4,7 @@ mod help;
 mod ingest;
 mod mcp;
 mod moments;
+mod pack;
 #[cfg(test)]
 mod profiles_tests;
 
@@ -399,6 +400,8 @@ fn run() -> Result<()> {
         return mcp::run(&app, rest);
     } else if command == "version" && rest.is_empty() {
         json!({"build":selecta_room::version::Build::default()})
+    } else if command == "pack" {
+        pack::run(rest)?
     } else if command == "playlist" {
         playlist_command(app, rest, &mut warning)?
     } else {

@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pressure import check_load, under_load
 from room_lab import digest, pcm, read, run_desktops, same_audio
+from take_log import log_rows
 
 root = Path(sys.argv[1]).resolve()
 app = Path(sys.argv[2] if len(sys.argv) > 2 else APP_PATH).resolve(
@@ -165,7 +166,7 @@ handoff_frames = {}
 stop_frames = {}
 for name, report in reports.items():
     log = root / name / "Takes" / report["take"] / "moves.jsonl"
-    moves = [json.loads(line) for line in log.read_text(encoding="utf8").splitlines()]
+    moves = log_rows(log)
     passes = [ev for ev in moves if ev["change"]["op"] in {"offer", "decline", "claim"}]
     pauses = [ev for ev in moves if ev["change"]["op"] == "pause"]
     assert sorted(ev["change"]["side"] for ev in pauses) == [0, 3], name
@@ -190,10 +191,7 @@ common = same_audio(waves)
 early = same_audio({name: waves[name] for name in names[:3]})
 origin, out = waves["two"]
 timeline = root / "two" / "Takes" / reports["two"]["take"]
-events = [
-    json.loads(v)
-    for v in (timeline / "moves.jsonl").read_text(encoding="utf8").splitlines()
-]
+events = log_rows(timeline / "moves.jsonl")
 kicks = [ev for ev in events if ev["change"]["op"] == "play"]
 assert len(kicks) == 4
 first = kicks[0]["at"]

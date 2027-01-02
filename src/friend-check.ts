@@ -50,12 +50,21 @@ export async function checkSharing(job: Check) {
   }
   const { files } = told;
   const first = !files.size;
+  let refused = false;
   const blocked = blockedTracks(lib);
   const send = async (locked: string[], tracks: Shareable[]) => {
     signal.throwIfAborted();
-    await client.request("tracks", { version, locked, tracks });
+    const { skipped } = await client.request<{ skipped: string[] }>("tracks", {
+      version,
+      locked,
+      tracks,
+    });
     for (const id of locked) files.set(id, PRIVATE);
     for (const track of tracks) files.set(track.fileSha, stamp(track));
+    refused ||= skipped.length > 0;
+    // A lock closes other encodings too, and one that wasn't kept is said
+    // again. So is a refused track after a restart: another computer locks it.
+    if (locked.length) for (const id of skipped) files.delete(id);
   };
   const lock = async (ids: string[]) => {
     const fresh = ids.filter((id) => files.get(id) !== PRIVATE);
@@ -82,5 +91,5 @@ export async function checkSharing(job: Check) {
   const fresh = tracks.filter((t) => files.get(t.fileSha) !== stamp(t));
   for (let i = 0; i < fresh.length; i += 48)
     await send([], fresh.slice(i, i + 48));
-  if (complete) job.remember(said + " " + Date.now());
+  if (complete && !refused) job.remember(said + " " + Date.now());
 }

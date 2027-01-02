@@ -509,6 +509,13 @@
     "min": 0,
     "max": 16
   },
+  "record.repeats": {
+    "label": "Repeated tracks in set tracklists",
+    "words": "history duplicates twice again every play share",
+    "section": "recording",
+    "page": "recording",
+    "default": false
+  },
   "record.review": {
     "label": "Offer to review a finished set",
     "words": "performance stop recording prompt end stream",
@@ -2328,13 +2335,13 @@
     "label": "Library panes",
     "default": "splitX",
     "usage": true,
-    "values": ["one", "splitX", "splitY", "quad"]
+    "values": ["one", "splitX", "splitY", "quad", "fit"]
   },
   "browse.sideSplit": {
     "label": "Side library panes",
     "default": "auto",
     "usage": true,
-    "values": ["auto", "one", "splitX", "splitY", "quad"]
+    "values": ["auto", "one", "splitX", "splitY", "quad", "fit"]
   },
   "browse.columns": {
     "label": "Library columns",

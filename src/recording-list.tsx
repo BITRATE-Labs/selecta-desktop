@@ -26,6 +26,7 @@ export type Actions = {
   soundcloud: (take: Take) => void;
   mark: (take: Take, set: boolean) => void;
   reveal: (name: string) => void;
+  wav: (name: string) => void;
 };
 type Row = { take: Take; label?: Saved };
 
@@ -311,6 +312,9 @@ function RecordingMenu({
             set ? "Remove from Sets" : "Mark as set",
             () => actions.mark(take, !set),
           )}
+        {native &&
+          info.wav &&
+          item("wav-" + name, "export", "Save WAV", () => actions.wav(name))}
         {native &&
           item("reveal-" + name, "folder", "Show in File Explorer", () =>
             actions.reveal(name),

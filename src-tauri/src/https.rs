@@ -8,9 +8,12 @@ use std::{
 };
 use url::Url;
 
-/// Tests reach a stand-in on this computer. Nothing else may skip HTTPS.
-fn stand_in(target: &Url) -> bool {
-    cfg!(test) && target.scheme() == "http" && target.host_str() == Some("127.0.0.1")
+/// Tests and testing builds reach a stand-in on this computer. Nothing else
+/// may skip HTTPS.
+pub(crate) fn stand_in(target: &Url) -> bool {
+    (cfg!(test) || !crate::flags::release())
+        && target.scheme() == "http"
+        && target.host_str() == Some("127.0.0.1")
 }
 pub(crate) const CONNECTION_ERROR: &str =
     "The service did not respond. Check the connection and try again.";

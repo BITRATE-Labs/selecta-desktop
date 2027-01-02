@@ -142,17 +142,29 @@ footer .paneCounts button[aria-pressed="true"] {
   color: #081816;
   background: var(--accent);
 }
-.paneGrid,
-.paneBand {
+footer .paneCounts button.autoPanes {
+  display: flex;
+  gap: 3px;
+}
+footer .autoPanes small {
+  color: inherit;
+  font-size: 1.1rem;
+}
+.panePicker span {
+  flex: 1;
+  max-width: 34rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.paneGrid {
+  position: relative;
   display: grid;
   flex: 1;
   gap: 4px;
   min-height: 0;
   min-width: 0;
   background: #090b10;
-}
-.paneGrid {
-  position: relative;
 }
 .grip {
   position: absolute;
@@ -203,6 +215,9 @@ footer .paneCounts button[aria-pressed="true"] {
   background: #101319;
   overflow: hidden;
   border-top: 2px solid #39404c;
+}
+.shelf.wide {
+  grid-column: 1 / -1;
 }
 .shelf.current {
   border-top-color: var(--accent);

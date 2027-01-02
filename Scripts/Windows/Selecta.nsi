@@ -13,18 +13,20 @@ VIAddVersionKey /LANG=1033 "FileDescription" "Selecta per-user installer"
 VIAddVersionKey /LANG=1033 "FileVersion" "${RELEASE}.0"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${RELEASE}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Selecta contributors"
-!define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Selecta"
+; A rehearsal registers itself only under a key of its own, passed as REGKEY.
 !ifdef REHEARSAL
-  InstallDir "${REHEARSAL}\Programs\Selecta"
+  !define PROGRAMS "${REHEARSAL}\Programs"
   !define STARTENTRY "${REHEARSAL}\Selecta.lnk"
   !define DESKTOPENTRY "${REHEARSAL}\Desktop-Selecta.lnk"
   !define PROFILE "${REHEARSAL}\Selecta\Data"
 !else
-  InstallDir "$LOCALAPPDATA\Programs\Selecta"
+  !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Selecta"
+  !define PROGRAMS "$LOCALAPPDATA\Programs"
   !define STARTENTRY "$SMPROGRAMS\Selecta.lnk"
   !define DESKTOPENTRY "$DESKTOP\Selecta.lnk"
   !define PROFILE "$LOCALAPPDATA\Selecta\Data"
 !endif
+InstallDir "${PROGRAMS}\Selecta"
 !include "MUI2.nsh"
 !include "WordFunc.nsh"
 !include "LogicLib.nsh"
@@ -37,7 +39,7 @@ Var Backup
 !define MUI_ICON "${APP_ICON}"
 !define MUI_UNICON "${APP_ICON}"
 !define MUI_WELCOMEPAGE_TITLE "Install Selecta"
-!define MUI_WELCOMEPAGE_TEXT "Install Selecta ${RELEASE} for this Windows account.$\r$\n$\r$\nClose Selecta first. Setup keeps your library, mappings and recordings in their own folder. When updating, it also keeps the old program folder.$\r$\n$\r$\nThe app can read your local Rekordbox collection. Your original files stay untouched."
+!define MUI_WELCOMEPAGE_TEXT "Install Selecta ${RELEASE} for this Windows account.$\r$\n$\r$\nClose Selecta first. Setup keeps your library, mappings and recordings in their own folder.$\r$\n$\r$\nThe app can read your local Rekordbox collection. Your original files stay untouched."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "You can open Selecta from the Start menu. Add music folders from the Library menu."
@@ -94,27 +96,28 @@ FunctionEnd
 Function .onInit
   SetShellVarContext current
   ; Ignore /D so a copied marker can never select an unrelated program folder.
-  !ifdef REHEARSAL
-    StrCpy $INSTDIR "${REHEARSAL}\Programs\Selecta"
-  !else
-    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Selecta"
-  !endif
+  StrCpy $INSTDIR "${PROGRAMS}\Selecta"
   System::Call 'kernel32::GetCurrentProcessId() i.r0'
   StrCpy $Pending "$INSTDIR.next-${RELEASE}-$0"
   StrCpy $Backup "$INSTDIR.before-${RELEASE}"
+  IfFileExists "$Backup" 0 +2
+    StrCpy $Backup "$Backup-$0"
   StrCpy $Previous ""
   IfFileExists "$Pending" occupied
-  IfFileExists "$INSTDIR" existing
+  IfFileExists "$INSTDIR" 0 vacant
+    Call CheckRemains
+    StrCmp $Previous "remains" 0 existing
+  vacant:
   IfFileExists "${STARTENTRY}" occupied
-  !ifndef REHEARSAL
+  !ifdef REGKEY
     ReadRegStr $0 HKCU "${REGKEY}" "UninstallString"
     StrCmp $0 "" +2
       Goto occupied
   !endif
-  Call CheckUpgrade
+  StrCmp $Previous "" 0 +2
+    Call CheckUpgrade
   Return
   existing:
-    IfFileExists "$Backup" occupied
     IfFileExists "$INSTDIR\Data" occupied
     IfFileExists "$INSTDIR\Selecta.install" +2
       Goto occupied
@@ -138,13 +141,15 @@ Function .onInit
     FileClose $1
     StrCmp $2 "Selecta $Previous$\r$\n" +2
       Goto occupied
-    !ifndef REHEARSAL
+    !ifdef REGKEY
       ReadRegStr $0 HKCU "${REGKEY}" "InstallLocation"
       StrCmp $0 "$INSTDIR" +2
         Goto occupied
-      ReadRegStr $0 HKCU "${REGKEY}" "DisplayVersion"
-      StrCmp $0 "$Previous" +2
-        Goto occupied
+      ; Selecta writes its own version here after it updates itself.
+      ReadRegStr $1 HKCU "${REGKEY}" "DisplayVersion"
+      ${VersionCompare} "$1" "${RELEASE}" $0
+      StrCmp $0 1 0 +2
+        StrCpy $Previous $1
     !endif
     ${VersionCompare} "${RELEASE}" "$Previous" $0
     StrCmp $0 1 +4
@@ -157,6 +162,27 @@ Function .onInit
     MessageBox MB_ICONSTOP|MB_OK "The program folder or shortcut is already in use. Setup has left your installation alone." /SD IDOK
     SetErrorLevel 3
     Abort
+FunctionEnd
+
+; Uninstallers up to 0.8.8 left the versions Selecta had updated itself to.
+; Move those away like a previous program. Anything else needs a look.
+Function CheckRemains
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i.r0'
+  IntOp $0 $0 & 0x410
+  IntCmp $0 0x10 +2
+    Return
+  StrCpy $Previous "remains"
+  FindFirst $1 $2 "$INSTDIR\*.*"
+  ${DoWhile} $2 != ""
+    ${If} $2 != "."
+    ${AndIf} $2 != ".."
+    ${AndIf} $2 != "Versions"
+    ${AndIf} $2 != "Selecta.install"
+      StrCpy $Previous ""
+    ${EndIf}
+    FindNext $1 $2
+  ${Loop}
+  FindClose $1
 FunctionEnd
 
 !define TRAYHELP "If Selecta is in the tray, right-click its icon and choose Quit Selecta."
@@ -204,6 +230,7 @@ FunctionEnd
 
 ; Only remove known files from the staging directory this process made.
 !include "Upgrade.nsh"
+!include "Cleanup.nsh"
 ; An old interrupted extraction or a user's extra file must survive.
 Function DiscardStaged
   StrCmp $Staged "yes" 0 done
@@ -262,6 +289,11 @@ Section "Selecta"
   IfErrors fail
   StrCmp $Previous "" publish
     Call CheckClosed
+    ${If} $Previous == "remains"
+      FileOpen $0 "$INSTDIR\Selecta.install" w
+      FileWrite $0 "Selecta $\r$\n"
+      FileClose $0
+    ${EndIf}
     !insertmacro MoveProgram "$INSTDIR" "$Backup" preserve busy
   publish:
     Call PreserveUpgrade
@@ -282,12 +314,14 @@ Section "Selecta"
     Abort "Windows could not restore the previous program. It is saved in $Backup."
   register:
   SetOutPath "$INSTDIR"
-  StrCmp $Previous "" 0 +2
+  IfFileExists "${STARTENTRY}" +2
     CreateShortcut "${STARTENTRY}" "$INSTDIR\Selecta.exe" "" "$INSTDIR\Selecta.exe" 0 SW_SHOWNORMAL "" "Selecta"
   !ifndef REHEARSAL
     WriteRegStr HKCU "Software\Classes\selecta" "" "URL:Selecta room"
     WriteRegStr HKCU "Software\Classes\selecta" "URL Protocol" ""
     WriteRegStr HKCU "Software\Classes\selecta\shell\open\command" "" '"$INSTDIR\Selecta.exe" --invite "%1"'
+  !endif
+  !ifdef REGKEY
     WriteRegStr HKCU "${REGKEY}" "DisplayName" "Selecta"
     WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "${RELEASE}"
     WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
@@ -303,6 +337,8 @@ Section "Selecta"
     StrCmp $Upgrade "yes" 0 +2
       DeleteRegKey HKCU "${OLDKEY}"
   !endif
+  ; The new version is in place. An older one is only in the way now.
+  Call RemoveLeftovers
   Goto done
   fail:
     Call DiscardStaged
@@ -315,7 +351,7 @@ Section "Uninstall"
   SetShellVarContext current
   IfFileExists "$INSTDIR\Selecta.install" +2
     Abort "Installation marker missing."
-  !ifndef REHEARSAL
+  !ifdef REGKEY
     ReadRegStr $0 HKCU "${REGKEY}" "InstallLocation"
     StrCmp $INSTDIR $0 +2
       Abort "Open the uninstaller from Windows Settings."
@@ -327,13 +363,16 @@ Section "Uninstall"
   locked:
     Abort "Close Selecta before uninstalling. ${TRAYHELP}"
   !include "${REMOVE_FILES}"
+  StrCpy $R0 "${PROGRAMS}\Selecta\Versions"
+  StrCpy $R1 "${PROGRAMS}\Selecta\Selecta.install"
+  Call un.RemoveFolder
+  Call un.RemoveLeftovers
   Delete "${STARTENTRY}"
   Call un.RemoveDesktopShortcut
   !ifndef REHEARSAL
     ReadRegStr $0 HKCU "Software\Classes\selecta\shell\open\command" ""
     StrCmp $0 '"$INSTDIR\Selecta.exe" --invite "%1"' 0 +2
       DeleteRegKey HKCU "Software\Classes\selecta"
-    DeleteRegKey HKCU "${REGKEY}"
     ; Start with Windows, only when it starts this installation.
     ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Selecta"
     StrCpy $1 '"$INSTDIR\'
@@ -341,6 +380,9 @@ Section "Uninstall"
     StrCpy $0 $0 $2
     StrCmp $0 $1 0 +2
       DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Selecta"
+  !endif
+  !ifdef REGKEY
+    DeleteRegKey HKCU "${REGKEY}"
   !endif
   Delete "$INSTDIR\Selecta.install"
   Delete "$INSTDIR\Uninstall.exe"

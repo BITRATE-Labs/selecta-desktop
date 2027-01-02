@@ -80,6 +80,8 @@ export type PanelProps = {
   lib: Library;
   pane: Shelf;
   number: number;
+  /** Across both columns. */
+  wide: boolean;
   active: boolean;
   change: (i: number, patch: Partial<Shelf>, own?: boolean) => void;
   activate: (n: number) => void;
@@ -247,7 +249,8 @@ function usePaneSettings({
 }
 type PaneSettings = ReturnType<typeof usePaneSettings>;
 
-function hasSource({ lib, catalog }: PanelProps, p: Shelf, computer: boolean) {
+type Sources = Pick<PanelProps, "lib" | "catalog">;
+function hasSource({ lib, catalog }: Sources, p: Shelf, computer: boolean) {
   return (
     computer ||
     p.source.startsWith("room:") ||
@@ -263,7 +266,7 @@ function hasSource({ lib, catalog }: PanelProps, p: Shelf, computer: boolean) {
   );
 }
 
-function resolveSource(props: PanelProps, p: Shelf, computer: boolean) {
+export function resolveSource(props: Sources, p: Shelf, computer: boolean) {
   const { lib } = props;
   // The former starter playlist in the second pane becomes the first
   // nonempty personal playlist. Saved choices stay as the DJ left them.

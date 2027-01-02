@@ -74,6 +74,22 @@ Run it without a name for the list of scenarios. `all` runs every one, `--runs N
 
 For the native half of a load, `cargo run --release -p selecta-engine --example track-load -- <audio file>` times the file check, decode, grid and waveform. In real use every load writes one line to the log: `load: 330 s of sound after 412 ms, 0 ms of them queued`.
 
+## Measure a start
+
+[Tests/startup.py](../Tests/startup.py) starts the real program with a made-up library of 10,000 tracks and a linked Rekordbox index, and reports each step as median and worst. It needs Python with psutil and websockets, and Pillow for pictures.
+
+~~~powershell
+npm run build
+cargo build --release --locked -p selecta-desktop --bin selecta-desktop
+python Tests/startup.py target/release/selecta-desktop.exe work/start-1 --json work/before.json
+# change something and build again, then
+python Tests/startup.py target/release/selecta-desktop.exe work/start-2 --compare work/before.json
+~~~
+
+`--case` picks one: `cold` starts with nothing running, `tray` opens from the tray icon, `again` starts a second time with the window minimized, and `crash` ends Selecta while a deck plays and checks that the decks and the window come back. `back` is the time until the decks are loaded again. To compare two builds on a busy PC, run them in turn. `--frames` saves the window every 100 ms instead. Each run has its own portable copy, library and window lock, opens on a desktop nobody sees and leaves the speakers alone. A copy marked with `Data/.isolated` never opens a controller, and with `SELECTA_SILENT=1` no sound device.
+
+In real use every start writes one line to the log, counted in milliseconds from when Windows created the program: `startup: … window 566, … decks 981, tracks 1204, linked 2010 ms`. `tracks` is the library on screen. `linked` is the same after the linked libraries have opened.
+
 ## Leave nothing running
 
 A check closes every browser, server and copy of Selecta it started, also when it fails. Start browsers with `browser()` in [cdp.mjs](../web/cdp.mjs) and call `close()` in `finally`. A script that starts Edge itself needs `--edge-skip-compat-layer-relaunch`: without it Edge restarts at launch, and stopping the process you started leaves the real browser running. It also needs `--disable-features=msWindowTabManagerPublic`: without it every tab stays in Alt+Tab after Edge is gone, headless or not.
@@ -100,6 +116,20 @@ From the project root after building, use a new name for each trial.
 **Stage through Spout.** `python -B Tests/spout-output.py <desktop test program> <folder with SpoutDX.lib and SpoutDX.dll>` sends the built Stage page to a receiver in another process, linked to the [released Spout library](https://github.com/leadedge/Spout2/releases/tag/2.007.018). It measures rate, delay, colour and a clear background, then breaks the page, the browser, the graphics process and the device in turn. It draws on the graphics card and needs 12 GB of its memory free. Add `steady`, `pair` or `stirred` for a run of about three minutes that watches memory, handles and missed pictures. `python -B Tests/spout-app.py <selecta-desktop.exe> <the same folder>` runs Selecta itself from **Visuals** to a picture in another program, against a made-up OBS. Build the page with `npm run build` and the program with `cargo test -p selecta-desktop --bin selecta-desktop --no-run` first.
 
 **Upgrades.** Use `python -B Tests/profile-upgrade.py work/check-profiles <old-app-folder> <new-app-folder>` with two different packaged versions. The older executable creates disposable profiles. The newer one reopens them, checks preferences, controller routes and layout, and verifies original recordings by hash. For the signed updater, run `python -B Tests/updates.py work/check-updater <app-folder>` against an extracted package beside its ZIP. This uses a disposable signing key, runs offline and leaves the installed profile alone.
+
+**One update from start to finish.** [Tests/update-path.py](../Tests/update-path.py) runs an old and a new program with a feed on this computer, a throwaway key and the isolated copy of `Tests/startup.py`. It cuts, stalls and damages the download, closes and ends Selecta in the middle, then presses once and waits for the new version with the same library and decks. Only testing builds accept such a feed. It also needs Python's cryptography.
+
+~~~powershell
+# test.key is a new Ed25519 key in PEM, and the second value its public key in hex.
+$env:SELECTA_DESKTOP_UPDATE_FEED = 'http://127.0.0.1:48917/channel.json'
+$env:SELECTA_DESKTOP_UPDATE_KEY = '<public key>'
+npm run build
+cargo build --release --offline --workspace --bin selecta-desktop --bin selecta-tool --bin selecta-clock
+# Copy the three programs to work/old. Raise the version in package.json,
+# Cargo.toml and src-tauri/tauri.conf.json, build both again, copy them to
+# work/new and undo it.
+python -B Tests/update-path.py work/old work/new work/test.key work/update-path
+~~~
 
 **Release channel.** Every build checks the public feed and key in `src-tauri/update-channel.json`: the `channel.json` and `Selecta-win-x64.zip` assets of the latest GitHub release. To test against another HTTPS feed, set `SELECTA_DESKTOP_UPDATE_FEED` and `SELECTA_DESKTOP_UPDATE_KEY` before building. `node Scripts/check-feed.mjs [folder-or-url]` verifies a feed's signature and archive the way the app does. Without an argument it checks the published release.
 
@@ -172,7 +202,7 @@ The desktop test turns on Key Lock for deck 2 and raises its speed by the ratio 
 
 The first checks reconnect, a change of leader, removal, code rotation and a late arrival. The second starts two isolated desktop processes with different source rates and compares their WAV files at the same room frames. Add `--inspect` to the second command to repeat the comparison without another network session. The deployed relay is separate from the updater. Changing its source does not publish the service.
 
-The 48 kHz mixer can split a block at an individual sample. The audio callback does no disk I/O. The writer receives reusable buffers from a fixed pool, and joins their level measurements into rows of up to 50 ms, or one row for any length of silence. The sample position of every row stays exact. The desktop warns when the drive falls two seconds behind. Exhaustion stops the recording and leaves live audio running. An incomplete recording has no completion marker. Moves and levels use the render clock. The desktop acknowledges a displayed state after a paint opportunity. The delayed-display test checks this estimate against recorded pixels. The offline player has no room control handle.
+The 48 kHz mixer can split a block at an individual sample. The audio callback does no disk I/O. The writer receives reusable buffers from a fixed pool, and joins their level measurements into rows of up to 50 ms, or one row for any length of silence. It compresses the logs as it goes and makes them readable up to that point every two seconds. The WAV stays as it is until the recording is finished. The desktop then packs it ([pack.rs](../engine/src/take/pack.rs)), only while nothing plays, records, sends sound out or shares a room. The sample position of every row stays exact. The desktop warns when the drive falls two seconds behind. Exhaustion stops the recording and leaves live audio running. An incomplete recording has no completion marker. Moves and levels use the render clock. The desktop acknowledges a displayed state after a paint opportunity. The delayed-display test checks this estimate against recorded pixels. The offline player has no room control handle.
 
 `SelectaClock` orders accepted moves and confirms which samples can be rendered. Each client checks the chosen edit, revision and available audio. The room uses separate WebSocket connections for controls and audio. Participants supply decoded audio blocks, while paths and headphone settings remain on their own machines. Any DJ can take over the clock by agreement. Each person chooses whether to record a WAV, a replay, both or neither. A clock transfer preserves the common timeline. There is no automatic recovery from losing the active clock.
 

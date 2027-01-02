@@ -163,7 +163,7 @@ window.bench=(()=>{
   window.painted=(selector)=>look(selector).split(",").some(n=>n>99&&n<255);
   const places=new Map();
   window.moved=(selector)=>{
-    const now=q(selector).style.transform;
+    const now=getComputedStyle(q(selector)).transform;
     if(!places.has(selector))places.set(selector,now);
     return now!==places.get(selector);
   };

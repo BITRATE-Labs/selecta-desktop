@@ -385,3 +385,45 @@ fn a_new_session_takes_over_where_the_controller_stands_only_while_it_is_silent(
     assert!(!desk.midi.ask_again(&desk), "Never later, in a pause");
     Ok(())
 }
+
+#[test]
+fn one_press_a_worn_pad_reports_twice_jumps_once() -> Result<()> {
+    let desk = eight()?;
+    // Jump pads one and two go a beat back and a beat ahead.
+    let press = |notes: &[u8]| {
+        let packets = notes.iter().flat_map(|&n| [[0x97, n, 127], [0x97, n, 0]]);
+        desk.midi
+            .test_message(&desk, "lab-flx", packets.collect())?;
+        thread::sleep(Duration::from_millis(100));
+        anyhow::Ok(desk.mode.lock().session()?.planned().decks[0].pos.round())
+    };
+    let start = press(&[])?;
+    let jump = press(&[0x21])? - start;
+    let beats = |pos: f64| ((pos - start) / jump).round();
+    assert!(jump > 0., "The pad jumps");
+    assert_eq!(beats(press(&[0x21, 0x21])?), 2., "Reported twice");
+    assert_eq!(beats(press(&[0x21])?), 3., "A roll by hand counts");
+    let last = beats(press(&[0x20, 0x21, 0x20])?);
+    assert_eq!(last, 2., "Other pads in between always count");
+    Ok(())
+}
+
+#[test]
+fn a_deck_that_went_on_by_itself_forgives_a_press_by_habit() -> Result<()> {
+    let desk = eight()?;
+    let deck = || desk.mode.lock().session().unwrap().planned().decks[0];
+    let send = |op: &str, by_itself: bool| {
+        let d = deck();
+        desk.dispatch(json!({"cmd": "control", "goes_on": by_itself,
+            "change": {"op": op, "side": 0, "value": 0, "id": d.id, "rev": d.rev}}))?;
+        thread::sleep(Duration::from_millis(100));
+        anyhow::Ok(deck().playing)
+    };
+    assert!(send("play", true)?);
+    assert!(send("pause", false)?, "The hand was on its way to Play");
+    thread::sleep(Duration::from_millis(1000));
+    assert!(!send("pause", false)?, "Later it means Pause");
+    assert!(send("play", false)?);
+    assert!(!send("pause", false)?, "A start by hand stops at once");
+    Ok(())
+}
