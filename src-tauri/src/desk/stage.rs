@@ -180,7 +180,7 @@ impl Link {
     pub(super) fn addr(&self) -> &str {
         &self.addr
     }
-    fn clients(&self) -> usize {
+    pub(super) fn clients(&self) -> usize {
         let pages = self.shared.pages.lock();
         pages.iter().filter(|p| !p.spout).count()
     }

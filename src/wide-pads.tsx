@@ -137,7 +137,9 @@ const Shortcuts = memo(function Shortcuts(props: Props) {
                   }}
                 >
                   {bank === "hot" && <small>{index + page * 8 + 1}</small>}
-                  {art && <Icon name={art.icon} size={13} />}
+                  {art && art.icon !== "mark" && (
+                    <Icon name={art.icon} size={13} />
+                  )}
                   {short === "+" ? (
                     <Icon name="plus" size={11} />
                   ) : (
