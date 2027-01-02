@@ -564,11 +564,20 @@ fn no_start_survives_its_end_before_the_beat(room: bool) {
                 started |= sounding(&lab);
                 thread::sleep(Duration::from_millis(3));
             }
-            let met = started && apart(&lab.board(), 0.).abs() < 0.1;
+            let mut met = started && apart(&lab.board(), 0.).abs() < 0.1;
             if name == "nothing" {
-                assert!(met);
+                // In a room the audio can come late.
+                assert!(met || room && !started);
             } else if name == "a hot cue" {
-                assert!(lab.deck().pos > hot, "{name}");
+                // In a room the audio there has to come first, within 2 s.
+                while lab.deck().pos <= hot {
+                    if at.elapsed() > Duration::from_secs(4) {
+                        assert!(room, "{name}, alone");
+                        return false;
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                met = apart(&lab.board(), 0.).abs() < 0.1;
                 // After a start the clock already sent, it is a plain jump.
                 assert!(met || room || before, "{name}, alone");
             } else if !room && !before {

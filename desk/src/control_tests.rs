@@ -1,6 +1,9 @@
 //! Exercise the public desk commands against an in-memory, manually pumped session.
 use super::*;
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant},
+};
 
 struct Memory;
 impl preferences::Store for Memory {
@@ -1028,6 +1031,23 @@ fn loading() -> Result<(Core, Deck, impl Fn(&Core) -> Result<Deck>)> {
         step(core, 30)
     };
     Ok((core, deck, arrive))
+}
+/// In a room this takes as long as the way to its clock.
+#[test]
+fn a_hot_cue_is_taken_between_the_arrival_of_a_track_and_its_first_block() -> Result<()> {
+    let (core, d, _) = loading()?;
+    let clip = Clip::new(d.id, vec![[0.1; 2]; 480_000]);
+    core.lib.remember(Arc::new(clip));
+    let end = Instant::now() + Duration::from_secs(10);
+    while !core.mode.lock().session()?.planned().decks[0].ready() {
+        assert!(Instant::now() < end);
+        core.mode.lock().session()?.pump();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let sounds = core.mode.lock().session()?.live.lock().mix.board.decks[0];
+    assert!(!sounds.ready());
+    assert!(core.pad_deck(0, Bank::Hot, 0, None)?.ready());
+    Ok(())
 }
 fn choose(core: &Core, id: Id) -> Result<Deck> {
     let m = json!({"op":"select","side":0,"id":id});

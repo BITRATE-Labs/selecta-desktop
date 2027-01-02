@@ -820,9 +820,11 @@ impl Core {
         page: u8,
         expected: Option<(Id, u64, Bank, u8)>,
     ) -> Result<Deck> {
-        let planned = self.mode.lock().session()?.planned().decks[i];
+        let (now, planned) = controls::boards(self.mode.lock().session()?);
+        let (now, planned) = (now.decks[i], planned.decks[i]);
         // A hot cue waits for its track, as Play does.
-        let waits = bank == Bank::Hot && planned.id != Id::default() && !planned.ready();
+        let here = now.ready() && (now.id, now.rev) == (planned.id, planned.rev);
+        let waits = bank == Bank::Hot && planned.id != Id::default() && !here;
         let d = if bank == Bank::Sampler || waits {
             planned
         } else {

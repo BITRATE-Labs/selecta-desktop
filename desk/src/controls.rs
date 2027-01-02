@@ -446,7 +446,7 @@ fn silent(s: &Session, m: &Change) -> bool {
 }
 
 /// What sounds, and what it will be once every accepted move has happened.
-fn boards(s: &Session) -> (Board, Board) {
+pub(super) fn boards(s: &Session) -> (Board, Board) {
     let mix = &s.live.lock().mix;
     (mix.board, mix.forecast().2)
 }
