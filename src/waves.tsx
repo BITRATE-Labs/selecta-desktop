@@ -603,7 +603,11 @@ export function Wave({
     const nearest =
       mix ??
       nearestNote(notes, x, pointer, y, bounds[1]) ??
-      nearestSection({ points, sections, markers: view.markers, cue, w: box.width }, x, pointer);
+      nearestSection(
+        { points, sections, markers: view.markers, cue, w: box.width },
+        x,
+        pointer,
+      );
     describe(nearest, mix?.mark, e.clientX);
   }
 
@@ -767,7 +771,11 @@ export function Wave({
         const box = e.currentTarget.getBoundingClientRect();
         const { x, pointer, y } = pointerLocation(e, box);
         const note = nearestNote(notes, x, pointer, y, bounds[1]);
-        const section = nearestSection({ points, sections, markers: view.markers, cue, w: bounds[0] }, x, pointer);
+        const section = nearestSection(
+          { points, sections, markers: view.markers, cue, w: bounds[0] },
+          x,
+          pointer,
+        );
         if (!note && !section) return;
         show(undefined);
         e.preventDefault();
