@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { controls } from "../web/cdp.mjs";
+import { drawnPaths } from "./drawn-paths.mjs";
 
 export async function checkMonitors(suite) {
   const { e, call, edge, expect, same, ok, shot, open, resize } = suite;
@@ -62,13 +63,16 @@ export async function checkMonitors(suite) {
   await pick("master", "right");
   await layout([], ["master"], "bars");
   const curve = get(master + " .spectrumCurve");
-  await expect(
-    `window.readBands>2 && [...${curve}.querySelectorAll("g path")].every(p => p.getAttribute("d")?.split(" Q").length===31) && ${curve}.querySelectorAll("g path").length===2`,
+  // First the filled result, then the levels before a cut and before a lift.
+  await e(
+    drawnPaths +
+      `window.curves = (q) => document.querySelector(q + " .spectrumCurve canvas")?.paths ?? [];
+       window.apart = (q) => { const [,cut,lift] = curves(q).map(d => +d.split(" ")[1]); return cut - lift; };0`,
   );
-  await expect(`(()=> {
-    const [cut,lift] = ${curve}.querySelectorAll("g path");
-    return Math.abs(cut.getPointAtLength(0).y-lift.getPointAtLength(0).y-12.25)<0.15;
-  })()`);
+  await expect(
+    `window.readBands>2 && curves(".deckProgram").length===3 && curves(".deckProgram").every(d => d.split(" Q").length===31)`,
+  );
+  await expect('Math.abs(apart(".deckProgram")-12.25)<0.15');
   same(await e("window.startedStage"), 0);
   await close();
   // Hold one request open. Opening the sound controls must not create a second reader.
@@ -80,24 +84,20 @@ export async function checkMonitors(suite) {
   await expect("!!document.querySelector('#master-panel .spectrumCurve')");
   same(await e("window.readBands"), pending);
   await e("window.releaseBands();window.holdBands=null");
-  await expect(
-    `!!document.querySelector("#master-panel .spectrumCurve g path[d]")`,
-  );
+  await expect('curves("#master-panel").length===3');
   // Change only the three band readings. Both views must update in lockstep.
   await e(`snap.view.board.output.multiband=true;
     snap.view.levels.bands=[[1,4,1],[2,1,0],[0,2,3]];snap.token++`);
   await expect(`(()=> {
-    const paths = q=>[...document.querySelectorAll(q+" .spectrumCurve g path")];
-    const [cut,lift] = paths(".deckProgram");
-    return Math.abs(cut.getPointAtLength(0).y-lift.getPointAtLength(0).y-22.75)<0.15 &&
-      paths("#master-panel").every((p,i)=>p.getAttribute("d")===[cut,lift][i].getAttribute("d"));
+    const shown = curves(".deckProgram");
+    return Math.abs(apart(".deckProgram")-22.75)<0.15 &&
+      curves("#master-panel").every((d,i)=>d===shown[i]);
   })()`);
   await e(`Object.assign(snap.view.board.output,{rider:true,rider_max:1});
     Object.assign(snap.view.levels,{rider:6.1,rider_state:"cutting",limiting:1.1,bands:[[0,0,0],[0,0,0],[0,0,0]]});snap.token++`);
-  await expect(`[".deckProgram","#master-panel"].every(q=>{
-    const [cut,lift] = document.querySelectorAll(q+" .spectrumCurve g path");
-    return Math.abs(cut.getPointAtLength(0).y-lift.getPointAtLength(0).y-25.2)<0.15;
-  })`);
+  await expect(
+    `[".deckProgram","#master-panel"].every(q=>Math.abs(apart(q)-25.2)<0.15)`,
+  );
   await shot("master-auto-gain");
   await key("Escape");
   await expect("!document.querySelector('#master-panel')");

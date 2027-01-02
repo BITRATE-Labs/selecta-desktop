@@ -11,6 +11,7 @@ import { targets as mappedTargets } from "./control-choices";
 import { useLab } from "./labs";
 import {
   deckPresentation,
+  showsTempo,
   type Preference,
   type Presentation,
 } from "./deck-presentation-rule";
@@ -84,6 +85,11 @@ export function DeckPresentationProvider({
 }
 export function useDeckPresentation(i: number) {
   return useContext(PresentationContext)?.[i];
+}
+
+export function useTempoFader(i: number, layout: boolean) {
+  const preference = useSetting("deckPresentation", String(i)) as Preference;
+  return useLab("deckPresentation") ? showsTempo(preference, layout) : layout;
 }
 
 export function DeckPresentationSettings() {

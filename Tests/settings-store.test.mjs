@@ -6,6 +6,7 @@ import {
   canUndoSettingsChange,
   chosen,
   defaultFor,
+  followDesk,
   getChosenSettingNames,
   getSetting,
   markNotesShown,
@@ -286,5 +287,33 @@ test("a native reset asks its ordinary guard before clearing a choice", async ()
     assert.equal(getSetting("midi.jog_media"), true);
   } finally {
     delete globalThis.window;
+  }
+});
+
+test("review follows the desk except for what is chosen in review", async () => {
+  const f = fixture();
+  await f.open();
+  setSettings({
+    "view.transport@controller.mix": "minimal",
+    "view.pads@controller.mix": false,
+    "view.locked@controller": true,
+  });
+  followDesk("controller");
+  try {
+    assert.equal(getSetting("view.transport@review.mix"), "minimal");
+    assert.equal(getSetting("view.pads@review.mix"), false);
+    assert.equal(getSetting("view.locked@review"), true);
+    assert.equal(chosen("view.pads@review.mix"), false);
+    setSettings({ "view.pads@review.mix": true });
+    await settingsSaved();
+    assert.equal(getSetting("view.pads@review.mix"), true);
+    assert.equal(getSetting("view.pads@controller.mix"), false);
+    await resetSettings(["view.pads@review.mix"]);
+    assert.equal(getSetting("view.pads@review.mix"), false);
+    // Review picked as the preset of the desk has its own defaults.
+    followDesk("review");
+    assert.equal(getSetting("view.waveHeight@review.stack"), 238);
+  } finally {
+    followDesk("keyboard");
   }
 });

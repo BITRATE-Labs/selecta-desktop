@@ -32,23 +32,6 @@ export function updateButton(s: UpdateView | undefined, restarting: boolean) {
   return { label: "Update " + version, version, ready: false };
 }
 
-export function restartWarning(
-  playing: boolean,
-  recording?: "background" | "manual",
-) {
-  const actions = [
-    playing && "stop playback",
-    recording === "manual" && "save your recording",
-    recording === "background" && "save your background recording",
-    "restart Selecta",
-  ].filter((text): text is string => !!text);
-  return (
-    "This will end your session, " +
-    new Intl.ListFormat("en").format(actions) +
-    "."
-  );
-}
-
 export const nameLimit = 28;
 // Control characters and bidirectional overrides can disguise a name in the room.
 const hidden = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu;

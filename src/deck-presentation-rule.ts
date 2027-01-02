@@ -15,6 +15,10 @@ export function readPresentation(saved: string | null): Preference[] {
   });
 }
 
+/** Auto leaves the tempo fader to the DJ's own layout. */
+export const showsTempo = (preference: Preference, layout: boolean) =>
+  preference === "auto" ? layout : preference === "full";
+
 export function deckPresentation(
   i: number,
   preference: Preference,

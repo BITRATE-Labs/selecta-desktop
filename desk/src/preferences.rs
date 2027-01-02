@@ -291,6 +291,10 @@ impl Profile {
             self.store.changed(&state.saved);
         }
     }
+    /// A saved choice of the window.
+    pub fn value(&self, key: &str) -> Value {
+        self.current.lock().saved.value(key)
+    }
     pub fn deck_setting(&self, v: &Value) -> Result<()> {
         if v["setting"] == "analysis_bpm" {
             let range = field(v, "value")?;

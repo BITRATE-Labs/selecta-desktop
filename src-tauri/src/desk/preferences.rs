@@ -11,6 +11,8 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub(super) const FILE: &str = "decks.json";
+
 struct File {
     latest: Arc<Mutex<Saved>>,
     pending: Sender<Option<Sender<()>>>,
@@ -65,7 +67,7 @@ fn save(path: &Path, value: &Saved) -> Result<()> {
 }
 
 pub(crate) fn open(root: &Path) -> Result<Profile> {
-    let path = root.join("decks.json");
+    let path = root.join(FILE);
     let fault = Arc::new(Mutex::new(None));
     let mut value = read(&path, &mut fault.lock())?;
     Midi::import_preferences(root, &mut value);

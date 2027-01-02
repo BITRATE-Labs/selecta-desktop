@@ -2,7 +2,7 @@ import { useRef, useSyncExternalStore } from "react";
 import { canImportFiles } from "./explorer";
 import { deckTarget } from "./track-placement";
 import { cssSide, incoming, waveDeck } from "./api";
-import { useDeckPresentation, useRoomView } from "./deck-presentation";
+import { useRoomView, useTempoFader } from "./deck-presentation";
 import { useGridReview } from "./deck-grid";
 import { DeckHeader } from "./deck-header";
 import { deckState, type DeckState, type StripProps } from "./deck-state";
@@ -200,7 +200,7 @@ function markButtons(state: DeckState) {
 
 export function Strip(props: StripProps) {
   const { i, layout } = props;
-  const presentation = useDeckPresentation(i);
+  const pitch = useTempoFader(i, layout.pitch);
   const density = useRoomView();
   const folded = !!(density.folded & (1 << i));
   useSyncExternalStore(onPress, () => pressOn(i));
@@ -210,7 +210,6 @@ export function Strip(props: StripProps) {
   const pendingGrid = useGridReview(state);
   const marks = markButtons(state);
   const which = cssSide(i);
-  const pitch = presentation ? presentation === "full" : layout.pitch;
   return (
     <section
       className={"deck " + which}
