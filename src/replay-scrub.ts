@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { issue, type Listen } from "./api";
+import { glide } from "./glide";
 import { recordingClock as clock } from "./mix-labels";
 import { replaySpace } from "./replay-transport";
 import { current } from "./motion";
@@ -25,14 +26,20 @@ export function useReplayScrub(review: Listen, total: number) {
   const line = useRef<HTMLElement>(null);
   const slider = useRef<HTMLInputElement>(null);
   const time = useRef<HTMLSpanElement>(null);
+  // The frame on the clock. The thumb stays behind while it plays.
+  const shownAt = useRef(0);
   const update = useRef<(snapshot: Listen) => void>(undefined);
   const key = review.key;
   useLayoutEffect(() => {
     const button = listen.current!;
     const lanes = chart.current!;
     const input = slider.current!;
-    const needle = line.current!;
+    const needle = glide(line.current!, "translateX(0)", "translateX(100%)");
     const timer = time.current!;
+    // Put in once and then changed in place. A new text node each frame makes
+    // the window work out the style of every element again.
+    const shown = document.createTextNode("");
+    timer.replaceChildren(shown);
     let state: Listen;
     let drag:
       | {
@@ -48,7 +55,7 @@ export function useReplayScrub(review: Listen, total: number) {
     let pending: { at: number; resume: boolean; seeks: number } | undefined;
     let idle = 0;
     let raf = 0;
-    let last = -1;
+    shownAt.current = -1;
 
     function paint() {
       raf = 0;
@@ -65,12 +72,16 @@ export function useReplayScrub(review: Listen, total: number) {
           (follow && packet?.seeks === state.seeks
             ? Math.round(reviewFrame(packet, now(), state.cursor, total))
             : state.cursor));
-      if (!drag && input.valueAsNumber !== at) input.valueAsNumber = at;
-      if (at !== last) {
-        last = at;
-        needle.style.transform = "translate3d(" + (100 * at) / total + "%,0,0)";
-        timer.textContent = clock(at, true);
-        input.setAttribute("aria-valuetext", timer.textContent);
+      // While it plays, only as often as the thumb can be seen to move. Each
+      // change paints the whole width of the window again.
+      const behind = Math.abs(input.valueAsNumber - at);
+      if (!drag && behind > (follow ? total / 8000 : 0))
+        input.valueAsNumber = at;
+      if (at !== shownAt.current) {
+        shownAt.current = at;
+        needle.to(at / total);
+        shown.data = clock(at, true);
+        input.setAttribute("aria-valuetext", shown.data);
       }
       if (follow) schedule();
     }
@@ -85,6 +96,8 @@ export function useReplayScrub(review: Listen, total: number) {
     function start(id: number | string, lane = false) {
       if (drag) return;
       cancelled = undefined;
+      // An arrow key steps from the frame on the clock.
+      if (shownAt.current >= 0) input.valueAsNumber = shownAt.current;
       const resume = pending?.resume ?? state.playing;
       drag = {
         id,
@@ -201,6 +214,7 @@ export function useReplayScrub(review: Listen, total: number) {
       lanes.removeEventListener("pointerdown", laneDown);
       lanes.removeEventListener("pointermove", laneMove);
       cancelAnimationFrame(raf);
+      needle.stop();
       input.removeEventListener("pointerdown", down);
       input.removeEventListener("input", move);
       input.removeEventListener("keydown", keyDown);
@@ -214,5 +228,5 @@ export function useReplayScrub(review: Listen, total: number) {
     };
   }, [key, total]);
   useLayoutEffect(() => update.current?.(review), [review]);
-  return { line, slider, time, chart, listen };
+  return { line, slider, time, chart, listen, shownAt };
 }

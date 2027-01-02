@@ -37,7 +37,7 @@ The app reads a temporary copy of the database and saves a local index of names,
 
 **Check for changes** looks for saved database changes on startup and about once a minute while the window is visible and the decks, recorder and review are idle. Turn it off to stay on your last snapshot. Use **Refresh** to read changes now, including after reconnecting a music drive. For XML, export again to the same file. **Check for changes** looks at that file on startup.
 
-Your changes stay in this app. If both libraries set the same pad, your cue wins here. Use the flag on the deck to see, hide or restore an imported mark. Removing your local pad reveals the source cue unless you hid it. See [how cues and plays combine](Library-and-pads.md#how-does-a-library-refresh-work).
+Your changes stay in this app. If both libraries set the same pad, your cue wins here. Cues and loops keep their Rekordbox color until you choose one here. An XML export writes the same green on a green cue and on one without a color, so both keep Selecta’s colors. Use the flag on the deck to see, hide or restore an imported mark. Removing your local pad reveals the source cue unless you hid it. See [how cues and plays combine](Library-and-pads.md#how-does-a-library-refresh-work).
 
 ## What might be missing?
 

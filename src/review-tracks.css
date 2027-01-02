@@ -19,8 +19,8 @@
   flex-direction: column;
 }
 main.reviewMode
-  .workspaceBody:has(> .timeline[data-expanded="true"])
-  > :is(.performance, .divider) {
+  .workspaceBody
+  > :is(.performance, .divider):has(~ .timeline[data-expanded="true"]) {
   display: none;
 }
 .timeline > :not(.reviewDetails) {

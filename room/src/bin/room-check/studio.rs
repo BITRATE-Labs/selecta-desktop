@@ -168,7 +168,7 @@ fn room_shares_the_creators_master_and_live_processing_but_keeps_monitoring_loca
     host.act(0, Op::ResetOutput, 0.)?;
     for desk in [&host, &peer, &late] {
         desk.wait("shared master reset", |s| {
-            s.board().output == MasterBus::performance()
+            s.board().output == MasterBus::banded()
         })?;
     }
     assert_eq!(phones(&host), owner_monitor);

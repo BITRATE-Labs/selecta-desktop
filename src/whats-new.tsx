@@ -71,7 +71,7 @@ function MasterChoice({ quiet }: { quiet: boolean }) {
       <div role="status" className="noteMaster">
         {answer === "keep"
           ? "You kept your Master settings."
-          : "Master now uses three bands and upward compression."}
+          : "Master now uses the new defaults."}
       </div>
     );
   if (!done || done.includes("master-dynamics-v1")) return null;
@@ -79,18 +79,15 @@ function MasterChoice({ quiet }: { quiet: boolean }) {
     <section className="noteMaster" data-id="notes-master">
       <h3>Master dynamics</h3>
       <p>
-        New profiles process bass, mids and highs separately. Upward compression
-        can bring quiet passages up by 1 dB. Your settings stay as they are
-        unless you choose the new defaults.
+        New profiles leave a single track’s dynamics as they are. Your settings
+        stay as they are unless you choose the new defaults.
       </p>
       <details>
         <summary>What changes</summary>
         <p>
-          Three bands and upward compression turn on. Upward compression and
-          Auto gain share a 1 dB boost limit. The upward compressor uses a −36
-          dBFS threshold, a 1.5∶1 ratio, 300 ms attack, 4 ms release and no
-          makeup gain. Your EQ, downward compressor settings, limiter and
-          headroom stay as you set them.
+          Compressor, upward compression and 3 bands turn off. Peak limiter,
+          Soft clip and Auto gain turn on. Headroom is 4 dB and the ceiling −1.5
+          dBFS. Your EQ stays.
         </p>
       </details>
       <div>

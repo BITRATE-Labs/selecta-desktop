@@ -357,7 +357,7 @@ export function CueForm({
         </fieldset>
         <MarkerName
           name={source ? label(m) : m.name}
-          art={art}
+          marker={m}
           save={
             source || blocked
               ? undefined
@@ -417,7 +417,7 @@ export function CueForm({
             save={({ text }) => save(changeMarker(saved, { note: text }))}
           />
           <IconChoice
-            value={art}
+            marker={m}
             place={place}
             apply={(art) => change({ art })}
           />

@@ -6,6 +6,7 @@ import {
   canUndoSettingsChange,
   chosen,
   defaultFor,
+  followDesk,
   getChosenSettingNames,
   getSetting,
   markNotesShown,
@@ -286,5 +287,50 @@ test("a native reset asks its ordinary guard before clearing a choice", async ()
     assert.equal(getSetting("midi.jog_media"), true);
   } finally {
     delete globalThis.window;
+  }
+});
+
+test("Undo leaves review following the desk, except for its own previous value", async () => {
+  const f = fixture();
+  await f.open();
+  const id = "0.8.2-playhead";
+  f.edit(({ about }) => {
+    about.told = [{ id, old: { "view.playhead@review.mix": 40 } }];
+  });
+  await f.open();
+  await undoSettingsChange(id);
+  assert.equal(canUndoSettingsChange(id), false);
+  assert.equal(getSetting("view.playhead@review.stack"), 50);
+  assert.equal(getSetting("view.playhead@review.mix"), 40);
+  setSetting("view.playhead", 20, "keyboard.stack");
+  await settingsSaved();
+  assert.equal(getSetting("view.playhead@review.stack"), 20);
+});
+
+test("review follows the desk except for what is chosen in review", async () => {
+  const f = fixture();
+  await f.open();
+  setSettings({
+    "view.transport@controller.mix": "minimal",
+    "view.pads@controller.mix": false,
+    "view.locked@controller": true,
+  });
+  followDesk("controller");
+  try {
+    assert.equal(getSetting("view.transport@review.mix"), "minimal");
+    assert.equal(getSetting("view.pads@review.mix"), false);
+    assert.equal(getSetting("view.locked@review"), true);
+    assert.equal(chosen("view.pads@review.mix"), false);
+    setSettings({ "view.pads@review.mix": true });
+    await settingsSaved();
+    assert.equal(getSetting("view.pads@review.mix"), true);
+    assert.equal(getSetting("view.pads@controller.mix"), false);
+    await resetSettings(["view.pads@review.mix"]);
+    assert.equal(getSetting("view.pads@review.mix"), false);
+    // Review picked as the preset of the desk has its own defaults.
+    followDesk("review");
+    assert.equal(getSetting("view.waveHeight@review.stack"), 238);
+  } finally {
+    followDesk("keyboard");
   }
 });

@@ -98,18 +98,26 @@ impl Core {
         }
         press.decks.retain(|&edit| {
             available_input(host, action, edit.0)
-                && action.eligible(&live, who, edit)
+                // A room plans a load a moment before it is here.
+                && (matches!(action, Transport::Stop { .. }) || action.eligible(&live, who, edit))
                 && action.eligible(&planned, who, edit)
         });
         let moves = press.changes(&planned, who)?;
         if action == Transport::Play {
             ensure!(!moves.is_empty(), "No paused decks ready to play");
             host.pressed();
-        } else if moves.is_empty() {
+        } else if moves.is_empty() && press.decks.is_empty() {
             return Ok(());
+        }
+        if !action.paired() {
+            // A deck that still loads has no move, only a start to take back.
+            for &(side, ..) in &press.decks {
+                self.plays.lock()[side] = Default::default();
+            }
         }
         s.transport(press)?;
         for m in &moves {
+            self.remember_start(s, m);
             host.noted(m);
         }
         Ok(())

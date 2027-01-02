@@ -1,8 +1,13 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons";
-import type { PadBank } from "./music";
-import { extraBanks, moreBanks, moveBank, padNames } from "./pad-banks";
+import {
+  extraBanks,
+  moreBanks,
+  moveBank,
+  padNames,
+  type PadTab,
+} from "./pad-banks";
 import {
   defaultFor,
   setSetting,
@@ -15,7 +20,7 @@ import "./pad-tabs.css";
 const key = "decks.padTabs";
 
 export function usePadTabs() {
-  return useSetting(key) as PadBank[];
+  return useSetting(key) as PadTab[];
 }
 
 export function PadTabsEditor({ close }: { close: () => void }) {
@@ -105,7 +110,7 @@ export function PadTabsEditor({ close }: { close: () => void }) {
           <p role="status">
             {extra.length
               ? extra.map((mode) => padNames[mode]).join(" → ")
-              : "Add Beat jump, Hot cue, Loop or Key shift to show extra pads."}
+              : "Add Beat jump, Hot cue, Memory cue, Loop or Key shift to show extra pads."}
           </p>
         </section>
         {error && <p role="alert">Couldn’t save pad tabs. Try again.</p>}
@@ -113,7 +118,7 @@ export function PadTabsEditor({ close }: { close: () => void }) {
           <button
             className="bare"
             disabled={saving}
-            onClick={() => change(defaultFor(key) as PadBank[])}
+            onClick={() => change(defaultFor(key) as PadTab[])}
           >
             Use defaults
           </button>
