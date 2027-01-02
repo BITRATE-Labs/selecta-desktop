@@ -6,7 +6,7 @@ export const useMissing = () => useSetting("library.missing");
 export const showMissing = (value: boolean) =>
   setSetting("library.missing", value);
 
-const listed = (t: Song) => t.remote || canDragSong(t);
+const listed = (t: Song) => t.remote || t.friendIssue || canDragSong(t);
 export function listedCount(rows: Song[]) {
   let count = 0;
   for (const row of rows) if (listed(row)) count++;

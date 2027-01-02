@@ -1,0 +1,212 @@
+/* A column beside the library. The panes keep the rest of the width. */
+.crate {
+  --friends: clamp(270px, 31rem, 100%);
+}
+.crate:has(> .friendsPane) {
+  padding-right: var(--friends);
+}
+.crate:has(> .friendsPane) > .cloudLibrary {
+  right: var(--friends);
+}
+.crate:has(> .friendsPane) > .joinRequests {
+  right: calc(var(--friends) + 10px);
+  width: min(520px, calc(100% - var(--friends) - 20px));
+}
+.friendsPane {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 0 auto;
+  width: var(--friends);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: 0 10px;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 1.3rem;
+}
+.friendsPane > header,
+.friendAdd {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-right: -5px;
+  padding: 7px 0;
+  background: var(--panel);
+}
+.friendsPane h2 {
+  flex: 1;
+  font-size: 1.4rem;
+}
+.friendsPane button {
+  font-size: 1.25rem;
+  min-height: 26px;
+  padding: 2px 9px;
+  flex: none;
+}
+.friendsPane button.bare {
+  padding: 2px 5px;
+}
+.friendAdd input {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 8px;
+}
+.friendAnswer {
+  margin: 0 0 6px;
+  color: var(--accent);
+}
+.friendAnswer:empty {
+  display: none;
+}
+.friendsPane .friendProblem,
+.friendsPane [role="alert"].friendProblem {
+  margin: 0 0 6px;
+  color: var(--amber);
+}
+.friendList {
+  flex: 1 0 auto;
+  outline: none;
+}
+.friendList h3 {
+  margin: 10px 0 3px;
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.friendList section:first-child h3 {
+  margin-top: 0;
+}
+.friendsPane ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.friendsPane li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 3px 4px;
+  border-radius: 3px;
+}
+.friendList li:hover {
+  background: #222a35;
+}
+.friendsPane li .djAvatar,
+.friendsPane li .djAvatar img {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  font-size: 1.15rem;
+}
+/* Here: a ring on the picture. Gone: the picture steps back. */
+.friendsPane li[data-here] .djAvatar {
+  box-shadow:
+    0 0 0 2px var(--panel),
+    0 0 0 4px var(--green);
+}
+.friendsPane li[data-id="friend"]:not([data-here]) .djAvatar {
+  opacity: 0.6;
+}
+.friendName {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  padding-left: 5px;
+}
+.friendName > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.friendName b {
+  font-weight: 600;
+}
+.friendsPane li[data-here="playing"] .friendName small {
+  color: var(--green);
+}
+.friendChoices {
+  flex: none;
+}
+.friendSwitches {
+  display: grid;
+  flex: none;
+  margin-top: 8px;
+  padding: 5px 0 7px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.friendSwitches button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border: none;
+  background: none;
+  box-shadow: none;
+  padding: 2px 0;
+}
+.friendSwitches button span {
+  min-width: 3.2em;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #303947;
+  text-align: center;
+  font-weight: 600;
+}
+.friendSwitches button[aria-checked="true"] span {
+  background: var(--accent);
+  color: var(--dark);
+}
+.friendMenu {
+  min-width: 20rem;
+}
+.friendMenu > strong {
+  padding: 4px 8px;
+}
+footer[data-without~="tight"] .friendsButton {
+  padding-inline: 1px;
+}
+.friendsButton small {
+  color: var(--green);
+  font-weight: 650;
+}
+.friendsWaiting {
+  min-width: 1.5em;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--amber);
+  color: #1b1205;
+  font-size: 1.1rem;
+  line-height: 1.45;
+  text-align: center;
+}
+.friendMark .djAvatar,
+.friendMark .djAvatar img,
+.sharedAudio .djAvatar,
+.sharedAudio .djAvatar img {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  font-size: 0.8rem;
+}
+/* With room for it, the switches stay in view. */
+@container browser (min-height: 400px) {
+  .friendSwitches {
+    position: sticky;
+    bottom: 0;
+  }
+}
+/* Beside the decks the library is too narrow for two columns. */
+@container browser (max-width: 340px) {
+  .friendsPane {
+    left: 0;
+    width: auto;
+  }
+}

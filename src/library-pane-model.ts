@@ -1,3 +1,4 @@
+import { useFriendSource } from "./friend-library";
 import { useColumns } from "./use-columns";
 import { useFavorites, useHidden } from "./use-hidden";
 import { firstVisible } from "./queue-pick";
@@ -331,13 +332,19 @@ function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
   );
   const history = useHistorySource(p.source, catalog.items);
   const mixes = useMixSource(p.source, catalog.items);
-  const listed = remote ?? machine ?? vault ?? personal ?? history ?? mixes;
+  const friend = useFriendSource(p.source);
+  const listed =
+    remote ?? machine ?? vault ?? friend ?? personal ?? history ?? mixes;
   const keys = useMemo(
     () => (listed ? keysIn(listed.tracks, camelot) : localKeys),
     [listed, camelot, localKeys],
   );
 
-  const source = resolveSource(props, p, !!(machine || vault));
+  const source = resolveSource(
+    props,
+    p,
+    !!(machine || vault || (friend && !friend.gone)),
+  );
   const playlist = catalog.byList.get(source);
   // Playlist notes live on the desktop shelf. Queue, practice and service
   // playlists have no entry there, even when they expose positions for drag.
@@ -361,6 +368,7 @@ function usePaneSource(props: PanelProps, { p, update }: PaneSettings) {
     listed,
     vault,
     machine,
+    friend,
     keys,
     playlist,
     playlistNotes,

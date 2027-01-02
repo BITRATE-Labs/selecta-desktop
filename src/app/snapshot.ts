@@ -25,6 +25,7 @@ import {
 } from "../play-press";
 import { type BrowserApi } from "../library";
 import { reconcilePlays } from "../music";
+import { movePointers } from "../pointers";
 import { roomSnapshot } from "../public-rooms";
 import { roomDeckSync } from "../room-decks";
 import { SessionPlays } from "../session-plays";
@@ -67,6 +68,7 @@ const followRoom = roomDeckSync(send, complain, () =>
 );
 function showRoom(x: Snapshot, last: RefObject<number>) {
   roomSnapshot(x.room, x.view.board.decks);
+  movePointers(x.room?.group?.pointers);
   followRoom(x, performance.now());
   voiceSnapshot(x);
   for (const draw of micMeters) draw(x);
@@ -90,7 +92,8 @@ export function libraryReads() {
   let read = -Infinity;
   return (x: Snapshot, now: number) => {
     const { generation, asked, importing } = x;
-    if (last && generation !== last.generation) since ??= now;
+    // The library was asked for before the first snapshot. Compare them once.
+    if (generation !== last?.generation) since ??= now;
     const wanted =
       asked === undefined ||
       asked !== last?.asked ||

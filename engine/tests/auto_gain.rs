@@ -84,11 +84,26 @@ fn an_isolated_hit_never_ducks_the_preceding_music() {
 }
 
 #[test]
-fn performance_uses_gentle_three_band_lift_and_preserves_saved_dynamics() {
+fn a_reset_reaches_the_defaults_through_the_strip_that_0_8_8_knows() {
+    let mut bus = MasterBus {
+        ceiling: -3.,
+        ..MasterBus::default()
+    };
+    bus.set(Op::ResetOutput, 0.).unwrap();
+    // Recordings and rooms from 0.8.8 hold this one move alone.
+    assert_eq!(bus, MasterBus::banded());
+    for (op, value) in MasterBus::RESET {
+        bus.set(op, value).unwrap();
+    }
+    assert_eq!(bus, MasterBus::performance());
+}
+
+#[test]
+fn performance_leaves_dynamics_off_and_preserves_saved_ones() {
     let mut full = MasterBus::performance();
-    assert!(full.valid() && full.compressor && full.limiter && full.clip && full.rider);
-    assert!(full.multiband && full.upward);
-    assert_eq!((full.rider_max, full.lift_max, full.makeup), (2., 2., 0.));
+    assert!(full.valid() && full.limiter && full.clip && full.rider);
+    assert!(!full.compressor && !full.multiband && !full.upward);
+    assert_eq!((full.rider_max, full.lift_max, full.makeup), (0., 2., 0.));
     assert_eq!((full.lift_threshold, full.lift_ratio), (-22., 1.5));
     assert_eq!(
         (full.lift_attack_ms, full.lift_release_ms, full.lift_makeup),
@@ -111,7 +126,7 @@ fn performance_uses_gentle_three_band_lift_and_preserves_saved_dynamics() {
 
 fn audition(levels: &[f32], master: f32) -> Mixer {
     let mut m = Mixer::default();
-    m.board.output = MasterBus::performance();
+    m.board.output = MasterBus::banded();
     m.board.master = master;
     for (i, &level) in levels.iter().enumerate() {
         let data = (0..(SECOND * 6))
@@ -185,7 +200,7 @@ fn a_hot_input_and_an_equally_loud_overlap_are_controlled_the_same_way() {
 #[test]
 fn a_response_choice_changes_timing_together_and_preserves_the_signal_path() {
     let mut m = Mixer::default();
-    let original = MasterBus::performance();
+    let original = MasterBus::banded();
     m.board.output = original;
     for (choice, attack_ms, recovery_db_s, hold_s) in [
         (0., 1500., 0.3, 30.),
@@ -261,7 +276,7 @@ fn response_controls_have_bounds_and_reject_unknown_presets() {
     bus.response.hold_s = 31.;
     assert!(!bus.valid());
     bus.set(Op::ResetOutput, 0.).unwrap();
-    assert_eq!(bus, MasterBus::performance());
+    assert_eq!(bus, MasterBus::banded());
 }
 
 fn cut_and_return(choice: f64) -> (f32, f32) {
@@ -600,7 +615,7 @@ fn saved_lift() -> MasterBus {
         rider_max: 6.,
         lift_max: 2.,
         response: GainResponse::default(),
-        ..MasterBus::performance()
+        ..MasterBus::banded()
     }
 }
 
@@ -684,7 +699,7 @@ fn fast_lift_keeps_the_shared_budget_and_never_clips_a_short_kick() {
         });
         m.board.output = MasterBus {
             multiband: split,
-            ..MasterBus::performance()
+            ..MasterBus::banded()
         };
         let cap = m.board.output.rider_max;
         let ceiling = 10_f32.powf(m.board.output.ceiling / 20.);
@@ -738,12 +753,12 @@ fn rider_cap_round_trips_and_drop_sheds_maximum_lift() {
     assert_eq!(m.board.output.rider_max, 0.);
     m.board.output.set(Op::RiderMax, 2.).unwrap();
     m.board.output.set(Op::ResetOutput, 0.).unwrap();
-    assert_eq!(m.board.output, MasterBus::performance());
+    assert_eq!(m.board.output, MasterBus::banded());
 }
 
 #[test]
-fn performance_lift_enters_gradually_and_backs_off_on_a_loud_return() {
-    for output in [MasterBus::performance(), saved_lift()] {
+fn lift_enters_gradually_and_backs_off_on_a_loud_return() {
+    for output in [MasterBus::banded(), saved_lift()] {
         check_lift_envelope(output);
     }
 }

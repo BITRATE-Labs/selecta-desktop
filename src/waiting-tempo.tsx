@@ -19,7 +19,7 @@ function waits(t: Song) {
 /** The BPM cell of a track without a BPM. */
 export function WaitingTempo({ song }: { song: Song }) {
   const queue = useContext(Analysis);
-  if (song.remote) return "–";
+  if (song.remote || song.friendPlay) return "–";
   // A linked library keeps its own grids.
   if (!queue || song.source || (!queue.requested?.has(song.id) && !waits(song)))
     return "Set grid";

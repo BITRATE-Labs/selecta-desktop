@@ -36,8 +36,11 @@
   border: 2px solid var(--accent);
   border-top: 0;
 }
-.paneGrid:has(.controllerPane) .shelf:not(.controllerPane) {
-  opacity: 0.55;
+.paneGrid:has(.controllerPane) {
+  --other-shelf: 0.55;
+}
+.shelf:not(.controllerPane) {
+  opacity: var(--other-shelf, 1);
 }
 .editPages {
   display: flex;

@@ -74,12 +74,14 @@ impl Library {
     // This path is also used by the realtime control thread. No disk or
     // decoding gate here, even if the same file is currently being warmed.
     pub fn cached(&self, id: Id) -> Option<Arc<Clip>> {
-        self.cache
+        let played = self
+            .cache
             .lock()
             .played
             .iter()
             .find(|c| c.id == id)
-            .cloned()
+            .cloned();
+        played.or_else(|| self.borrowed_clip(id))
     }
     pub fn remember(&self, c: Arc<Clip>) {
         let mut cache = self.cache.lock();

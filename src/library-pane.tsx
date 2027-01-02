@@ -1,4 +1,4 @@
-import { Empty } from "./empty";
+import { Empty, Failed } from "./empty";
 import { PaneDestination } from "./track-placement";
 import { PlaylistMatch } from "./playlist-target";
 import { AbsentTracks } from "./track-visibility";
@@ -208,6 +208,13 @@ function playlistStatus(
     );
 }
 
+function friendStatus({ source: { friend } }: PaneView) {
+  if (friend?.problem)
+    return <Failed problem={friend.problem} retry={() => friend.again?.()} />;
+  if (friend?.reading) return <Empty state="busy" name="Loading tracks…" />;
+  return friend?.tracks.length ? <NoMatches /> : undefined;
+}
+
 function emptyHidden(view: PaneView) {
   return (
     <Empty
@@ -259,6 +266,7 @@ function emptyMessage(view: PaneView, syncButton: ReactNode) {
       />
     );
   if (view.source.vault) return <VaultEmpty />;
+  if (view.source.friend) return friendStatus(view);
   if (source === "hidden" && !sourceRows.length) return emptyHidden(view);
   if (source === "favorites" && !sourceRows.length)
     return (

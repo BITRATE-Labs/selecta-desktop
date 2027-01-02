@@ -85,6 +85,8 @@ export type Song = {
   vaultShare?: string;
   /** A playback offer only. Never a file to upload, save, or send to a room. */
   friendPlay?: import("./friend-vault").Borrowed;
+  /** A friend may have this track. `unavailable` says what went wrong. */
+  friendIssue?: boolean;
   /** The matching item in the signed-in member's Selecta library. */
   vaultFile?: string;
   remote?: boolean;

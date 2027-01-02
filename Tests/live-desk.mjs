@@ -41,7 +41,7 @@ export const live =
     if(current())land(side,playing);
   };
   // A controller changes the desk without the window. It only hears of it.
-  desk.controller=(side)=>{const playing=!decks[side].playing;void press({side,op:playing?"play":"pause"});dispatchEvent(new CustomEvent("desk-press",{detail:{sides:[side],playing,quantize:false}}));};
+  desk.controller=(side)=>{const playing=!decks[side].playing;void press({side,op:playing?"play":"pause"});dispatchEvent(new CustomEvent("desk-press",{detail:{sides:[side],playing}}));};
   desk.cut=(side)=>{timers.delete(side);land(side,false);};
   __TAURI_INTERNALS__.invoke=async(cmd,a)=>{
     const req=a?.req;

@@ -263,7 +263,7 @@ impl Library {
     }
     fn load_while(&self, id: Id, current: &dyn Fn() -> bool) -> Result<Arc<Clip>> {
         ensure!(current(), "Selection changed");
-        self.prepare(&self.lookup(id)?, None, current)
+        self.prepare(&self.loadable(id)?, None, current)
     }
     pub fn import(&self, path: &Path) -> Result<(usize, Vec<String>)> {
         let mut count = 0;
