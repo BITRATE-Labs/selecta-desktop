@@ -17,6 +17,7 @@ import { cueColor, cueText, cuePaths, type CueArt } from "./cue-art";
 import {
   mixDiamonds,
   noteFont,
+  sectionLabelLeft,
   tagSpan,
   visibleSections,
   type WaveSection,
@@ -44,7 +45,7 @@ function sameNote(a: Tag, b: Tag) {
   return (
     a.at === b.at &&
     a.end === b.end &&
-    a.bottom === b.bottom &&
+    a.sign === b.sign &&
     a.place === b.place &&
     a.hot === b.hot &&
     a.width === b.width &&
@@ -129,8 +130,8 @@ export function sameOverlay(a: Lane, b: Lane) {
   );
 }
 
-export const flagsOf = ({ place, width, bottom }: Tag, overview: boolean) =>
-  overview && place ? "none" : !width ? undefined : bottom ? "top" : "bottom";
+export const headOf = ({ place, width, hot }: Tag, overview: boolean) =>
+  (overview ? place : width) ? undefined : hot || place ? "pad" : "memory";
 
 // Everything that stands on one position of the track, for as long as the
 // window of nearby marks lasts.
@@ -157,12 +158,13 @@ function standing(lane: Lane, marks: Marks, { back, next, guide }: Calls) {
           at: n.at,
           role: n.role,
           ink: cueColor(n.art.ink),
-          flags: flagsOf(n, overview),
+          head: headOf(n, overview),
         });
     else
       for (const p of marks.points) {
         const role = p.art?.weight ?? "thin";
-        found.push({ at: p.at, role, ink: pointColor(p) });
+        const head = p.hot ? "pad" : "memory";
+        found.push({ at: p.at, role, ink: pointColor(p), head });
       }
     add("cue", cue);
   }
@@ -198,25 +200,22 @@ type Marks = Pick<
 // list. Preserve source order, including unsorted notes and delayed bass hits.
 // The painters still decide exact visibility at the current playhead. The
 // tags of a flag that has just left the view stay for the same reason.
-function nearby(lane: Lane, from: number, widestLabel: number) {
+function nearby(lane: Lane, from: number) {
   const { span, w, cue, markers } = lane;
   const first = from - span / 4,
     last = from + span / 4;
   const atFirst = (at: number) => ((at - first) * w) / span;
   const atLast = (at: number) => ((at - last) * w) / span;
-  const near = (at: number, pad: number) =>
-    atFirst(at) >= -pad && atLast(at) <= w + pad;
-  // An estimate yields to flags within nine pixels, even just off the edge.
-  const points = lane.points.filter((p) => near(p.at, 9));
+  const near = (at: number) => atFirst(at) >= 0 && atLast(at) <= w;
+  const points = lane.points.filter((p) => near(p.at));
   const sections = lane.sections?.filter(
-    (p) => near(p.at, 0) || (p.bass_at != null && near(p.bass_at, 0)),
+    (p) => near(p.at) || (p.bass_at != null && near(p.bass_at)),
   );
-  // A tag outside the view can cover the start of a label (seven pixels
-  // before the diamond plus four for clearance). A range can outlive both.
+  // Keep the tag of a marker just outside the view. A range can outlive both.
   const notes = lane.notes?.filter(
     (n) =>
       tagSpan(n, atLast(n.at))[0] <= w + 6 &&
-      (tagSpan(n, atFirst(n.at))[1] + 10 >= -widestLabel - 7 ||
+      (tagSpan(n, atFirst(n.at))[1] >= 0 ||
         (n.end != null && atFirst(n.end) > 0)),
   );
   return { first, last, points, sections, notes, cue, w, markers };
@@ -224,7 +223,6 @@ function nearby(lane: Lane, from: number, widestLabel: number) {
 
 export class WaveOverlay {
   private labels = new Map<string, number>();
-  private widestLabel = 0;
   private window?: ReturnType<typeof nearby>;
   private stacked?: { marks: Marks; calls: Calls; stacks: Stack[] };
 
@@ -236,7 +234,6 @@ export class WaveOverlay {
       previous.text !== lane.text;
     if (resize) {
       this.labels.clear();
-      this.widestLabel = 0;
     }
     if (resize || previous.sections !== lane.sections) this.measure(ctx, lane);
     const changed =
@@ -254,16 +251,14 @@ export class WaveOverlay {
     for (const { label } of lane.sections ?? []) {
       if (!label || this.labels.has(label)) continue;
       ctx.font = "bold " + sectionSize(lane) + "px Segoe UI";
-      const width = ctx.measureText(label).width + 6;
-      this.labels.set(label, width);
-      this.widestLabel = Math.max(this.widestLabel, width);
+      this.labels.set(label, ctx.measureText(label).width + 6);
     }
   }
 
   private marks(lane: Lane, from: number): Marks {
     if (lane.overview || lane.span <= 0) return lane;
     if (!this.window || from < this.window.first || from > this.window.last)
-      this.window = nearby(lane, from, this.widestLabel);
+      this.window = nearby(lane, from);
     return this.window;
   }
 
@@ -310,10 +305,9 @@ export class WaveOverlay {
     paintStacks(ctx, stacks, origin, lane, at);
     if (lane.calls?.stops.offset)
       paintStacks(ctx, relative(lane, head, at), origin, lane);
-    paintSections(view, marks, this.labels);
+    paintSections(view, marks, this.labels, paintFoot(view));
     if (markers && !marks.notes) paintIcons(view, marks.points);
     const tags = (markers && marks.notes) || [];
-    paintFoot(view, tags);
     if (!overview) this.tags(view, tags, stacks, origin, at);
     if (markers && lane.mixTags?.length) paintMix(view, lane.mixTags);
     paintArrows(ctx, stacks, origin, lane);
@@ -402,14 +396,19 @@ function paintTag({ ctx, lane: { w, h, scale }, x: position }: View, n: Tag) {
   const column = Math.round(position(n.at) * scale);
   const [l, r] = lineAt(column, n.role, scale);
   const x = n.left ? l / scale - n.width : r / scale,
-    y = n.bottom ? h - height : 0,
-    mid = y + height / 2 + 0.5;
+    mid = height / 2 + 0.5;
   ctx.fillStyle = "#0b1019";
-  ctx.fillRect(x - Number(n.left), y - 1, n.width + 1, height + 2);
+  ctx.fillRect(x - Number(n.left), 0, n.width + 1, height + 1);
   ctx.fillStyle = cueColor(n.art.ink);
-  ctx.fillRect(x, y, n.head, height);
-  cueSymbol(ctx, n.art, x + 4, y + (height - size) / 2, size, true);
+  ctx.fillRect(x, 0, n.head, height);
   ctx.textBaseline = "middle";
+  if (n.sign) {
+    ctx.font = noteFont(thin, true);
+    ctx.fillStyle = cueText(n.art.ink);
+    ctx.textAlign = "center";
+    ctx.fillText(n.sign, x + 4 + size / 2, mid);
+    ctx.textAlign = "start";
+  } else cueSymbol(ctx, n.art, x + 4, (height - size) / 2, size, true);
   if (n.name) {
     ctx.font = noteFont(thin, true);
     ctx.fillStyle = cueText(n.art.ink);
@@ -452,18 +451,13 @@ function paintLoop({ ctx, lane, x }: View) {
   ctx.fillRect(l, h - base, r - l, base);
 }
 
-// The row along the bottom edge. A tag there comes first, then the start cue.
-// The loop's own label moves over for them, or goes.
-function paintFoot(view: View, notes: Tag[]) {
+// The row along the bottom edge. The start cue comes first, then the loop's own
+// label. Returns the places they take. Phrase labels use the rest.
+function paintFoot(view: View) {
   const { ctx, lane, x } = view;
   const { w, h, text, overview, loop_in, loop_out, loopPin } = lane;
-  if (h < 30) return;
-  const taken = notes
-    .filter((n) => n.bottom && n.width)
-    .map((n) => {
-      const [l, r] = tagSpan(n, x(n.at));
-      return [l - 3, r + 3];
-    });
+  const taken: number[][] = [];
+  if (h < 30) return taken;
   const free = (l: number, r: number) =>
     taken.find(([a, b]) => l < b && r > a)?.[1];
   const font = Math.min(11 * text, h * 0.29);
@@ -488,7 +482,7 @@ function paintFoot(view: View, notes: Tag[]) {
   const start = loops ? Math.max(x(loop_in), 0) : x(loopPin ?? NaN);
   const end = loops ? Math.min(x(loop_out), w) : w;
   if (!(start >= 0 && start < w) || (loops && (overview || end - start < 85)))
-    return;
+    return taken;
   const name = loops
     ? "LOOP · " + Number(((loop_out - loop_in) / lane.beat).toFixed(2))
     : "IN";
@@ -496,56 +490,28 @@ function paintFoot(view: View, notes: Tag[]) {
   let left = start + 9;
   left = free(left, left + width) ?? left;
   if (left + width < end) label(name, left, "#17120b", roles.loop.ink);
+  return taken;
 }
 
-function coveredLabel(
-  { x, lane: { h } }: View,
-  notes: Tag[] | undefined,
-  left: number,
-  right: number,
+function paintSections(
+  view: View,
+  marks: Marks,
+  labels: Map<string, number>,
+  taken: number[][],
 ) {
-  if (!notes) return false;
-  for (const n of notes) {
-    if (n.bottom && h >= 34) continue;
-    const [l, r] = tagSpan(n, x(n.at));
-    if (l - 6 < right && r + 6 > left) return true;
-  }
-  return false;
-}
-
-function sectionLabelX(
-  lane: Lane,
-  p: WaveSection,
-  px: number,
-  width: number,
-  free: (left: number, right: number) => boolean,
-) {
-  const { w, h } = lane;
-  // On short stacked lanes a label can cover much of a beat. Keep
-  // labels whole and leave the needle clear without moving the marker.
-  const needle =
-    !lane.overview && h < 50 ? w * (lane.playhead ?? 0.5) : -Infinity;
-  // Before the line first, then after it, clear of the arms and the flags.
-  return [
-    px - width - (p.phase === "end" ? 14 : 9),
-    px + (p.phase === "start" ? 14 : 9),
-  ].find(
-    (left) =>
-      left >= 0 &&
-      left + width <= w &&
-      (left >= needle + 6 || left + width <= needle - 6) &&
-      free(left, left + width),
-  );
-}
-
-function paintSections(view: View, marks: Marks, labels: Map<string, number>) {
   const { ctx, lane, x } = view;
   const { h, w } = lane;
-  const notes = marks.markers ? marks.notes : undefined;
   const font = sectionSize(lane);
+  // On the lowest lanes a tag reaches down to this row.
+  if (marks.markers && h < 32)
+    for (const n of marks.notes ?? [])
+      if (n.width) taken.push(tagSpan(n, x(n.at)));
+  // On short stacked lanes a label can cover much of a beat. Keep
+  // labels whole and leave the needle clear without moving the marker.
+  const needle = w * (lane.playhead ?? 0.5);
+  if (!lane.overview && h < 50) taken.push([needle - 6, needle + 6]);
   ctx.font = "bold " + font + "px Segoe UI";
-  ctx.textBaseline = "top";
-  let previous = -Infinity;
+  ctx.textBaseline = "bottom";
   for (const { p, px, bass } of visibleSections(marks, x)) {
     const { ink } = roles[phraseSymbols[p.phase].role];
     if (bass != null) {
@@ -555,32 +521,27 @@ function paintSections(view: View, marks: Marks, labels: Map<string, number>) {
     }
     if (px < 0 || px > w || !p.label || h < 20) continue;
     const width = labels.get(p.label)!;
-    const left = sectionLabelX(
-      lane,
-      p,
-      px,
-      width,
-      (l, r) => l >= previous + 4 && !coveredLabel(view, notes, l, r),
-    );
+    const left = sectionLabelLeft(px, width, taken);
     if (left === undefined) continue;
+    const bottom = h - 5;
     ctx.fillStyle = "#08101aeb";
-    ctx.fillRect(left, 0, width, font + 4);
+    ctx.fillRect(left, bottom - font - 3, width, font + 3);
     ctx.fillStyle = ink;
-    ctx.fillText(p.label, left + 3, 1);
-    previous = Math.max(px, left + width);
+    ctx.fillText(p.label, left + 3, bottom);
+    taken.push([left - 4, left + width + 4]);
   }
 }
 
 // How long a saved loop lasts.
 function paintRanges({ ctx, lane, x }: View, notes: Tag[]) {
-  const { w, h } = lane;
+  const { w } = lane;
   for (const n of notes) {
     const px = x(n.at),
       end = n.end != null ? x(n.end) : px;
     if (end <= px || px >= w || end <= 0) continue;
-    const y = n.hot ? h - 4 : margin(lane);
+    const y = margin(lane);
     ctx.fillStyle = dark;
-    ctx.fillRect(px, y - 1, end - px, 6);
+    ctx.fillRect(px, y - 1, end - px + 1, 6);
     ctx.fillStyle = cueColor(n.art.ink);
     ctx.fillRect(px, y, end - px, 4);
   }
@@ -594,19 +555,17 @@ function pointColor({ art, ink, hot }: Point) {
 
 function paintIcons({ ctx, lane, x }: View, points: Point[]) {
   const { w, h, text } = lane;
-  let lastTop = -50,
-    lastBase = -50;
+  let last = -50;
   const size = Math.min(15 * text, h * 0.36);
   for (const point of points) {
     const { hot, art } = point;
     const px = x(point.at);
     if (px < 0 || px > w) continue;
-    if (!art || lane.overview || h < 28) continue;
-    if (px + size + 8 > w || px - (hot ? lastBase : lastTop) < size + 5)
-      continue;
-    if (hot) lastBase = px;
-    else lastTop = px;
-    cueSymbol(ctx, art, px + 6, hot ? h - size - 1 : 1, size);
+    if (!art || art.icon === "mark" || lane.overview || h < 28) continue;
+    const left = px + (hot ? 11 : 8);
+    if (left + size + 2 > w || px - last < size + 5) continue;
+    last = px;
+    cueSymbol(ctx, art, left, 1, size);
   }
 }
 

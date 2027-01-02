@@ -1,4 +1,4 @@
-.crate:has(> .cloudLibrary) > .paneGrid {
+.crate > .paneGrid[inert] {
   visibility: hidden;
   /* Sticky headings can set their own visibility. Hide the entire layer. */
   opacity: 0;

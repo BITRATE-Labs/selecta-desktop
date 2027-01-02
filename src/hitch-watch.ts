@@ -62,12 +62,16 @@ export class HitchWatch {
     if (!unshown) this.gaps++;
     if (end - this.reported < 10000) return;
     const alt = this.lastAlt >= end - gap && this.lastAlt <= end;
-    const cause = empty
-      ? "mixer held"
-      : answer === undefined
-        ? ""
-        : dropped || answer * 2 > gap
-          ? "app slow to answer"
+    // The desk never waits for its mixer lock. A long answer is the app, also
+    // when it came back empty: most often something held the window's thread.
+    const slow =
+      answer !== undefined && (answer * 2 > gap || (dropped && !empty));
+    const cause = slow
+      ? "app slow to answer"
+      : empty
+        ? "mixer held"
+        : answer === undefined
+          ? ""
           : "window busy";
     const text = [
       `UI gap ${Math.round(gap)} ms`,

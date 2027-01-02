@@ -35,20 +35,22 @@ window.paint=(names,music,scale)=>{
 };
 const role=(name)=>name==="out"?"loop":name;
 const ink=(name)=>["thin","bold","top"].includes(name)?"#4bceff":roles[role(name)].ink;
-const row=(canvas)=>{
- const line=canvas.getContext("2d").getImageData(0,Math.floor(canvas.height/2),canvas.width,1).data;
+// Through a dash of what was found, clear of the arms and the heads.
+const row=(canvas,scale)=>{
+ const dash=whole(3,scale);
+ const line=canvas.getContext("2d").getImageData(0,canvas.height-12*dash-Math.ceil(dash/2),canvas.width,1).data;
  return Array.from({length:canvas.width},(_,x)=>"#"+[0,1,2].map(i=>line[4*x+i].toString(16).padStart(2,"0")).join(""));
 };
 // An arrow must leave the line alone and still be seen beside it.
 window.arrow=(low,call,music,scale)=>{
- const canvas=paint([low,call],music,scale),line=row(canvas),ctx=canvas.getContext("2d");
+ const canvas=paint([low,call],music,scale),line=row(canvas,scale),ctx=canvas.getContext("2d");
  const first=line.indexOf(ink(low)),last=line.lastIndexOf(ink(low));
  const y=Math.round(canvas.height*.66),x=call==="next"?last+Math.round(4*scale):first-Math.round(4*scale);
  const hex="#"+[...ctx.getImageData(x,y,1,1).data].slice(0,3).map(v=>v.toString(16).padStart(2,"0")).join("");
  return {width:last-first+1,want:whole(roles[role(low)].width,scale),arrow:hex===ink(call)};
 };
 window.read=(low,high,music,scale)=>{
- const canvas=paint([low,high],music,scale),line=row(canvas);
+ const canvas=paint([low,high],music,scale),line=row(canvas,scale);
  const first=line.indexOf(ink(high)),last=line.lastIndexOf(ink(high));
  let left=0,right=0;
  while(line[first-1-left]===ink(low))left++;
@@ -72,8 +74,8 @@ window.sheet=(pairs)=>{
 `;
 const order = [
   ["phrase", "inside", "end"],
-  ["thin", "bold"],
   ["drop"],
+  ["thin", "bold"],
   ["top"],
   ["cue"],
   ["loop", "out"],
@@ -132,7 +134,7 @@ await component(
       const few = [
         ["drop", "back"],
         ["drop", "cue"],
-        ["bold", "drop"],
+        ["drop", "bold"],
         ["phrase", "thin"],
         ["thin", "loop"],
         ["end", "guide"],
