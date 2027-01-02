@@ -40,7 +40,7 @@ export function stale(s: Snapshot | undefined, request: Replacement) {
   const d = s && (s.plan ?? s.view.board).decks[request.side];
   return (
     !s ||
-    !d?.playing ||
+    !d ||
     d.id !== request.id ||
     d.rev !== request.before ||
     s.room?.invite !== request.invite ||

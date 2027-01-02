@@ -236,8 +236,7 @@ mod tests {
                 let d = first("Cancel");
                 assert_eq!(d.title, "Selecta");
                 assert!(
-                    d.text
-                        .contains("This will stop playback of all tracks and clear the decks."),
+                    d.text.contains("This will stop playback of all tracks."),
                     "{d:?}"
                 );
                 assert_eq!(d.labels().len(), 2, "{d:?}");

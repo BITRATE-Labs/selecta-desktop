@@ -6,6 +6,8 @@ import { RoomPrompts } from "../room-theme";
 import { PhysicalContext } from "../physical";
 import { seen } from "../settings-store";
 import { deskInvite } from "../room-link";
+import { useStartMarks } from "../startup-marks";
+import { useUpdateFlow } from "../updates";
 import { useAutoMix } from "../use-auto-mix";
 import { Assistant } from "../assistant/entry";
 import { orderedChannels } from "../room-decks";
@@ -227,7 +229,7 @@ export function App({
     maximumZoom,
     textSize,
     stacked,
-  } = useDeskView(s, lib);
+  } = useDeskView(s, lib, meta);
   const { layout, patch, style, preset, expandLibrary } = deskView;
   const prefs = usePreferences();
   const profiles = useProfiles(s);
@@ -330,6 +332,8 @@ export function App({
     show,
     { performance: recording.performance, settings, customize, menu },
   );
+  const openUpdate = useCallback(() => show("update-offer"), [show]);
+  useUpdateFlow(s, recording.performance, openUpdate);
   const { openingSources, sourceError, openNative, hasProfile } = useSources(
     lib,
     latest,
@@ -346,6 +350,7 @@ export function App({
     say,
     set,
   });
+  useStartMarks(!!s, !readingLibrary, !openingSources);
   usePaintedSnapshot(s);
   useTrial(s, lib, feed.launched);
   useEndedRoom(s, menuOpen, show);
@@ -555,7 +560,7 @@ export function App({
     <>
       <Caption
         s={s}
-        openUpdate={() => show("update-offer")}
+        openUpdate={openUpdate}
         openNotes={() => show("whats-new")}
       >
         <MenuBar items={menuItems} />
