@@ -162,7 +162,8 @@ function pairMemory(m: Marker, other: Marker) {
   m.memory = true;
   m.name ||= other.name;
   m.end ??= other.end;
-  m.look ??= other.look;
+  // A color that only came with the memory cue must not repaint the pad.
+  if (other.look !== other.art) m.look ??= other.look;
   m.hover ||= other.hover;
   if (other.note && other.note !== m.note)
     m.note = m.note ? m.note + "\n" + other.note : other.note;

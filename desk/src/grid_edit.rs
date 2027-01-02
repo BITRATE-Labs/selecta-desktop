@@ -109,8 +109,47 @@ impl Core {
         if v["cmd"] == "cues" && marks == d.marks {
             return Ok(edit);
         }
-        s.request(input::tag(grid_change(s, side, &d, marks, v)?))?;
+        let change = input::tag(grid_change(s, side, &d, marks, v)?);
+        s.request(change)?;
+        if d.has_grid == Some(false) && change.has_grid == Some(true) {
+            self.restore_sync(s, change)?;
+        }
         Ok(edit)
+    }
+
+    /// Without a grid a deck loads with its Sync off, and so do the decks that
+    /// would follow it. They still name themselves as their leader. Once
+    /// `grid` has come, those not started yet are as their DJ left them.
+    fn restore_sync(&self, s: &Session, grid: Change) -> Result<()> {
+        let status = s.status.lock().clone();
+        let mut board = s.planned();
+        let apply = |board: &mut Board, m| {
+            if status.shared_control() {
+                board.apply_shared(status.role, m)
+            } else {
+                board.apply(status.role, m)
+            }
+        };
+        apply(&mut board, grid)?;
+        let settings = self.preferences.get();
+        for i in 0..DECKS {
+            let d = board.decks[i];
+            let sync = Change::new(i, Op::Sync, 1.).on(&d);
+            if settings.load(i).sync
+                && (i == grid.side || board.tempo_master == Some(grid.side))
+                && d.ready()
+                && !d.sync
+                && d.leader == i
+                && !d.tempo_lock
+                && !d.playing
+                && d.starts == 0
+                && d.owner == Some(status.role)
+                && apply(&mut board, sync).is_ok()
+            {
+                s.request(sync)?;
+            }
+        }
+        Ok(())
     }
 }
 

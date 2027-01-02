@@ -8,8 +8,8 @@ type WindowAction =
   | "drag"
   | "minimize"
   | "toggle"
-  | "menu"
-  | "contextMenu"
+  | "move"
+  | "size"
   | "close"
   | "attention";
 export function request(action: WindowAction) {

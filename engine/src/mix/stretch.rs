@@ -128,6 +128,7 @@ impl Plan {
         })
     }
 }
+#[derive(Clone)]
 pub(super) struct Bank {
     pub parts: parts::Reader,
     pub synth: Synth,
@@ -149,6 +150,7 @@ impl Default for Bank {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Synth {
     plan: &'static Plan,
     previous: Vec<C>,
@@ -631,6 +633,7 @@ fn anchor(clip: &Clip, position: f64, speed: f64, ratio: f64, plan: &Plan) -> (f
 // from the outgoing note. Keep just the next 5 ms, never across a seek,
 // load, change of parts or cue. The cursor itself stays at the true sample.
 const RELEASE: usize = 240;
+#[derive(Clone)]
 pub(super) struct Release {
     left: usize,
     stream: Vec<(Stereo, parts::Estimate)>,

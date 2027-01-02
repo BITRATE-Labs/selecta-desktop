@@ -7,10 +7,19 @@ export function performedOrder(
   allowed: number[],
   start: number,
   end: number,
+  /** Names a track, to list it once. Without it, every play is listed. */
+  once?: (id: string) => string,
 ) {
   const ordered = allowed
     .filter((i) => passages[i].start < end && passages[i].end > start)
     .sort((a, b) => passages[a].start - passages[b].start || a - b);
+  if (once) {
+    const listed = new Set<string>();
+    return ordered.filter((index) => {
+      const key = once(passages[index].id);
+      return !listed.has(key) && listed.add(key);
+    });
+  }
   return ordered.filter(
     (index, i) => !i || passages[index].id !== passages[ordered[i - 1]].id,
   );

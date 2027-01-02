@@ -1,7 +1,13 @@
 import { controlId } from "./room-link";
 import { djColor } from "./room-identity";
 import { swatchInk, type Hex } from "./color-value";
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type CSSProperties,
+} from "react";
 import { roleName, send, type Room, type RoomPointer } from "./api";
 import "./pointers.css";
 
@@ -472,6 +478,20 @@ function FriendPointer({
     </div>
   );
 }
+// Each step of a friend's mouse is a new snapshot. It moves the pointers and
+// leaves the desk as it is.
+let points: RoomPointer[] | undefined;
+const watchers = new Set<() => void>();
+export function movePointers(next: RoomPointer[] | undefined) {
+  if (JSON.stringify(next) === JSON.stringify(points)) return;
+  points = next;
+  for (const changed of watchers) changed();
+}
+function watchPointers(changed: () => void) {
+  watchers.add(changed);
+  return () => void watchers.delete(changed);
+}
+
 export function RoomPointers({
   room,
   viewer,
@@ -488,8 +508,9 @@ export function RoomPointers({
   const sharing = useSetting("room.shareCursor") && allowed;
   const showing = useSetting("room.showCursors") && allowed;
   useEffect(() => (sharing ? sharePointer() : undefined), [sharing, room.role]);
+  const pointers = useSyncExternalStore(watchPointers, () => points);
   if (!showing || !room.group) return null;
-  const { pointers, people } = room.group;
+  const { people } = room.group;
   const plays = (role: string) =>
     people.some((p) => p.role === role && p.access !== "listener");
   const shown = pointers?.filter((p) => !viewer || plays(p.role));

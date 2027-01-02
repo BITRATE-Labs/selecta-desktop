@@ -18,6 +18,23 @@ from collections import defaultdict
 
 # By their number in djmdColor. A DJ may have renamed them there.
 COLORS = dict(zip("12345678", "Pink Red Orange Yellow Green Aqua Blue Purple".split()))
+# A memory cue has one of the same eight, counted from 0. The shades are
+# those of the track colours in src/track-columns.ts.
+MEMORY_COLORS = dict(zip("01234567", """
+    #ff3d9a #ff3b3b #ff9f2e #ffe23d #3ddc5a #25fde9 #3d7dff #a24dff""".split()))
+# A hot cue or hot loop, by its ColorTableIndex from 1. The picker offers 16 of
+# these: 1 5 9 14 18 22 26 30 32 38 42 45 49 56 60 62. A player can set the rest.
+HOT_COLORS = dict(zip(map(str, range(1, 63)), """
+    #305aff #5073ff #508cff #50a0ff #50b4ff #50b0f2 #50aee8 #45acdb
+    #00e0ff #19daf0 #32d2e6 #21b4b9 #20aaa0 #1fa392 #19a08c #14a584
+    #14aa7d #10b176 #30d26e #37de5a #3ceb50 #28e214 #7dc13d #8cc832
+    #9bd723 #a5e116 #a5dc0a #aad208 #b4c805 #b4be04 #bab404 #c3af04
+    #e1aa00 #ffa000 #ff9600 #ff8c00 #ff7500 #e0641b #e0461e #e0301e
+    #e02823 #e62828 #ff376f #ff2d6f #ff127b #f51e8c #eb2da0 #e637b4
+    #de44cf #de448d #e630b4 #e619dc #e600ff #dc00ff #cc00ff #b432ff
+    #b93cff #c542ff #aa5aff #aa72ff #8272ff #6473ff""".split()))
+# What a player saves for a cue and a loop that nobody gave a colour.
+del HOT_COLORS["21"], HOT_COLORS["36"]
 
 
 def _number(value):
@@ -43,9 +60,14 @@ def cue(row):
     # Library numbering reserves 4 between the original three hot cues
     # and the extended bank. Keep the remaining points in the cue list.
     slot = kind - 1 if 1 <= kind <= 3 else kind - 2 if 5 <= kind <= 9 else None
-    return {"key": "rb-cue-" + str(row.ID), "name": _text(row.Comment),
-            "at": start * 48, "end": end * 48 if loop else None,
-            "kind": "loop" if loop else "cue", "slot": slot}
+    ink = (MEMORY_COLORS.get(str(row.Color)) if slot is None
+           else HOT_COLORS.get(str(row.ColorTableIndex)))
+    point = {"key": "rb-cue-" + str(row.ID), "name": _text(row.Comment),
+             "at": start * 48, "end": end * 48 if loop else None,
+             "kind": "loop" if loop else "cue", "slot": slot}
+    if ink:
+        point["art"] = {"ink": ink, "icon": "loop" if loop else "mark"}
+    return point
 
 
 def beatport_track(raw, kind):
@@ -90,7 +112,7 @@ def build_index(fetch):
     genres = names("genre")
     keys = names("key","ScaleName")
     points = defaultdict(list)
-    for row in fetch("cue", "ID ContentID InMsec OutMsec Comment Kind"):
+    for row in fetch("cue", "ID ContentID InMsec OutMsec Comment Kind Color ColorTableIndex"):
         converted = cue(row)
         if converted is not None:
             points[str(row.ContentID)].append(converted)
