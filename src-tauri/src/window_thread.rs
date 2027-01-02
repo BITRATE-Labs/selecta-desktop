@@ -152,6 +152,7 @@ fn input(w: &WebviewWindow, method: &'static str, event: serde_json::Value) {
     })
     .unwrap();
 }
+/// Left of the middle, which a small memory pad gives to its Remove button.
 fn right_click(w: &WebviewWindow, q: &str) {
     until(
         w,
@@ -164,7 +165,7 @@ fn right_click(w: &WebviewWindow, q: &str) {
             "(() => {{ const e = document.querySelector('{q}');
                e.scrollIntoView({{ block: 'nearest' }});
                const r = e.getBoundingClientRect();
-               return [r.x + r.width / 2, r.y + r.height / 2] }})()"
+               return [r.x + r.width / 4, r.y + r.height / 2] }})()"
         ),
     );
     let (x, y): (f64, f64) = serde_json::from_str(&at.unwrap()).unwrap();
@@ -297,7 +298,7 @@ fn exercise(w: &WebviewWindow) {
     w.eval("slowest = 0").unwrap();
     answers(w, "nothing");
     let menu = |label: &str| {
-        format!("!!document.querySelector('dialog.libraryMenu[open][aria-label^=\"{label}\"]')")
+        format!("!!document.querySelector('dialog.libraryMenu[open][aria-label=\"{label}\"]')")
     };
     let page_menu = |what: &str, q: &str, label: &str| {
         if q.is_empty() {
@@ -325,13 +326,13 @@ fn exercise(w: &WebviewWindow) {
     w.eval("press('dialog [data-load=\"0\"]')").unwrap();
     closed("Track actions");
     for (what, before, q, label) in [
-        ("a deck's menu", &[][..], ".deckHead", "Deck"),
         (
             "a pad's menu",
-            &["[data-id=mode-0-hot]", ".bank.hot [data-id=pad-0-0]"],
+            &["[data-id=mode-0-hot]", ".bank.hot [data-id=pad-0-0]"][..],
             "[data-id=pad-0-0].assigned",
             "Cue actions",
         ),
+        ("a deck's menu", &[], ".deckHead", "Track actions"),
         (
             "a memory pad's menu",
             &["[data-id=mode-0-memory]", "[data-id=memory-0-7]"],
