@@ -639,7 +639,6 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
   background: currentColor;
   clip-path: polygon(0 0, 100% 0, 50% 100%);
 }
-.editorPin.hot::before,
 .editorPin.start::before,
 .editorNeedle::after {
   top: auto;
@@ -779,6 +778,14 @@ dialog .editorPrecision .exactPosition input[type="number"] {
   color: #09121b;
   overflow: hidden;
 }
+.cueSign {
+  display: inline-block;
+  width: 15px;
+  font:
+    700 15px/1 "Segoe UI",
+    sans-serif;
+  text-align: center;
+}
 .editorTag svg {
   flex: none;
 }
@@ -808,9 +815,6 @@ dialog .editorPrecision .exactPosition input[type="number"] {
   inset: 0 auto 0 -5px;
   width: 9px;
 }
-.editorStrip .sectionPin[data-phase="start"] strong {
-  margin-left: 10px;
-}
 .editorStrip .sectionBass {
   top: auto;
   height: 10px;
@@ -818,10 +822,10 @@ dialog .editorPrecision .exactPosition input[type="number"] {
   pointer-events: auto;
 }
 .sectionPin strong {
-  width: max-content;
-  margin-left: 7px;
+  position: absolute;
+  bottom: 5px;
+  left: 7px;
   pointer-events: none;
-  display: block;
   padding: 2px 5px;
   font-size: 0.85em;
   white-space: nowrap;

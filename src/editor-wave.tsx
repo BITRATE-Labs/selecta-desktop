@@ -35,7 +35,7 @@ import { useTextScale } from "./display";
 import { cueColor, cueText } from "./cue-art";
 import { paintStacks, roles, stackMarks, type Mark } from "./indicators";
 import { phraseSymbols } from "./phrase-symbol";
-import { flagsOf } from "./wave-overlay";
+import { headOf } from "./wave-overlay";
 import { sections as trackSections } from "./anatomy";
 import { Icon } from "./icons";
 import { Stepper } from "./marker-controls";
@@ -55,7 +55,6 @@ import { atScreen, now } from "./transport-view";
 import "./editor.css";
 import {
   waveSections,
-  dropStarts,
   waveNotes,
   sectionHint,
   type WaveNote,
@@ -274,13 +273,13 @@ function Plot({
         const bar = n % 4 === 0;
         ctx.fillStyle = bar ? "#eeeffa" : "#8e9db4";
         ctx.globalAlpha = bar ? 0.45 : 0.18;
-        ctx.fillRect(x, 0, 1, h);
+        ctx.fillRect(x, inset, 1, h - inset);
         ctx.globalAlpha = 1;
         const tick = bar ? 8 : 4;
-        ctx.fillRect(x, 0, 1, tick);
+        ctx.fillRect(x, inset, 1, tick);
         ctx.fillRect(x, h - tick, 1, tick);
         if (bar && n >= -4 * priorBars && (beat * w) / span > 13 * text)
-          ctx.fillText(String(priorBars + n / 4 + 1), x + 5, h - 4);
+          ctx.fillText(String(priorBars + n / 4 + 1), x + 5, inset + 17);
       }
     }
     const observer = new ResizeObserver(paint);
@@ -331,11 +330,7 @@ function Standing({
         at,
         role,
         ink: note && cueColor(note.art.ink),
-        flags: note
-          ? flagsOf(note, overview)
-          : role === "first"
-            ? "top"
-            : undefined,
+        head: note && headOf(note, overview),
       });
     }
     for (const p of sections) {
@@ -444,38 +439,21 @@ export function EditorWave({
     return waveSections(rows, true, true, trackSections(rows, length, beat));
   }, [anatomy, length, beat]);
   const notes = useMemo(
-    () =>
-      waveNotes(
-        song,
-        box.width,
-        box.height,
-        span,
-        false,
-        undefined,
-        dropStarts(labels),
-      ),
-    [song, box, span, labels],
+    () => waveNotes(song, box.width, box.height, span),
+    [song, box, span],
   );
   const points = useMemo(
     () => pins(notes, marks.grid, marks.cue),
     [notes, marks.grid, marks.cue],
   );
-  const sections = useMemo(() => {
-    const x = (frame: number) => (frame * box.width) / span;
-    let next = 0;
-    return labels.map((p, index) => {
-      const left = x(p.at);
-      while (notes[next] && x(notes[next].at) + notes[next].width + 6 < left)
-        next++;
-      // A phrase label gives way to any nearby marker, even just off screen.
-      const room =
-        Math.min(
-          x(notes[next]?.at ?? Infinity),
-          x(labels[index + 1]?.at ?? Infinity),
-        ) - left;
-      return { ...p, fit: room > 100 };
-    });
-  }, [labels, notes, span, box]);
+  const sections = useMemo(
+    () =>
+      labels.map((p, index) => {
+        const next = labels[index + 1]?.at ?? Infinity;
+        return { ...p, fit: ((next - p.at) * box.width) / span > 100 };
+      }),
+    [labels, span, box],
+  );
   useEffect(() => {
     if (length)
       return watchBins(id, setRaw, () => warn("Waveform unavailable"));
@@ -718,7 +696,11 @@ export function EditorWave({
                       color: cueText(note.art.ink),
                     }}
                   >
-                    <Icon name={note.art.icon} size={15} />
+                    {note.sign ? (
+                      <b className="cueSign">{note.sign}</b>
+                    ) : (
+                      <Icon name={note.art.icon} size={15} />
+                    )}
                     {note.name}
                   </i>
                   {note.note}

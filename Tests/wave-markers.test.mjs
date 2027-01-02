@@ -10,6 +10,7 @@ import {
   wavePoints,
   waveSections,
   nearestNote,
+  visibleSections,
   waveNotes,
   sectionHint,
 } from "../src/wave-markers.ts";
@@ -301,23 +302,52 @@ test("private places are not cue clicks, including a ranged place on an overview
   assert.equal(waveClick(d, 0, 100, 3, false, undefined), 100);
 });
 
-test("short lanes split hot and memory flags without crossing on the shortest lanes", () => {
-  const close = {
-    ...song,
-    notes: { ...song.notes, places: [{ key: "place", at: 151 }] },
-  };
-  assert.equal(plan(close, 50)[0].bottom, false);
-  const [bottom, top] = plan(close, 49);
-  assert.equal(bottom.bottom, true);
-  assert.equal(top.bottom, false);
-  assert.equal(bottom.note, "Fade slowly");
+test("every tag stands at the top, and short lanes drop the text that doesn't fit", () => {
+  const [pad] = plan(song, 49);
+  assert.equal(pad.note, "Fade slowly");
+  assert.equal(nearestNote([pad], (x) => x, 120, 5, 49).at, 100);
   assert.equal(
-    nearestNote([bottom], (x) => x, 120, 5, 49),
+    nearestNote([pad], (x) => x, 120, 40, 49),
     undefined,
   );
-  assert.equal(nearestNote([bottom], (x) => x, 120, 40, 49).at, 100);
-  assert.equal(plan(close, 20)[0].note, "");
-  assert.equal(plan(close, 15)[0].width, 0);
+  assert.equal(plan(song, 15)[0].width, 0);
+});
+
+test("a pad's tag has its number, and a plain memory cue needs no tag", () => {
+  const cue = (key, at, more) => ({ key, at, slot: null, ...more });
+  const star = { ink: "red", icon: "star" };
+  const rows = plan({
+    source: {
+      cues: [
+        cue("plain", 50, { art: { ink: "red", icon: "mark" } }),
+        cue("named", 100, { name: "Mix" }),
+        cue("pad", 200, { slot: 2 }),
+        cue("chosen", 300, { slot: 3, art: star }),
+      ],
+    },
+  });
+  assert.deepEqual(
+    rows.map((n) => [n.key, n.sign, n.width > 0]),
+    [
+      ["plain", "▼", false],
+      ["named", "▼", true],
+      ["pad", "3", true],
+      ["chosen", undefined, true],
+    ],
+  );
+});
+
+test("an estimated phrase stays under a cue on the same place", () => {
+  const sections = waveSections(
+    [{ at: 10000, kind: "phrase", origin: "estimated" }],
+    true,
+    false,
+  );
+  const shown = (at) => [
+    ...visibleSections({ ...lane, sections, points: [{ at }] }, (x) => x / 100),
+  ];
+  assert.equal(shown(10000).length, 1);
+  assert.equal(shown(10500).length, 0);
 });
 
 test("coincident markers keep all visible names and suppress hidden text", () => {

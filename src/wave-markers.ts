@@ -144,13 +144,6 @@ export function waveSections(
   });
 }
 
-/** The downbeats that a flag must not hide. */
-export function dropStarts(sections: WaveSection[]) {
-  return sections
-    .filter((p) => p.diamond && p.phase === "start")
-    .map((p) => p.at);
-}
-
 export function sectionHint(
   p: PhraseMarker & { section?: string; phase?: Phase },
 ) {
@@ -158,7 +151,8 @@ export function sectionHint(
   return (edge ? edge + " · " : "") + (p.section ?? p.kind);
 }
 
-// Only estimates yield to nearby flags. Never hide a correction or a delayed bass hit.
+// Only estimates yield to nearby flags. One on the same place shows through,
+// so it stays. Never hide a correction or a delayed bass hit.
 export function* visibleSections(lane: Marks, x: (at: number) => number) {
   let previous = -Infinity;
   for (const p of lane.sections ?? []) {
@@ -166,13 +160,17 @@ export function* visibleSections(lane: Marks, x: (at: number) => number) {
     const bass = p.diamond && p.bass_at != null ? x(p.bass_at) : undefined;
     const tick = bass != null && bass >= 0 && bass <= lane.w;
     if ((px < 0 || px > lane.w) && !tick) continue;
+    const close = (at: number, least: number) => {
+      const away = Math.abs(x(at) - px);
+      return away >= 1 && away < least;
+    };
     if (
       p.origin === "estimated" &&
       !tick &&
       (px - previous < 10 ||
         (lane.markers &&
-          (Math.abs(x(lane.cue) - px) < 7 ||
-            lane.points.some((point) => Math.abs(x(point.at) - px) < 9))))
+          (close(lane.cue, 7) ||
+            lane.points.some((point) => close(point.at, 9)))))
     )
       continue;
     previous = px;
@@ -291,8 +289,21 @@ function fitTag(
   return tag;
 }
 
+const isPlace = (m: Marker) => !m.memory && m.slot == null;
+
+// A plain memory cue is only a triangle.
 function hasTag(m: Marker) {
-  return (!m.memory && m.slot == null) || m.look || m.name || m.note || m.hover;
+  return sign(m) !== memorySign || m.name || m.note || m.hover;
+}
+
+const memorySign = "▼";
+/** What a tag shows while the DJ has not chosen an icon: the pad's number,
+ * or the triangle of a memory cue. */
+export function sign(m: Marker) {
+  const { icon } = look(m);
+  if (m.slot != null)
+    return icon === "mark" || icon === "loop" ? String(m.slot + 1) : undefined;
+  return m.memory && icon === "mark" ? memorySign : undefined;
 }
 
 const weightOf = (m: Marker) => m.look?.weight ?? usualWeight(m);
@@ -302,39 +313,28 @@ type Placed = ReturnType<Fit> & { left: boolean };
 
 // Fit each flag between the lines beside it once per zoom. The markers that
 // matter more choose first. A flag points right unless that side costs its
-// name or hides a mark that matters more, and the left side doesn't.
-function noteLayout(
-  rows: Marker[],
-  [w, h, span]: number[],
-  drops: number[],
-  fit: Fit,
-) {
+// name or hides a marker that matters more, and the left side doesn't.
+function noteLayout(rows: Marker[], [w, h, span]: number[], fit: Fit) {
   const most = h < 50 ? 220 : 300;
   const perFrame = w / span;
   const px = rows.map((m) => m.at * perFrame);
   const level = rows.map((m) => rank(weightOf(m)));
-  // On the shortest lanes the two 16 px flags share vertical space.
-  const edge = rows.map((m) => Number(h < 50 && h >= 34 && m.slot != null));
-  const used = new Map<string, number>();
+  const used = new Map<number | undefined, number>();
   const placed: (Placed | undefined)[] = rows.map(() => undefined);
   const beside = (i: number, step: 1 | -1) => {
     let j = i + step;
-    while (rows[j] && (edge[j] !== edge[i] || rows[j].at === rows[i].at))
-      j += step;
-    const gap = [edge[i], step > 0 ? rows[i].at : rows[j]?.at].join();
+    while (rows[j]?.at === rows[i].at) j += step;
+    const gap = step > 0 ? rows[i].at : rows[j]?.at;
     const free = rows[j] ? Math.abs(px[j] - px[i]) - 4 : most;
     return { gap, room: Math.min(most, free - (used.get(gap) ?? 0)) };
   };
   const hides = (i: number, from: number, to: number) => {
     const inside = (x: number) => x > from && x < to;
-    return (
-      (level[i] < rank("drop") && drops.some((at) => inside(at * perFrame))) ||
-      rows.some((_, j) => level[j] > level[i] && inside(px[j]))
-    );
+    return rows.some((_, j) => level[j] > level[i] && inside(px[j]));
   };
   // Keep one flag for coincident lines, with every name in the hover.
-  const first = rows.map((m, i) =>
-    rows.findIndex((o, j) => o.at === m.at && edge[j] === edge[i] && hasTag(o)),
+  const first = rows.map((m) =>
+    rows.findIndex((o) => o.at === m.at && hasTag(o)),
   );
   const order = [...rows.keys()].filter((i) => first[i] === i);
   for (const i of order.sort((a, b) => level[b] - level[a] || a - b)) {
@@ -367,7 +367,6 @@ export function waveNotes(
   span: number,
   overview = false,
   widthOf = measure,
-  drops: number[] = [],
 ) {
   const rows = markers(song)
     .filter((m) => !m.off)
@@ -376,21 +375,20 @@ export function waveNotes(
   const tags =
     overview || !(h >= 16 && span > 0 && w > 0)
       ? []
-      : noteLayout(rows, [w, h, span], drops, (m, room) =>
+      : noteLayout(rows, [w, h, span], (m, room) =>
           fitTag(m, thin, room, widthOf),
         );
   return rows.map((m, i) => {
     const hot = m.slot != null,
-      bottom = thin && hot,
-      place = !hot && !m.memory;
+      place = isPlace(m);
     const hint = label(m) + (m.note ? "\n" + m.note : "");
     return {
       at: m.at,
       end: m.end,
       key: m.key,
       hot,
-      bottom,
       place,
+      sign: sign(m),
       role: weightOf(m),
       art: look(m),
       ...(tags[i] ?? noTag),
@@ -417,12 +415,7 @@ export function nearestNote(
   for (const n of notes) {
     const dx = pointer - x(n.at);
     const [from, to] = tagSpan(n, 0);
-    if (
-      n.width &&
-      dx >= from &&
-      dx <= to &&
-      (n.bottom ? h - y : y) <= (h < 50 ? 16 : 18)
-    ) {
+    if (n.width && dx >= from && dx <= to && y <= (h < 50 ? 16 : 18)) {
       found = n;
       break;
     }

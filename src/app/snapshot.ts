@@ -90,7 +90,8 @@ export function libraryReads() {
   let read = -Infinity;
   return (x: Snapshot, now: number) => {
     const { generation, asked, importing } = x;
-    if (last && generation !== last.generation) since ??= now;
+    // The library was asked for before the first snapshot. Compare them once.
+    if (generation !== last?.generation) since ??= now;
     const wanted =
       asked === undefined ||
       asked !== last?.asked ||

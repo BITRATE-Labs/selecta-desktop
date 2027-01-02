@@ -153,8 +153,23 @@ pub(crate) trait Waiting {
         }
         late
     }
+    /// The button still showed a stopped deck. Who may pause it may ask.
+    fn plays_already(&self, who: Actor, m: Change) -> bool {
+        let board = *self.board();
+        let d = &board.decks[m.side];
+        m.op == Op::Play
+            && m.partner.is_none()
+            && d.playing
+            && !d.holding
+            && self
+                .try_on(board, who, Change { op: Op::Pause, ..m })
+                .is_ok()
+    }
     /// A press happens now if its audio is here, else as soon as it comes.
     fn press(&mut self, who: Actor, mut m: Change) -> Result<()> {
+        if self.plays_already(who, m) {
+            return Ok(());
+        }
         let i = m.side;
         m.place = None;
         // A preview let go while it waited stays silent, at its cue.

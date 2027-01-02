@@ -28,6 +28,7 @@ import {
 } from "./marker-spots";
 import { boundaryName, phrasePhase, phraseSymbols } from "./phrase-symbol";
 import { roles } from "./indicators";
+import { sign } from "./wave-markers";
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clock, HZ, send, type SamplePad, type PhraseMarker } from "./api";
 import { reviseMarker, shiftMarkers, type MoveScope } from "./anatomy-edits";
@@ -635,7 +636,11 @@ export function MarkerList({
           aria-expanded={selection === key}
         >
           <i style={{ color: cueColor(art.ink) }}>
-            <Icon name={art.icon} />
+            {sign(m) ? (
+              <b className="cueSign">{sign(m)}</b>
+            ) : (
+              <Icon name={art.icon} />
+            )}
           </i>
           <span className="editorName">
             <strong>{label(m)}</strong>

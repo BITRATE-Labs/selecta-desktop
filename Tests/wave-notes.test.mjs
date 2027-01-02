@@ -172,7 +172,8 @@ test("a stopped deck repaints for a changed note or look without measuring at ev
   };
   drawn.length = 0;
   assert.equal(draw(), true);
-  assert.deepEqual(words(), ["Private", "Turn down"]); // The phrase gives way.
+  // A phrase has the bottom row, so it needn't give way to a tag.
+  assert.deepEqual(words(), ["Drop 1/2", "Private", "Turn down"]);
   assert.equal(draw(), false);
   current.mixTags = [{ at: 300, color: "#aabbcc" }];
   assert.equal(draw(), true);
@@ -221,30 +222,23 @@ test("the stage waveform discards private flags and keeps all of the height", ()
   assert.deepEqual(words(), []);
 });
 
-test("a flag goes left when it would hide the drop, unless the DJ chose a side", () => {
+test("a flag goes left when that keeps its name or a bolder marker, unless the DJ chose a side", () => {
   const song = (look, more = []) => ({
     mine: {
       cues: [{ at: 200, key: "a", name: "Stay focused", art: look }, ...more],
     },
   });
   const width = (text) => 8 * text.length;
-  const flag = (track, drops) =>
-    waveNotes(track, 500, 72, 500, false, width, drops).find(
-      (n) => n.key === "a",
-    );
+  const flag = (track) =>
+    waveNotes(track, 500, 72, 500, false, width).find((n) => n.key === "a");
   const red = { ink: "red", icon: "mark" };
-  assert.equal(flag(song(red), []).left, false);
-  assert.equal(flag(song(red), [240]).left, true);
-  assert.equal(flag(song({ ...red, side: "right" }), [240]).left, false);
-  assert.equal(flag(song({ ...red, side: "left" }), []).left, true);
-  // The start of a drop on both sides leaves the usual one.
-  assert.equal(flag(song(red), [160, 240]).left, false);
-  // A cue on the drop would cost the name on the right.
+  assert.equal(flag(song(red)).left, false);
+  assert.equal(flag(song({ ...red, side: "left" })).left, true);
+  // A cue nearby would cost the name on the right.
   const cue = { at: 240, key: "b" };
-  const named = flag(song(red, [cue]), []);
+  const named = flag(song(red, [cue]));
   assert.deepEqual([named.left, named.name], [true, "Stay focused"]);
-  // Nothing is hidden from a marker that matters more than a drop.
-  assert.equal(flag(song({ ...red, weight: "top" }), [240]).left, false);
+  assert.equal(flag(song({ ...red, side: "right" }, [cue])).left, false);
 });
 
 test("a text makes a marker bold, and the DJ's own choice wins", () => {

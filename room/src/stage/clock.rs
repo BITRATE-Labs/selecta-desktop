@@ -807,6 +807,9 @@ impl Bench {
     pub fn input(&mut self, m: Input) {
         self.0.input(m);
     }
+    pub fn depart(&mut self, who: Actor) {
+        self.0.depart(who);
+    }
     pub fn step(&mut self, now: u64) -> Result<()> {
         self.0.tick(now)?;
         self.0.beat(now, &mut self.1).map(drop)

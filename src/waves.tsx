@@ -22,7 +22,6 @@ import {
   wavePoints,
   waveNotes,
   waveSections,
-  dropStarts,
   mixHint,
   type MixMark,
   nearestNote,
@@ -127,8 +126,6 @@ function useWaveMarkers(
     [rows, view.autoCues, view.trackPhrases, overview, d.length, beat],
   );
   const { mine, source, notes: privateNotes } = song ?? {};
-  // Compare the places, not the list. A new list alone keeps the hint open.
-  const drops = overview ? "" : dropStarts(sections).join();
   const notes = useMemo(
     () =>
       view.markers
@@ -138,11 +135,9 @@ function useWaveMarkers(
             bounds[1],
             span,
             overview,
-            undefined,
-            drops ? drops.split(",").map(Number) : [],
           )
         : [],
-    [mine, source, privateNotes, bounds, span, overview, view.markers, drops],
+    [mine, source, privateNotes, bounds, span, overview, view.markers],
   );
   // Keep the original, possibly long, text out of the animation messages.
   const tagsToPaint = useMemo(
@@ -151,7 +146,7 @@ function useWaveMarkers(
         at: n.at,
         end: n.end,
         hot: n.hot,
-        bottom: n.bottom,
+        sign: n.sign,
         place: n.place,
         art: n.art,
         name: n.name,
@@ -608,11 +603,7 @@ export function Wave({
     const nearest =
       mix ??
       nearestNote(notes, x, pointer, y, bounds[1]) ??
-      nearestSection(
-        { points, sections, markers: view.markers, cue, w: box.width },
-        x,
-        pointer,
-      );
+      nearestSection({ points, sections, markers: view.markers, cue, w: box.width }, x, pointer);
     describe(nearest, mix?.mark, e.clientX);
   }
 
@@ -776,11 +767,7 @@ export function Wave({
         const box = e.currentTarget.getBoundingClientRect();
         const { x, pointer, y } = pointerLocation(e, box);
         const note = nearestNote(notes, x, pointer, y, bounds[1]);
-        const section = nearestSection(
-          { points, sections, markers: view.markers, cue, w: bounds[0] },
-          x,
-          pointer,
-        );
+        const section = nearestSection({ points, sections, markers: view.markers, cue, w: bounds[0] }, x, pointer);
         if (!note && !section) return;
         show(undefined);
         e.preventDefault();
