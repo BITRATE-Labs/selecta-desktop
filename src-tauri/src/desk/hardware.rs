@@ -105,6 +105,8 @@ fn talk_is_let_go_while_the_desk_is_busy() {
 #[test]
 fn a_silent_start_waits_until_the_controller_fader_reaches_zero() {
     let (_root, desk) = super::agent::tests::desk("catch");
+    desk.dispatch(json!({"cmd":"deck_setting","setting":"smart_load","on":true}))
+        .unwrap();
     desk.midi.test_ports();
     let ids: Vec<Id> = desk.lib.entries.read().keys().copied().collect();
     let deck = || desk.mode.lock().session().unwrap().planned().decks[0];

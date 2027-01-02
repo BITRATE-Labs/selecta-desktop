@@ -50,7 +50,7 @@ function checkTransition(r, row) {
     // The desk writes a value without a page to every page.
     if (row.per && row.per !== "page") assert.ok(r.key.includes("@"), r.id);
     if (row.native) assert.equal(typeof r.value, typeof r.was, r.id);
-    else assert.ok(accepts(r.key, r.value), r.id);
+    else assert.ok(accepts(settingKeys(r.key)[0], r.value), r.id);
   }
   if (r.tell && !["boolean", "number"].includes(typeof r.was))
     assert.ok(r.says?.length === 2 && r.says.every((s) => s.trim()), r.id);
