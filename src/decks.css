@@ -612,6 +612,9 @@ footer .zoom button {
   height: 5px;
   background: #36404b;
   border-radius: 1px;
+  /* As wide as the lit one. When the painted area changes with the beat, the
+     window builds all its layers again. */
+  box-shadow: 0 0 5px #0000;
 }
 .phase i:first-child {
   width: 14px;
@@ -687,11 +690,12 @@ footer .zoom button {
 }
 .phase span {
   contain: size layout;
-  width: 6ch;
+  /* Room to spare, for the same reason. Six letters fit to a 64th of a pixel. */
+  width: 7ch;
   height: 1lh;
   font: 1.1rem var(--mono);
   color: var(--muted);
-  margin-right: 3px;
+  margin-right: calc(3px - 1ch);
 }
 .phase i:first-of-type {
   width: 13px;

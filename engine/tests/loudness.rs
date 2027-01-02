@@ -74,6 +74,47 @@ fn the_same_music_at_any_level_is_equally_loud_on_master() -> Result<()> {
     Ok(())
 }
 
+/// How far the gain of the chain moves, in dB, over 10 ms steps of the music.
+fn movement(clip: &Arc<Clip>, output: MasterBus) -> Result<f64> {
+    let render = |output| -> Result<Vec<Output>> {
+        let mut m = load(clip, true)?;
+        m.board.output = output;
+        let play = Change::new(0, Op::Play, 0.).on(&m.board.decks[0]);
+        m.board.apply(Actor::Solo, play)?;
+        let mut out = vec![Output::default(); clip.frames()];
+        m.render(&mut out);
+        Ok(out)
+    };
+    let bare = render(MasterBus {
+        limiter: false,
+        ..MasterBus::default()
+    })?;
+    let energy = |x: &[Output]| {
+        let squares = x.iter().flat_map(|o| o.master).map(|x| f64::from(x * x));
+        squares.sum::<f64>()
+    };
+    let heard = render(output)?;
+    let mut gains: Vec<_> = bare
+        .chunks(BLOCK)
+        .zip(heard.chunks(BLOCK))
+        .filter(|(a, _)| energy(a) > 0.01)
+        .map(|(a, z)| 10. * (energy(z) / energy(a)).log10())
+        .collect();
+    gains.sort_by(f64::total_cmp);
+    Ok(gains[gains.len() - 1] - gains[0])
+}
+
+#[test]
+fn a_single_matched_track_keeps_its_groove() -> Result<()> {
+    for clip in &releases() {
+        let now = movement(clip, MasterBus::performance())?;
+        let was = movement(clip, MasterBus::banded())?;
+        eprintln!("the gain moves by {now:.2} dB, by {was:.2} dB in 0.8.8");
+        assert!(now < 0.1 && was > 0.3);
+    }
+    Ok(())
+}
+
 #[test]
 fn the_gain_belongs_to_the_load_and_leaves_the_trim_alone() -> Result<()> {
     let clip = &releases()[4];

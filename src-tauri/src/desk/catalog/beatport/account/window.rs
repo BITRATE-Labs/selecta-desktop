@@ -390,10 +390,14 @@ fn watch(
     let leave = move |url: &Url| {
         logs::line(&format!("beatport sign-in: to the browser {}", trace(url)));
         // A rehearsal never opens the person's browser.
-        if stand_in.is_none()
-            && let Err(e) = crate::https::open_link(url)
-        {
-            logs::line(&format!("beatport sign-in: {e}"));
+        // Starting it can take seconds, and this is the window's thread.
+        if stand_in.is_none() {
+            let url = url.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = crate::https::open_link(&url) {
+                    logs::line(&format!("beatport sign-in: {e}"));
+                }
+            });
         }
     };
     // SAFETY: Runs on the window's own thread. The WebView owns the handlers,

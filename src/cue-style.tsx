@@ -4,20 +4,35 @@ import {
   cueLabels,
   cueColors,
   cueColor,
+  cueText,
   type CueArt,
 } from "./cue-art";
 import { ChooseColor } from "./choose-color";
 import { isHex } from "./color-value";
 import { Icon } from "./icons";
+import { look, type Marker } from "./markers";
+import { sign } from "./wave-markers";
+
+/** The same sign as on the marker's flag in the waveform. */
+export function CueSign({ art, text }: { art: CueArt; text?: string }) {
+  return (
+    <b
+      className="cueSign"
+      style={{ background: cueColor(art.ink), color: cueText(art.ink) }}
+    >
+      {text ?? <Icon name={art.icon} size={15} />}
+    </b>
+  );
+}
 
 export function MarkerName({
   name,
-  art,
+  marker: m,
   save,
   close,
 }: {
   name: string;
-  art: CueArt;
+  marker: Marker;
   save?: (name: string) => Promise<void>;
   close: () => void;
 }) {
@@ -36,9 +51,7 @@ export function MarkerName({
   return (
     <>
       <label className="markerTitle">
-        <i style={{ color: cueColor(art.ink) }}>
-          <Icon name={art.icon} />
-        </i>
+        <CueSign art={look(m)} text={sign(m)} />
         <input
           aria-label="Name"
           placeholder="Name"
@@ -106,33 +119,46 @@ export function InkChoice({
 }
 
 export function IconChoice({
-  value,
+  marker: m,
   place,
   apply,
 }: {
-  value: CueArt;
+  marker: Marker;
   place: boolean;
   apply: (art: CueArt) => void;
 }) {
+  const art = look(m);
+  const own = sign(m);
+  const signOf = (icon: CueArt["icon"]) =>
+    sign({ ...m, look: { ...art, icon } });
   return (
     <div
       className="markerIcons"
       role="group"
       aria-label="Icon"
-      style={{ color: cueColor(value.ink) }}
+      style={{ color: cueColor(art.ink) }}
     >
       {(Object.keys(cuePaths) as CueArt["icon"][])
-        .filter((icon) => place || icon !== "note")
+        // On a loop's pad the flag and the loop are both the number.
+        .filter((icon) =>
+          icon === "note" ? place : icon !== "loop" || !signOf(icon),
+        )
         .map((icon) => (
           <button
             key={icon}
             type="button"
-            aria-label={cueLabels[icon]}
+            aria-label={
+              !signOf(icon)
+                ? cueLabels[icon]
+                : m.slot != null
+                  ? "Pad number"
+                  : "Triangle"
+            }
             data-id={"icon-" + icon}
-            aria-pressed={value.icon === icon}
-            onClick={() => apply({ ...value, icon })}
+            aria-pressed={own ? signOf(icon) === own : art.icon === icon}
+            onClick={() => apply({ ...art, icon })}
           >
-            <Icon name={icon} />
+            {signOf(icon) ?? <Icon name={icon} />}
           </button>
         ))}
     </div>

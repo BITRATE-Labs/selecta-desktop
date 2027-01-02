@@ -180,6 +180,9 @@ fn track(mut source: Fields) -> Exported {
     }
     let location = get(&source, "Location");
     let path = local(location).unwrap_or_else(|_| PathBuf::from(location));
+    if streaming(location) || (location.is_empty() && get(&source, "Apple Music") == "true") {
+        item.fields.insert("Kind".into(), "Streaming".into());
+    }
     if get(&source, "Protected") == "true" {
         item.issue = "This library marks the track as protected.".into();
     } else if snapshot::safe_audio(&path) {

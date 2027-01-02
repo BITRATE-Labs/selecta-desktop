@@ -57,8 +57,8 @@ const fixture =
     case "open_page":case "allow":return null;
     case "groups":case "group":return none;
     case "list":if(trouble==="list")throw "Couldn’t reach Selecta. Check your internet connection.";return none;
-    case "friends":if(trouble==="friends")throw "Couldn’t reach Selecta. Check your internet connection.";
-     return {me:{memberId:"self",displayName:"Test DJ"},friends:[],incoming:[],outgoing:[],link:"abc"};
+    case "friends":case "friend_here":if(trouble==="friends")throw "Couldn’t reach Selecta. Check your internet connection.";
+     return {me:{memberId:"self",displayName:"Test DJ"},hidden:false,friends:[],incoming:[],outgoing:[],met:[],blocked:[],link:"abc"};
    }
   }
   if(r.cmd==="selecta_vault"){
@@ -181,7 +181,7 @@ try {
   ]);
   await cloudScreen("barred", "library=8&limited", [
     cloud,
-    () => id("selecta-friends"),
+    () => id("toggleFriends"),
     () => until('!!el("selecta-allow")'),
   ]);
   await screen("cloud-session", "library=8&trouble=session", [cloud]);
@@ -195,11 +195,11 @@ try {
   ]);
   await screen("cloud-friends", "library=8&member", [
     cloud,
-    () => id("selecta-friends"),
+    () => id("toggleFriends"),
   ]);
   await screen("cloud-friends-failed", "library=8&member&trouble=friends", [
     cloud,
-    () => id("selecta-friends"),
+    () => id("toggleFriends"),
   ]);
   await screen("cloud-vault", "library=8&member", [
     cloud,

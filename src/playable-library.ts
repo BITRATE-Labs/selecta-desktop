@@ -8,7 +8,7 @@ import { vaultIndex, withCloudTracks } from "./playable-sources";
 
 // The catalog remains the source of truth for edits, sync and publishing.
 // Only the view used to find and play tracks includes unmaterialized files.
-export function usePlayableLibrary(collection: Library, solo: boolean) {
+export function usePlayableLibrary(collection: Library, live: boolean) {
   const folders = useShelf(true)?.folders;
   const index = useMemo(
     () => (folders?.length ? vaultIndex(folders) : undefined),
@@ -18,5 +18,5 @@ export function usePlayableLibrary(collection: Library, solo: boolean) {
     () => (index ? withCloudTracks(collection, index) : collection),
     [index, collection],
   );
-  return useSameLayout(useSameLibrary(useFriendLibrary(available, solo)));
+  return useSameLayout(useSameLibrary(useFriendLibrary(available, live)));
 }

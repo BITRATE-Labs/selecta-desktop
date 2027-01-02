@@ -54,6 +54,17 @@ impl Change {
         });
         self
     }
+    /// What goes on of a start when one of its decks does something else: the
+    /// other layer starts alone, at the same moment.
+    pub fn without(mut self, side: usize) -> Option<Self> {
+        let other = self.partner.take().filter(|_| self.op == Op::Play)?;
+        if side == self.side {
+            self.side ^= 2;
+            (self.id, self.rev) = (other.id, other.rev);
+            self.place = self.place.map(|[_, at]| [at; 2]);
+        }
+        Some(self)
+    }
 }
 impl Board {
     fn check_pair(&self, who: Actor, m: Change, other: Partner) -> Result<()> {

@@ -342,6 +342,13 @@ impl Clock {
             return Ok(());
         }
         let moves = press.changes(&self.board, who)?;
+        if matches!(press.action, Transport::Stop { .. } | Transport::Unload) {
+            for &edit in &press.decks {
+                if press.action.eligible(&self.board, who, edit) {
+                    self.take_back(edit.0);
+                }
+            }
+        }
         if press.action.paired() {
             ensure!(
                 matches!(press.action, Transport::SwapBass { .. }),
@@ -350,9 +357,6 @@ impl Clock {
             return self.bass_pair(who, moves[0], moves[1], true);
         }
         for m in moves {
-            if m.op == Op::Pause {
-                self.cancel_start(m.side);
-            }
             if let Err(e) = self.action(who, m, None, ticket) {
                 self.notice(who, e);
             }
@@ -410,6 +414,9 @@ impl Clock {
                 ensure!(self.accept_ticket(who, ticket), "Expired approval");
                 let request = self.requested(who, requester, side, card.id)?;
                 let mut m = request.select(side, *marks);
+                // The request cannot say, so the deck keeps its switches.
+                let d = &self.board.decks[side];
+                (m.load.sync, m.load.lock) = (d.sync, d.lock);
                 m.has_grid = Some(has_grid);
                 m.no_tempo = no_tempo;
                 self.load_from(requester, who, m, *card, ticket)?;
@@ -539,6 +546,56 @@ impl Clock {
             return Ok(());
         }
         ensure!(m.side < DECKS, "Invalid deck");
+        let ahead = self.early.ahead(&self.waits, self.board, m.side, self.now);
+        let m = m.resolve(&ahead);
+        let d = &self.board.decks[m.side];
+        let theirs = (d.id, d.rev) == (m.id, m.rev)
+            && (self.shared_control(who) || d.owner.is_none_or(|owner| owner == who));
+        if theirs {
+            if matches!(m.op, Op::Pause | Op::ReturnCue) {
+                self.take_back(m.side);
+                if m.partner.is_some() {
+                    self.take_back(m.partner_side());
+                }
+            }
+            // Also the place it is at already.
+            if matches!(m.op, Op::Seek | Op::CueLoop) && !self.board.decks[m.side].playing {
+                self.cancel_start(m.side);
+            }
+            // A chosen place is shown and fetched while the track loads.
+            if m.op == Op::Seek {
+                self.early.place(&m);
+            } else if self.early.keep(&self.board, who, m, self.now) {
+                return Ok(());
+            }
+        }
+        self.pressed(who, ticket, m, card)
+    }
+    /// Whatever would still start this deck, now or on its beat, does not.
+    fn take_back(&mut self, side: usize) {
+        self.early.stop(side);
+        self.cancel_start(side);
+        if !self.board.decks[side].playing {
+            self.waits.retain_mut(|w| !w.plays(side) || w.leave(side));
+        }
+        self.changed();
+    }
+    /// The track is ready: do what was pressed meanwhile.
+    pub(super) fn press_early(&mut self) {
+        for (who, m, until) in self.early.due(&self.board, self.now) {
+            // Nor on a beat after that.
+            if self.too_late(&m, until) {
+                continue;
+            }
+            if let Err(e) = self.pressed(who, 0, m, None) {
+                self.notice(who, e);
+            }
+            for w in self.waits.iter_mut().filter(|w| w.on(m.side).is_some()) {
+                w.until = w.until.min(until);
+            }
+        }
+    }
+    fn pressed(&mut self, who: Actor, ticket: u64, m: Change, card: Option<Card>) -> Result<()> {
         if m.next_beat {
             ensure!(
                 matches!(
@@ -548,8 +605,8 @@ impl Clock {
                 "Only transport and mixer buttons can snap"
             );
         }
-        let delay = self.board.press_delay(&m)?;
-        if delay > 0 {
+        let delay = self.delay(&m)?;
+        if delay > 0 && !self.plays_already(who, m) {
             // Validate at the press and again on the beat. Keep the
             // original timing choice in the recording and export.
             self.trial(who, m)?;
@@ -672,8 +729,16 @@ impl Clock {
     }
     fn cancel_start(&mut self, side: usize) {
         self.future.retain(|_, (_, c)| {
-            c.op != Op::Play
+            if c.op != Op::Play && !c.hot_cue
                 || (c.side != side && (c.partner.is_none() || c.partner_side() != side))
+            {
+                return true;
+            }
+            let Some(rest) = c.without(side) else {
+                return false;
+            };
+            *c = rest;
+            true
         });
     }
     pub(super) fn may_edit_mixer(&self, who: Actor) -> bool {
@@ -713,6 +778,7 @@ impl Clock {
             let next = b.decks[side];
             if next.rev != prior.rev || next.id != prior.id || next.owner != prior.owner {
                 self.regions[side] = Default::default();
+                self.early.stop(side);
             }
             if next.rev != prior.rev || next.id != prior.id {
                 for p in self.participants.values_mut() {
@@ -726,9 +792,11 @@ impl Clock {
             }
             if next.rev != prior.rev
                 || next.owner != prior.owner
+                // A cue pressed before the stop would start it again.
+                || (prior.playing && !next.playing && m.op != Op::CueOff)
                 || (!prior.playing
                     && m.place.is_none()
-                    && (next.pos != prior.pos || next.jog.pointer))
+                    && (next.pos != prior.pos || next.jog.pointer || next.holding))
             {
                 self.cancel_start(side);
             }

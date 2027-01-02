@@ -166,8 +166,7 @@ async function matchImported(tools, useTidal = false) {
   await openAccount();
   await click("[data-id=friend-vault]");
   await see(
-    element(".vaultSharing") +
-      ".textContent.includes('Matches shared with you')",
+    element(".vaultSharing") + ".textContent.includes('Shared with you')",
     "matches-only access",
   );
   return async () => {
@@ -220,9 +219,9 @@ export async function checkFriends(tools) {
       "access " + answer,
     );
   };
-  await choose("All friends", "Matches only");
+  await choose("All friends", "In their playlists");
   await choose("Access for provider", "Off");
-  await choose("All friends", "Browse and play");
+  await choose("All friends", "Whole list");
   assert.equal(
     await evaluate(
       element('[aria-label="Access for provider"] button[aria-pressed=true]') +
@@ -234,7 +233,8 @@ export async function checkFriends(tools) {
   await press("Stop sharing…");
   await press("Stop sharing");
   await see(
-    element(".vaultSharing") + ".textContent.includes('Sharing is off.')",
+    element('[aria-label="All friends"] button[aria-pressed=true]') +
+      ".textContent==='Off'",
     "all access removed",
   );
   await press("Browse their Vault");
@@ -260,8 +260,7 @@ export async function checkFriends(tools) {
   await openAccount();
   await click("[data-id=friend-vault]");
   await see(
-    element(".vaultSharing") +
-      ".textContent.includes('Matches shared with you')",
+    element(".vaultSharing") + ".textContent.includes('Shared with you')",
     "reduced permission",
   );
   assert(!(await evaluate("!!" + button("Browse their Vault"))));
@@ -270,9 +269,7 @@ export async function checkFriends(tools) {
   await allow("off");
   await press("Refresh");
   await see(
-    "!" +
-      element(".vaultSharing") +
-      ".textContent.includes('Matches shared with you')",
+    "!" + element(".vaultSharing") + ".textContent.includes('Shared with you')",
     "revoked permission",
   );
   await retainedTidal();

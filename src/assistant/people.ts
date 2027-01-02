@@ -49,8 +49,8 @@ function display(choice: Choice) {
 const modes = ["off", "matches", "browse", "default"] as const;
 const describes = {
   off: "No friend playback",
-  matches: "Play matching tracks from your Vault",
-  browse: "Browse and play your available Vault tracks",
+  matches: "Play tracks in their playlists from your Vault",
+  browse: "See your whole list and play it",
   default: "Use your default friend access",
 };
 export function peopleTools(desk: Desk, links: string[]) {

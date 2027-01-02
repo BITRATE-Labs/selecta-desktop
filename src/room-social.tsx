@@ -4,7 +4,7 @@ import { periodicCheck } from "./activity";
 import { Icon } from "./icons";
 import { contacts } from "./room-social-session";
 import type { FriendRoom } from "./room-contact";
-import { openFriends } from "./selecta-account";
+import { openFriends, refreshCircle } from "./friend-circle";
 
 const useContacts = () =>
   useSyncExternalStore(contacts.subscribe, contacts.get);
@@ -101,7 +101,8 @@ type Identity = {
   memberId: string;
   state: "self" | "new" | "incoming" | "sent" | "friend";
 };
-export function AddFriend({ card }: { card: string }) {
+/** One press, unless the account has another name than the DJ in the room. */
+export function AddFriend({ card, name }: { card: string; name: string }) {
   const { request, edit } = useContacts();
   const [result, show] = useState<{
     identity: Identity;
@@ -111,19 +112,19 @@ export function AddFriend({ card }: { card: string }) {
   const [error, warn] = useState(false);
   if (!request || !edit) return <SignIn action="add a friend" />;
   const person = result?.request === request ? result.identity : undefined;
-  const run = async (send: boolean) => {
+  const run = async (sure: boolean) => {
     if (busy || request !== contacts.get().request) return;
     warn(false);
     wait(true);
     try {
-      if (send && person?.state === "new") {
-        await request("request", { card, memberId: person.memberId });
-        show({ identity: { ...person, state: "sent" }, request });
-      } else
-        show({
-          identity: await request<Identity>("identify", { card }),
-          request,
-        });
+      const identity =
+        person ?? (await request<Identity>("identify", { card }));
+      const { displayName, memberId, state } = identity;
+      if (state !== "new" || (!sure && displayName !== name))
+        return show({ identity, request });
+      await request("request", { card, memberId });
+      void refreshCircle();
+      show({ identity: { ...identity, state: "sent" }, request });
     } catch {
       warn(true);
       show(undefined);

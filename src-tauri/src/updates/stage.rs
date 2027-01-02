@@ -51,6 +51,7 @@ impl Store {
         &self,
         receipt: &[u8],
         current: &Build,
+        step: &dyn Fn(Step),
         download: impl FnOnce(&mut fs::File) -> Result<()>,
     ) -> Result<Release> {
         let release = Release::read(&self.key, receipt)?;
@@ -72,15 +73,18 @@ impl Store {
             }
         }
         let dest = self.top.join(&release.archive);
+        step(Step::Check);
         if !dest.try_exists()? {
             let scratch = Builder::new().prefix("check-").tempdir_in(&self.top)?;
             let zip = scratch.path().join("download.zip");
             let mut f = fs::File::create_new(&zip)?;
+            step(Step::Download);
             download(&mut f)?;
             f.sync_all()?;
             drop(f);
             let bundle = scratch.path().join("app");
-            release.unpack(&zip, &bundle)?;
+            step(Step::Check);
+            release.unpack(&zip, &bundle, || step(Step::Install))?;
             fs::rename(bundle, &dest)?;
         }
         release.verify(&dest)?;
@@ -160,13 +164,14 @@ impl Store {
         }
         Ok(())
     }
-    // Reject direct starts from unknown or incomplete version folders.
+    // Reject direct starts from unknown or incomplete version folders. The
+    // launcher or an earlier start has read what is in the files.
     pub fn installed(&self, dir: &Path, build: &Build) -> Result<()> {
         for slot in [STARTING, ACTIVE, PRIOR] {
             if let Ok((r, _)) = self.read(slot)
                 && self.matches(dir, &r, build)
             {
-                return r.verify(dir);
+                return r.complete(dir).map(drop);
             }
         }
         bail!("Open Selecta.exe in the original folder to finish updating")
@@ -199,9 +204,12 @@ pub(crate) fn launch(dir: &Path) -> Result<Launch> {
 pub(super) fn spawn(dir: &Path) -> std::io::Result<()> {
     spawn_with_invite(dir, None, false)
 }
-/// Open the window through the original launcher, which finds a waiting update.
+/// Open the window from the tray, in the version that is running. Only the
+/// original launcher can start a waiting update.
 pub(crate) fn open_window(dir: &Path) -> std::io::Result<()> {
-    spawn(selecta_room::version::portable_base(dir))
+    let base = selecta_room::version::portable_base(dir);
+    let waiting = production().is_some_and(|(_, key)| Store::new(base, key).pending().is_some());
+    spawn(if waiting { base } else { dir })
 }
 /// Start this same version in the tray. A launcher from before tray mode
 /// drops `--tray` and would open a window with sound, so do not go through it.

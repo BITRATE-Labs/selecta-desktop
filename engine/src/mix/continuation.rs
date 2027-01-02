@@ -135,6 +135,7 @@ pub(crate) struct Span {
     params: Settings,
     heads: Option<Heads>,
 }
+#[derive(Clone)]
 pub(super) struct Tail {
     key: Option<(Id, u64, u32)>,
     spans: VecDeque<Span>,

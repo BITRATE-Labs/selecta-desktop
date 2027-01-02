@@ -3,17 +3,20 @@ import type { Side, Snapshot } from "./api";
 import { VisibleSides } from "./deck-count";
 import { DeckPresentationProvider } from "./deck-presentation";
 import { DisplayPreset, type Preset } from "./layout";
+import { MappingOpen } from "./memory-pads";
 import { Analysis } from "./waiting-tempo";
 
 export function DeskProviders({
   s,
   preset,
   shown,
+  mapping = false,
   children,
 }: {
   s: Snapshot;
   preset: Preset;
   shown: Side[];
+  mapping?: boolean;
   children: ReactNode;
 }) {
   const queued = !!s.grids,
@@ -35,7 +38,11 @@ export function DeskProviders({
     <DisplayPreset.Provider value={preset}>
       <VisibleSides.Provider value={shown}>
         <Analysis.Provider value={analysis}>
-          <DeckPresentationProvider s={s}>{children}</DeckPresentationProvider>
+          <MappingOpen.Provider value={mapping}>
+            <DeckPresentationProvider s={s}>
+              {children}
+            </DeckPresentationProvider>
+          </MappingOpen.Provider>
         </Analysis.Provider>
       </VisibleSides.Provider>
     </DisplayPreset.Provider>

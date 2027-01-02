@@ -351,6 +351,27 @@ fn flx10_master_matches_the_deck_button_on_repeated_presses() -> Result<()> {
     Ok(())
 }
 
+// The window goes back from its list of memory cues on this count.
+#[test]
+fn a_pad_mode_button_counts_also_in_its_own_mode_but_a_pad_does_not() -> Result<()> {
+    let desk = flx_decks(4_800_000)?;
+    let chosen = || desk.pads.lock().chosen[0];
+    let press = |channel: u8, note: u8| {
+        desk.midi.test_message(
+            &desk,
+            "lab-flx",
+            vec![[channel, note, 127], [channel, note, 0]],
+        )
+    };
+    for n in 1..3 {
+        press(0x90, 27)?;
+        assert_eq!(chosen(), n);
+    }
+    press(0x97, 2)?;
+    assert_eq!((chosen(), desk.pads.lock().flash[0]), (2, 19));
+    Ok(())
+}
+
 #[test]
 fn flx10_jumps_reach_the_right_playhead_once_per_hit() -> Result<()> {
     let length = 4_800_000;
